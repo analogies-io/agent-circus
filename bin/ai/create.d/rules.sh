@@ -191,6 +191,8 @@ Environment notes:
   parallelism: an over-parallel build is OOM-killed, not merely slowed.
   (\`free\` and /proc/cpuinfo describe the host, not this container.)
 - The sandbox uses the host's timezone (TZ=${HOST_TZ}); \`date\` agrees with the host.
+- The host machine's name is in the environment variable ${HOST_NAME_VAR}
+  (\`hostname\` prints the container's name, not the host's).
 - The project is mounted read-write at its real host path, so edits are real
   edits to the user's working tree. The only other host paths mounted are the
   shared AI rules file, this project's Claude Code history and memory, and

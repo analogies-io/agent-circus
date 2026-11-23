@@ -121,6 +121,34 @@ assert_contains "TZ follows timedatectl"                    "$compose" '- TZ=Eur
 # /usr/share/zoneinfo/Etc/UTC, so UTC by name shows the host's zone: no mount.
 assert_eq       "no volume targets /etc/localtime or zoneinfo" "$(grep -cE '/etc/localtime|/usr/share/zoneinfo' "$dir/docker-compose.yml")" '0'
 assert_contains "the shared brain states the zone"          "$(cat "$HOME/.gemini/GEMINI.md")" "host's timezone (TZ=Europe/Warsaw)"
+# The host's name reaches the sandbox as AI_SANDBOX_HOST_NAME (inside, `hostname` is the container's).
+printf '#!/bin/sh\necho host-box.example\n' > "$tzstubs/hostname"; chmod +x "$tzstubs/hostname"
+tz_create <<'STUB'
+#!/bin/sh
+echo Europe/Warsaw
+STUB
+assert_contains "the host's name is passed as AI_SANDBOX_HOST_NAME" "$compose" '- "AI_SANDBOX_HOST_NAME=host-box.example"'
+assert_contains "the shared brain says where the host's name is"    "$(cat "$HOME/.gemini/GEMINI.md")" 'The host machine'"'"'s name is in the environment variable AI_SANDBOX_HOST_NAME'
+assert_eq       "the host's name is not remembered in .env"         "$(grep -c 'AI_SANDBOX_HOST_NAME' "$dir/.env")" '0'
+# The fallbacks of the host's name: a failing hostname falls back to $etc/hostname, then to
+# "unknown"; neither may stop create; characters the filter drops are dropped.
+host_stub() {   # <hostname stub body>: the stub's script; the timedatectl stub stays
+    printf '#!/bin/sh\n%s\n' "$1" > "$tzstubs/hostname"; chmod +x "$tzstubs/hostname"
+    tz_create <<'STUB'
+#!/bin/sh
+echo Europe/Warsaw
+STUB
+}
+printf 'etc-host.example\n' > "$etc/hostname"
+host_stub 'exit 1'
+assert_contains "hostname fails: the name comes from etc/hostname" "$compose" '- "AI_SANDBOX_HOST_NAME=etc-host.example"'
+printf 'we ird$(x);"name\n' > "$etc/hostname"
+host_stub 'exit 1'
+assert_contains "characters the filter drops are dropped"          "$compose" '- "AI_SANDBOX_HOST_NAME=weirdxname"'
+rm -f "$etc/hostname"
+host_stub 'exit 1'
+assert_contains "neither source: create succeeds and the name is unknown" "$compose" '- "AI_SANDBOX_HOST_NAME=unknown"'
+host_stub 'echo host-box.example'
 assert_contains "the image installs tzdata"                 "$(cat "$AI_SANDBOX_ROOT/image/build/Dockerfile")" ' tzdata'
 # The "Ready" summary (with its Timezone line) is printed only after a build
 # and start, which --no-start never reaches; the log line of the timezone step
