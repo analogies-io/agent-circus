@@ -114,7 +114,7 @@ HOST_USER="${USER:-$(id -un)}"
 # Never remembered in .env: the next create follows a renamed host. Characters that mean
 # something to YAML or the shell are dropped.
 HOST_NAME_VAR=AI_SANDBOX_HOST_NAME
-HOST_NAME_VALUE=$( { hostname 2>/dev/null || cat "${HOST_ETC_DIR:-/etc}/hostname" 2>/dev/null; } | head -n 1 | tr -cd 'A-Za-z0-9._-')
+HOST_NAME_VALUE=$( { hostname 2>/dev/null || cat "${HOST_ETC_DIR:-/etc}/hostname" 2>/dev/null || true; } | head -n 1 | tr -cd 'A-Za-z0-9._-')
 [ -n "$HOST_NAME_VALUE" ] || HOST_NAME_VALUE=unknown
 # Matching the host home keeps absolute paths valid on both sides of the
 # mount, which is what makes logs and path-keyed tool state line up.
