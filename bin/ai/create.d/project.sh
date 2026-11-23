@@ -108,6 +108,14 @@ CONTAINER_XAUTH="/run/sandbox-x11auth/Xauthority"
 HOST_UID=$(id -u)
 HOST_GID=$(id -g)
 HOST_USER="${USER:-$(id -un)}"
+# reads-outside: the host machine's name, as the environment variable named here, read by
+# the agents inside a sandbox (the shared knowledge repository's code-handover rule says on
+# which host a project state was written). Not HOSTNAME, which is the container's own.
+# Never remembered in .env: the next create follows a renamed host. Characters that mean
+# something to YAML or the shell are dropped.
+HOST_NAME_VAR=AI_SANDBOX_HOST_NAME
+HOST_NAME_VALUE=$( { hostname 2>/dev/null || cat "${HOST_ETC_DIR:-/etc}/hostname" 2>/dev/null; } | head -n 1 | tr -cd 'A-Za-z0-9._-')
+[ -n "$HOST_NAME_VALUE" ] || HOST_NAME_VALUE=unknown
 # Matching the host home keeps absolute paths valid on both sides of the
 # mount, which is what makes logs and path-keyed tool state line up.
 CONTAINER_HOME="$HOME"

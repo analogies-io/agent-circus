@@ -121,6 +121,15 @@ assert_contains "TZ follows timedatectl"                    "$compose" '- TZ=Eur
 # /usr/share/zoneinfo/Etc/UTC, so UTC by name shows the host's zone: no mount.
 assert_eq       "no volume targets /etc/localtime or zoneinfo" "$(grep -cE '/etc/localtime|/usr/share/zoneinfo' "$dir/docker-compose.yml")" '0'
 assert_contains "the shared brain states the zone"          "$(cat "$HOME/.gemini/GEMINI.md")" "host's timezone (TZ=Europe/Warsaw)"
+# The host's name reaches the sandbox as AI_SANDBOX_HOST_NAME (inside, `hostname` is the container's).
+printf '#!/bin/sh\necho host-box.example\n' > "$tzstubs/hostname"; chmod +x "$tzstubs/hostname"
+tz_create <<'STUB'
+#!/bin/sh
+echo Europe/Warsaw
+STUB
+assert_contains "the host's name is passed as AI_SANDBOX_HOST_NAME" "$compose" '- "AI_SANDBOX_HOST_NAME=host-box.example"'
+assert_contains "the shared brain says where the host's name is"    "$(cat "$HOME/.gemini/GEMINI.md")" 'The host machine'"'"'s name is in the environment variable AI_SANDBOX_HOST_NAME'
+assert_eq       "the host's name is not remembered in .env"         "$(grep -c 'AI_SANDBOX_HOST_NAME' "$dir/.env")" '0'
 assert_contains "the image installs tzdata"                 "$(cat "$AI_SANDBOX_ROOT/image/build/Dockerfile")" ' tzdata'
 # The "Ready" summary (with its Timezone line) is printed only after a build
 # and start, which --no-start never reaches; the log line of the timezone step

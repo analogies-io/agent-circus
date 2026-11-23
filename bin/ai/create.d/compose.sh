@@ -147,6 +147,7 @@ cat <<COMPOSE_ENV
     environment:
       - "XDG_RUNTIME_DIR=/run/user/\${HOST_UID}"
       - "TERM=xterm-256color"
+      - "${HOST_NAME_VAR}=${HOST_NAME_VALUE}"
       - "CI=true"
       - "PLAYWRIGHT_HTML_REPORT=none"
       - "PYTHONPATH=${CONTAINER_HOME}"
