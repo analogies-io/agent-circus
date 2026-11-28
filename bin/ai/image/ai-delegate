@@ -108,6 +108,10 @@ except ValueError:
 # reads-outside: agy 1.4.0 transcript, ~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/logs/transcript.jsonl
 # (undocumented): one JSON object per line; a step with "tool_calls": [{"name", "args"}] is a call, and a denied call is the
 # last step. Any mismatch gives no line, never an error.
+# Text of a transcript is data: line breaks and control characters are shown escaped, so the line stays one line.
+def safe(text):
+    esc = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    return "".join(c if c.isprintable() else esc.get(c, "\\u%04x" % ord(c)) for c in text)
 def last_tool_call(cid):
     try:
         path = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "brain", cid,
@@ -122,7 +126,7 @@ def last_tool_call(cid):
             except (TypeError, ValueError):
                 pass
             parts.append("%s=%s" % (k, v))
-        return ("%s %s" % (call["name"], " ".join(parts)[:300])).strip()
+        return ("%s %s" % (safe(str(call["name"])), safe(" ".join(parts))[:300])).strip()
     except Exception:
         return None
 def report_last_call():
