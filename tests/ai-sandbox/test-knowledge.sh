@@ -94,6 +94,17 @@ assert_contains "codex role rendered as toml" "$(cat "$AI_KNOWLEDGE_RENDER/codex
 assert_contains "codex role says the lead's persona is not its own" "$(cat "$AI_KNOWLEDGE_RENDER/codex/agents/planner.toml")" "You are not the lead; the lead's persona in the global rules does not apply to you."
 assert_eq "claude copy of the role is unchanged by that line" "$(grep -c 'persona' "$AI_KNOWLEDGE_RENDER/claude/agents/planner.md")" 0
 
+# The codex route of ai-delegate reads the toml this render writes: feed it one freshly rendered file
+# (the planner's, under a role name the route serves) and compare what reaches codex with the literal.
+mkdir -p "$tmp/cx/home/.codex/agents" "$tmp/cx/bin" "$tmp/cx/repo"
+cp "$AI_KNOWLEDGE_RENDER/codex/agents/planner.toml" "$tmp/cx/home/.codex/agents/scout.toml"
+printf '#!/usr/bin/env bash\n[ "$1" = login ] && exit 0\nprev=""; for a in "$@"; do [ "$prev" = -c ] && printf "%%s" "$a" > "$CX_OUT/c"; [ "$prev" = -o ] && echo ok > "$a"; prev="$a"; done\n' > "$tmp/cx/bin/codex"
+chmod +x "$tmp/cx/bin/codex"
+git -C "$tmp/cx/repo" init -q; echo task > "$tmp/cx/task.md"
+( cd "$tmp/cx/repo" && HOME="$tmp/cx/home" CX_OUT="$tmp/cx" PATH="$tmp/cx/bin:$PATH" "$REPO_ROOT/bin/ai/image/ai-delegate" scout "$tmp/cx/task.md" --runtime codex >/dev/null 2>&1 )
+assert_eq "ai-delegate's codex route hands codex the rendered role literal" \
+    "$(python3 -c 'import json,re,sys; t=open(sys.argv[1],encoding="utf-8").read(); lit=re.search(r"developer_instructions = \x27\x27\x27\n(.*?)\n\x27\x27\x27\n", t, re.S).group(1); c=open(sys.argv[2],encoding="utf-8").read(); print(c.startswith("developer_instructions=") and json.loads(c[23:])==lit)' "$tmp/cx/home/.codex/agents/scout.toml" "$tmp/cx/c")" 'True'
+
 # --- D10: `tools:` reaches the Claude copy only; Gemini's tool names differ
 # (fixture role in the test's own checkout, removed again right after)
 cp "$AI_KNOWLEDGE_ROOT/main/roles/planner.md" "$tmp/planner.orig"
