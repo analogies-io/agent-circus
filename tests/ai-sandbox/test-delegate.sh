@@ -152,6 +152,21 @@ for r in scout writer second-reviewer; do
     done
 done
 
+STUB_OUT='{"conversation_id":"c0ffee-123","status":"SUCCESS","response":"ok"}' "$DELEGATE" scout "$tmp/task.md" >"$tmp/o" 2>"$tmp/e"; rc=$?
+assert_eq       "with conversation id exits 0" "$rc" '0'
+assert_eq       "stdout is only the response"  "$(cat "$tmp/o")" 'ok'
+assert_eq       "conversation id on stderr"    "$(sed -n 's/^ai-delegate: conversation_id=//p' "$tmp/e")" 'c0ffee-123'
+STUB_OUT='{"conversation_id":"dead-456","status":"CANCELED","message":"x"}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"
+assert_eq       "conversation id on stderr after failure" "$(sed -n 's/^ai-delegate: conversation_id=//p' "$tmp/e")" 'dead-456'
+"$DELEGATE" scout "$tmp/task.md" >/dev/null 2>&1
+case "$(cat "$tmp/argv")" in *--conversation*) _fail "no --conversation by default" "flag passed";; *) TESTS_RUN=$((TESTS_RUN+1)); _pass "no --conversation by default";; esac
+"$DELEGATE" second-reviewer "$tmp/task.md" --conversation c0ffee-123 >/dev/null 2>&1; rc=$?
+assert_eq       "--conversation run exits 0"   "$rc" '0'
+assert_contains "--conversation reaches agy"   "$(cat "$tmp/argv")" "$(printf -- '--conversation\nc0ffee-123')"
+"$DELEGATE" scout "$tmp/task.md" --conversation >/dev/null 2>&1; rc=$?
+assert_eq       "--conversation without id exits 2" "$rc" '2'
+
+
 # The sentence sits after the role body and before the data line (so before the task), for every role.
 for r in scout writer second-reviewer; do
     "$DELEGATE" "$r" "$tmp/task.md" >/dev/null 2>&1
