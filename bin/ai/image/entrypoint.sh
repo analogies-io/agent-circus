@@ -92,18 +92,22 @@ fi
 
 # --- agy grants ------------------------------------------------------------
 # Merge the sandbox's agy grants into its own agy settings; never fail the
-# start. read_url(*) is web access (agent-roles design D21). command(<name>)
+# start. read_url(*) is the grant for agy's URL tool (agent-roles design D21): the
+# 1.4.0 binary contains a read_url_content handler, but a headless agy 1.4.0
+# offered no URL tool on 2026-11-28, so the grant may be dead. command(<name>)
 # lets agy run that program headlessly, whatever its arguments; agy requires a
 # grant for every program in a line, so "ls && touch x" is denied while
 # "ls -la" runs (verified on agy 1.4.0, D29). The list holds read-only tools:
 # no sed, awk, tee, xargs or git, which can write or run other programs.
 # read_file(<dir>) lets agy read the shared knowledge clone outside its workspace; a
 # trailing glob is not accepted (verified on agy 1.4.0), a plain directory path is.
+# ~/.gemini/agents is read too: ai-delegate takes the role from there and agy sometimes opens the file itself.
 python3 - "$HOME/.gemini/antigravity-cli/settings.json" <<'PYEOF' 2>/dev/null || true
 import json, os, sys
 TOOLS = "ls cat head tail wc grep rg find sort uniq cut tr diff file stat du df which pwd date echo tree realpath basename dirname jq".split()
 GRANTS = ["read_url(*)"] + ["command(%s)" % t for t in TOOLS]
 GRANTS.append("read_file(%s)" % os.path.expanduser("~/knowledge"))
+GRANTS.append("read_file(%s)" % os.path.expanduser("~/.gemini/agents"))
 path = sys.argv[1]
 if os.path.isfile(path):
     with open(path, encoding="utf-8") as f:
