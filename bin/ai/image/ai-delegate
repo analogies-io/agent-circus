@@ -6,8 +6,9 @@
 # --conversation resumes an earlier agy conversation, e.g. round 2 of a review.
 # Prints "ai-delegate: conversation_id=<id>" on stderr whenever agy reports one.
 # On a failed run it adds "ai-delegate: last tool call: <name> <args>" from agy's transcript, when readable.
-# Exit: 0 answer printed, 1 agy did not succeed, 2 bad usage or missing role,
-# 3 agy not signed in or silent on the preflight (use the Claude subagent instead).
+# Exit: 0 answer printed, 1 agy or codex did not succeed, 2 bad usage or missing role,
+# 3 agy not signed in or silent on the preflight, or codex missing or not signed in
+# (use the Claude subagent instead).
 set -euo pipefail
 
 usage() { echo "usage: ai-delegate <scout|writer|second-reviewer> <task-file> [--runtime agy|codex] [--model <id>] [--conversation <id>]" >&2; exit 2; }
