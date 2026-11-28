@@ -168,5 +168,43 @@ assert_contains "--conversation reaches agy"   "$(cat "$tmp/argv")" "$(printf --
 "$DELEGATE" scout "$tmp/task.md" --conversation >/dev/null 2>&1; rc=$?
 assert_eq       "--conversation without id exits 2" "$rc" '2'
 
+# --- a failed run names the last tool call from agy's transcript ------------
+# The transcript layout is agy's own and undocumented: any mismatch omits the line.
+fx="$REPO_ROOT/tests/ai-sandbox/fixtures/agy-transcript-denied-call.jsonl"
+tdir() { printf '%s/.gemini/antigravity-cli/brain/%s/.system_generated/logs' "$HOME" "$1"; }
+mkdir -p "$(tdir tc-1)"; cp "$fx" "$(tdir tc-1)/transcript.jsonl"
+STUB_OUT='{"conversation_id":"tc-1","status":"CANCELED","message":"x"}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"; rc=$?
+assert_eq       "canceled run still exits 1"      "$rc" '1'
+assert_contains "last tool call line names the call" "$(cat "$tmp/e")" 'ai-delegate: last tool call: run_command CommandLine=harmless-fixture-command --flag value'
+assert_contains "existing status line kept"       "$(cat "$tmp/e")" 'CANCELED x'
+STUB_OUT='{"conversation_id":"tc-1","status":"SUCCESS","response":" "}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"; rc=$?
+assert_eq       "empty response still exits 1"    "$rc" '1'
+assert_contains "empty response names the call"   "$(cat "$tmp/e")" 'ai-delegate: last tool call: run_command'
+assert_contains "empty-response message kept"     "$(cat "$tmp/e")" 'agy returned an empty response'
+long=$(head -c 400 /dev/zero | tr '\0' 'y')
+mkdir -p "$(tdir tc-long)"
+python3 - "$fx" "$(tdir tc-long)/transcript.jsonl" "$long" <<'PYEOF'
+import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1])]
+lines[-1]["tool_calls"][0]["args"] = {"CommandLine": json.dumps(sys.argv[3])}
+open(sys.argv[2], "w").write("".join(json.dumps(l) + "\n" for l in lines))
+PYEOF
+STUB_OUT='{"conversation_id":"tc-long","status":"CANCELED"}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"
+assert_eq       "a 400-character argument is cut to 300" "$(sed -n 's/^ai-delegate: last tool call: run_command //p' "$tmp/e" | awk '{print length($0)}')" '300'
+STUB_OUT='{"conversation_id":"tc-none","status":"CANCELED","message":"x"}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"; rc=$?
+assert_eq       "no transcript: exit 1 as before" "$rc" '1'
+assert_eq       "no transcript: no last-call line" "$(grep -c 'last tool call' "$tmp/e")" '0'
+assert_contains "no transcript: status line kept" "$(cat "$tmp/e")" 'CANCELED x'
+mkdir -p "$(tdir tc-bad)"; printf 'not json\n' > "$(tdir tc-bad)/transcript.jsonl"
+STUB_OUT='{"conversation_id":"tc-bad","status":"CANCELED","message":"x"}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"; rc=$?
+assert_eq       "unreadable transcript: exit 1"   "$rc" '1'
+assert_eq       "unreadable transcript: no line"  "$(grep -c 'last tool call' "$tmp/e")" '0'
+mkdir -p "$(tdir tc-nocall)"; head -3 "$fx" > "$(tdir tc-nocall)/transcript.jsonl"
+STUB_OUT='{"conversation_id":"tc-nocall","status":"CANCELED","message":"x"}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"
+assert_eq       "last step without tool_calls: no line" "$(grep -c 'last tool call' "$tmp/e")" '0'
+STUB_OUT='{"conversation_id":"tc-1","status":"SUCCESS","response":"fine"}' "$DELEGATE" scout "$tmp/task.md" >"$tmp/o" 2>"$tmp/e"; rc=$?
+assert_eq       "success: exit 0"                 "$rc" '0'
+assert_eq       "success: no last-call line"      "$(grep -c 'last tool call' "$tmp/e")" '0'
+
 cd /; rm -rf "$tmp"
 finish
