@@ -577,10 +577,12 @@ if os.path.isdir(roles):
         # description is the closest thing, for projects that link it in.
         with open(os.path.join(out, "antigravity/rules", name + ".md"), "w", encoding="utf-8") as f:
             f.write("---\ntrigger: model_decision\ndescription: %s\n---\n\n%s" % (description, body))
-        # Codex custom agents are TOML; registering them in config.toml is left
-        # to the user until the format is verified against an installed Codex.
-        # Codex also reads the global rules (~/.codex/AGENTS.md) in an agent's
-        # session, so the role says it is not the lead: the persona is the lead's.
+        # Codex custom agents are TOML; codex 0.169.0 offers them to its spawn_agent
+        # tool as agent_type choices with no config.toml entry. A root `codex` or
+        # `codex exec` run never gets them: it reads the global rules
+        # (~/.codex/AGENTS.md) as the lead. The sentence below is therefore right for
+        # a sub-agent that a root session spawns, or for a run that is given the text
+        # as developer_instructions, and nothing else.
         not_lead = "You are not the lead; the lead's persona in the global rules does not apply to you.\n\n"
         with open(os.path.join(out, "codex/agents", name + ".toml"), "w", encoding="utf-8") as f:
             f.write("name = %s\ndescription = %s\ndeveloper_instructions = '''\n%s%s'''\n"

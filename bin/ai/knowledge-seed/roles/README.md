@@ -23,4 +23,4 @@ Rendered by `ai-knowledge render` to:
 | Claude Code | `~/.claude/agents/<name>.md`, the file verbatim (subagent definition) |
 | Gemini CLI | `~/.gemini/agents/<name>.md`, the file without the Claude-only `tools:`, `model:` and `effort:` keys |
 | Antigravity | `antigravity/rules/<name>.md` with `trigger: model_decision` and the description; symlink it into a project's `.agents/rules/` when wanted |
-| Codex | `~/.codex/agents/<name>.toml` with `name`, `description`, `developer_instructions`; register it in `config.toml` when wanted |
+| Codex | `~/.codex/agents/<name>.toml` with `name`, `description`, `developer_instructions`; offered to codex's `spawn_agent` as a sub-agent role (a root `codex` run does not apply it) |
