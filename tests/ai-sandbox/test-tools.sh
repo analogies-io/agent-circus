@@ -198,8 +198,10 @@ assert_contains "notes forbid a second-reviewer subagent" "$brain" 'Never spawn 
 assert_contains "notes say only the lead delegates"  "$brain" 'Only the lead runs `ai-delegate`; subagents never call it.'
 assert_contains "notes give the delegate timeout"   "$brain" 'timeout of at least 600000 ms'
 assert_contains "notes say how to run it in the background" "$brain" 'or run it in the background'
-assert_contains "notes name the conversation id line" "$brain" '`ai-delegate: conversation_id=<id>`'
-assert_contains "notes say how round 2 resumes"     "$brain" '`--conversation <id>` to continue round 1'
+assert_contains "notes route fetched-document tasks away from ai-delegate" "$brain" 'first, except a task that needs text from a fetched document: that goes to the'
+assert_contains "notes name the fetched-document route"  "$brain" 'Claude scout subagent or a script.'
+assert_contains "notes point to the delegation skill" "$brain" '`external-model-delegation`, the instruction for using any external model.'
+assert_eq "notes no longer claim agy fetches URLs" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c 'may fetch URLs')" 0
 assert_contains "ai-delegate is installed in the image" "$df" 'COPY ai-delegate       /usr/local/bin/ai-delegate'
 assert_no_file  "ai-delegate is not a host helper (it runs in the image only)"  "$AI_SANDBOX_ROOT/bin/ai-delegate"
 assert_contains "notes mention net-tools"           "$brain" '`net-tools`'
@@ -214,15 +216,26 @@ sf="$mh/.gemini/antigravity-cli/settings.json"
 printf '{"colorScheme":"x","permissions":{"allow":["a"],"deny":["d"]}}' > "$sf"; chmod 0640 "$sf"
 HOME="$mh" python3 "$merge" "$sf"
 assert_eq "rules merged, other keys kept" \
-    "$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));a=d["permissions"]["allow"];print(d["colorScheme"],a[:2],a[-2],a[-1],len(a),d["permissions"]["deny"])' "$sf")" "x ['a', 'read_url(*)'] command(jq) read_file($mh/knowledge) 29 ['d']"
+    "$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));a=d["permissions"]["allow"];print(d["colorScheme"],a[:2],a[-2],a[-1],len(a),d["permissions"]["deny"])' "$sf")" "x ['a', 'read_url(*)'] read_file($mh/knowledge) read_file($mh/.gemini/agents) 30 ['d']"
 assert_eq "knowledge dir is readable outside the workspace" "$(grep -c -F "read_file($mh/knowledge)\"" "$sf")" '1'
+assert_eq "the role directory is readable outside the workspace" "$(grep -c -F "read_file($mh/.gemini/agents)\"" "$sf")" '1'
+assert_eq "exactly the two read_file grants" "$(python3 -c 'import json,sys;print(sorted(g for g in json.load(open(sys.argv[1]))["permissions"]["allow"] if g.startswith("read_file(")))' "$sf")" "['read_file($mh/.gemini/agents)', 'read_file($mh/knowledge)']"
 assert_eq "no write grant" "$(grep -c 'write_file' "$sf")" '0'
 assert_contains "ls is granted" "$(cat "$sf")" 'command(ls)'
 assert_eq "no write-capable tool is granted" "$(grep -c -E 'command\\((sed|awk|tee|xargs|git|rm|mv|cp|bash|sh|python3?)\\)' "$sf")" '0'
 assert_eq "mode kept" "$(stat -c %a "$sf")" '640'
 HOME="$mh" python3 "$merge" "$sf"
 assert_eq "merge is idempotent" "$(grep -c 'read_url' "$sf")" '1'
-assert_eq "knowledge grant is idempotent" "$(grep -c 'read_file' "$sf")" '1'
+assert_eq "read_file grants are idempotent" "$(grep -c 'read_file' "$sf")" '2'
+python3 - "$sf" "$mh" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["permissions"]["allow"].remove("read_file(%s/.gemini/agents)" % sys.argv[2])
+json.dump(d, open(sys.argv[1], "w"))
+PYEOF
+assert_eq "a 29-entry file loses nothing" "$(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1]))["permissions"]["allow"]))' "$sf")" '29'
+HOME="$mh" python3 "$merge" "$sf"
+assert_eq "a file with today's entries gains exactly the role directory grant" "$(python3 -c 'import json,sys;a=json.load(open(sys.argv[1]))["permissions"]["allow"];print(len(a),a[-1])' "$sf")" "30 read_file($mh/.gemini/agents)"
 printf '{"colorScheme":"x"}' > "$sf"; python3 "$merge" "$sf"
 assert_contains "allow list created when absent" "$(cat "$sf")" 'read_url(*)'
 printf 'not json' > "$sf"; python3 "$merge" "$sf" 2>/dev/null

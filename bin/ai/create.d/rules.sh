@@ -98,17 +98,16 @@ TOOL_NOTES="- \`headroom\` -- token compression for tool output, logs and files
 - \`agy -p \"<prompt>\" --model <id>\` may receive project content (it is an
   approved model provider here). Call it as one bare command with the prompt
   right after \`-p\`, before \`--model\`; do not chain it with other commands. If
-  \`agy models\` says it is not signed in, use Claude instead. Headless agy may
-  fetch URLs and run read-only shell tools (\`ls\`, \`cat\`, \`grep\`, \`find\`,
-  \`diff\` and the like; the list is in the entrypoint); it cannot write files
-  or run anything else, and a denied call cancels its run.
+  \`agy models\` says it is not signed in, use Claude instead.
 - For scout, writer and second-reviewer tasks, use \`ai-delegate <role> <task-file>\`
-  first; spawn the Claude subagent of the same name only when it exits 3 (agy not
-  signed in) or 1 (agy failed). Never spawn \`second-reviewer\` as a Claude subagent.
-  Only the lead runs \`ai-delegate\`; subagents never call it. Give its Bash call a
-  timeout of at least 600000 ms or run it in the background: agy may take 9 minutes.
-  It prints \`ai-delegate: conversation_id=<id>\` on stderr; round 2 of a second
-  review passes that id as \`--conversation <id>\` to continue round 1.
+  first, except a task that needs text from a fetched document: that goes to the
+  Claude scout subagent or a script. Spawn the Claude subagent of the same role
+  only when it exits 3 (agy not signed in) or 1 (agy failed).
+  Never spawn \`second-reviewer\` as a Claude subagent.
+  Only the lead runs \`ai-delegate\`; subagents never call it.
+  Give its Bash call a timeout of at least 600000 ms or run it in the background:
+  agy may take 9 minutes. Before writing any such task, read the skill
+  \`external-model-delegation\`, the instruction for using any external model.
 - \`./gradlew --offline\` works for what the host has downloaded, and the
   network stays available; writes to the Gradle and Maven caches are
   discarded at the next container start; the host's \`gradle.properties\`,
