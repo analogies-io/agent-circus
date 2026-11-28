@@ -313,6 +313,13 @@ assert_eq       "codex: non-zero exit gives 1" "$rc" '1'
 assert_contains "codex: its stderr line is reported" "$(cat "$tmp/e")" 'codex boom'
 assert_eq       "codex failure does not start agy" "$([ -e "$tmp/argv" ] && echo yes || echo no)" 'no'
 assert_eq       "codex: run directory removed after failure" "$(ls -A "$tmp/repo/.ai-delegate" | wc -l | tr -d ' ')" '0'
+# and the reverse: an agy failure or sign-out never starts codex
+rm -f "$tmp/codex-argv"
+STUB_OUT='{"status":"CANCELED","message":"timed out"}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>&1; rc=$?
+assert_eq       "agy failure: exits 1"       "$rc" '1'
+STUB_SIGNED_OUT=1 "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>&1; rc=$?
+assert_eq       "agy sign-out: exits 3"      "$rc" '3'
+assert_eq       "agy failure or sign-out does not start codex" "$([ -e "$tmp/codex-argv" ] && echo yes || echo no)" 'no'
 STUB_CODEX_OUT='' "$DELEGATE" scout "$tmp/task.md" --runtime codex >"$tmp/o" 2>"$tmp/e"; rc=$?
 assert_eq       "codex: empty last message gives 1" "$rc" '1'
 assert_contains "codex: empty message reported" "$(cat "$tmp/e")" 'empty'
