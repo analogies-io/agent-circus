@@ -324,8 +324,10 @@ assert_eq       "codex second-reviewer: not logged in gives 3" "$rc" '3'
 assert_contains "codex second-reviewer: no Claude fallback" "$(cat "$tmp/e")" 'no Claude fallback: ask the user to log codex in'
 PATH_SAVE="$PATH"
 mkdir -p "$tmp/nostub"
-for t in git awk timeout mktemp dirname rm grep mkdir cat date sed wc tr printf; do p0=$(command -v "$t") && ln -sf "$p0" "$tmp/nostub/$t"; done
-PATH="$tmp/nostub:$(dirname "$(command -v python3)")"
+for t in bash python3 git awk timeout mktemp dirname rm grep mkdir cat date sed wc tr printf; do p0=$(command -v "$t") && ln -sf "$p0" "$tmp/nostub/$t"; done
+# Only the links: the directory of python3 can hold a real codex (/usr/bin in the image).
+assert_eq       "codex is absent from the missing-codex PATH" "$(PATH="$tmp/nostub" command -v codex || echo none)" 'none'
+PATH="$tmp/nostub"
 "$DELEGATE" scout "$tmp/task.md" --runtime codex >"$tmp/o" 2>"$tmp/e"; rc=$?
 PATH="$PATH_SAVE"
 assert_eq       "codex missing from PATH gives 3" "$rc" '3'
