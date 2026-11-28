@@ -196,6 +196,16 @@ assert_eq       "unreadable transcript: no line"  "$(grep -c 'last tool call' "$
 mkdir -p "$(tdir tc-nocall)"; head -3 "$fx" > "$(tdir tc-nocall)/transcript.jsonl"
 STUB_OUT='{"conversation_id":"tc-nocall","status":"CANCELED","message":"x"}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"
 assert_eq       "last step without tool_calls: no line" "$(grep -c 'last tool call' "$tmp/e")" '0'
+# A conversation id from agy is untrusted: it never points the reader outside brain/.
+mkdir -p "$HOME/.gemini/antigravity-cli/.system_generated/logs"; cp "$fx" "$HOME/.gemini/antigravity-cli/.system_generated/logs/transcript.jsonl"
+for cid in '..' '../brain/tc-1'; do
+    STUB_OUT="{\"conversation_id\":\"$cid\",\"status\":\"CANCELED\",\"message\":\"x\"}" "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"; rc=$?
+    assert_eq   "conversation id $cid: exit 1"      "$rc" '1'
+    assert_eq   "conversation id $cid: no line"     "$(grep -c 'last tool call' "$tmp/e")" '0'
+done
+STUB_OUT='{"conversation_id":5,"status":"CANCELED","message":"x"}' "$DELEGATE" scout "$tmp/task.md" >/dev/null 2>"$tmp/e"; rc=$?
+assert_eq       "non-string conversation id: exit 1" "$rc" '1'
+assert_eq       "non-string conversation id: no traceback" "$(grep -c 'Traceback' "$tmp/e")" '0'
 STUB_OUT='{"conversation_id":"tc-1","status":"SUCCESS","response":"fine"}' "$DELEGATE" scout "$tmp/task.md" >"$tmp/o" 2>"$tmp/e"; rc=$?
 assert_eq       "success: exit 0"                 "$rc" '0'
 assert_eq       "success: no last-call line"      "$(grep -c 'last tool call' "$tmp/e")" '0'

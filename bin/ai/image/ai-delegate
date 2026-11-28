@@ -127,7 +127,7 @@ def last_tool_call(cid):
         return None
 def report_last_call():
     cid = d.get("conversation_id")
-    if cid and os.path.basename(cid) == cid:
+    if isinstance(cid, str) and cid not in ("", ".", "..") and os.path.basename(cid) == cid:
         line = last_tool_call(cid)
         if line:
             sys.stderr.write("ai-delegate: last tool call: %s\n" % line)
