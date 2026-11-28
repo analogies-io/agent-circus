@@ -198,8 +198,10 @@ assert_contains "notes forbid a second-reviewer subagent" "$brain" 'Never spawn 
 assert_contains "notes say only the lead delegates"  "$brain" 'Only the lead runs `ai-delegate`; subagents never call it.'
 assert_contains "notes give the delegate timeout"   "$brain" 'timeout of at least 600000 ms'
 assert_contains "notes say how to run it in the background" "$brain" 'or run it in the background'
-assert_contains "notes name the conversation id line" "$brain" '`ai-delegate: conversation_id=<id>`'
-assert_contains "notes say how round 2 resumes"     "$brain" '`--conversation <id>` to continue round 1'
+assert_contains "notes route fetched-document tasks away from ai-delegate" "$brain" 'first, except a task that needs text from a fetched document: that goes to the'
+assert_contains "notes name the fetched-document route"  "$brain" 'Claude scout subagent or a script.'
+assert_contains "notes point to the delegation skill" "$brain" '`external-model-delegation`, the instruction for using any external model.'
+assert_eq "notes no longer claim agy fetches URLs" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c 'may fetch URLs')" 0
 assert_contains "ai-delegate is installed in the image" "$df" 'COPY ai-delegate       /usr/local/bin/ai-delegate'
 assert_no_file  "ai-delegate is not a host helper (it runs in the image only)"  "$AI_SANDBOX_ROOT/bin/ai-delegate"
 assert_contains "notes mention net-tools"           "$brain" '`net-tools`'
