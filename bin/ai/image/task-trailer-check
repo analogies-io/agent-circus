@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Advisory commit-msg check: warns on stderr when a commit message has no `Task: <key>`
+# trailer in its last block. It never blocks a commit: every failure inside (no message
+# file, git's trailer parser failing, no repository) ends in exit 0, silently.
+# Used by .githooks/commit-msg (dev-tools) and by the shim the sandbox entrypoint installs
+# into a project's repository (bin/ai/image/entrypoint.sh).
+
+check() {
+    local msg=${1:-} body subject trailers
+    [ -n "$msg" ] && [ -r "$msg" ] || return 0
+    body=$(sed '/^#/d' "$msg" 2>/dev/null) || return 0
+    [ -n "$(printf '%s' "$body" | tr -d '[:space:]')" ] || return 0     # empty or comment-only
+    subject=$(printf '%s\n' "$body" | sed -n '/[^[:space:]]/{p;q}')
+    case "$subject" in 'fixup!'* | 'squash!'* | 'amend!'*) return 0 ;; esac
+    [ -e "$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)" ] && return 0   # merge: git writes the message
+    trailers=$(printf '%s\n' "$body" | git interpret-trailers --parse 2>/dev/null) || return 0
+    printf '%s\n' "$trailers" | grep -qiE '^Task:[[:space:]]*[^[:space:]]' && return 0
+    echo "task-trailer-check: this commit has no 'Task: <key>' trailer. The rules want one on a commit that serves a task: add it with 'git commit --amend'. Ignore this if the commit serves no task." >&2
+}
+
+check "$@" || true
+exit 0
