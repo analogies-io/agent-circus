@@ -90,6 +90,38 @@ if [ "${SANDBOX_KNOWLEDGE:-0}" = "2" ] && command -v sandbox-knowledge-sync >/de
     timeout 60 sandbox-knowledge-sync || echo "sandbox: sandbox-knowledge-sync did not finish; sandbox-doctor shows the host's last status" >&2
 fi
 
+# --- Task trailer hook -----------------------------------------------------
+# Installs an advisory commit-msg shim into the hooks directory of the repository at the
+# working directory (compose working_dir), where the image's task-trailer-check warns about
+# a missing `Task:` trailer. Never fails the start. The shim is written into a tree the host
+# also sees, so it must be harmless without the image: it runs the check only when present.
+# It skips a repository with its own core.hooksPath (dev-tools uses .githooks/commit-msg)
+# and never replaces a commit-msg that lacks its marker.
+install_task_trailer_shim() {
+    command -v task-trailer-check >/dev/null 2>&1 || return 0
+    git rev-parse --git-dir >/dev/null 2>&1 || return 0
+    git config --get core.hooksPath >/dev/null 2>&1 && return 0
+    local hooks hook
+    hooks=$(git rev-parse --git-path hooks 2>/dev/null) || return 0
+    hook="$hooks/commit-msg"
+    if [ -e "$hook" ] || [ -L "$hook" ]; then
+        grep -q 'ai-sandbox-task-trailer-shim' "$hook" 2>/dev/null || return 0
+    fi
+    mkdir -p "$hooks" || return 1
+    cat > "$hook.new" <<'TT_SHIM' || { rm -f "$hook.new"; return 1; }
+#!/bin/sh
+# ai-sandbox-task-trailer-shim: installed by the sandbox entrypoint, refreshed on every start.
+# Advisory: warns about a missing `Task:` trailer, never blocks, does nothing without the check.
+check=/usr/local/bin/task-trailer-check
+if [ -f "$check" ] && [ -x "$check" ]; then
+    "$check" "$@"
+fi
+exit 0
+TT_SHIM
+    chmod +x "$hook.new" && mv -f "$hook.new" "$hook" || { rm -f "$hook.new"; return 1; }
+}
+install_task_trailer_shim 2>/dev/null || echo "sandbox: could not install the commit-msg trailer check in this repository's hooks" >&2
+
 # --- agy grants ------------------------------------------------------------
 # Merge the sandbox's agy grants into its own agy settings; never fail the
 # start. read_url(*) is the grant for agy's URL tool (agent-roles design D21): the

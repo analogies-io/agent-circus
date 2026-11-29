@@ -224,6 +224,11 @@ assert_contains "knowledge repository: notes say the lead picks the runtime" "$k
 assert_contains "knowledge repository: notes say each runtime needs a login in the sandbox" "$kenv" 'only if you are logged in to it inside this sandbox (`agy models`, `codex login status`)'
 rm -f "$kroot/config"
 assert_eq "notes no longer claim agy fetches URLs" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c 'may fetch URLs')" 0
+assert_contains "task-trailer-check is installed in the image" "$df" 'COPY task-trailer-check /usr/local/bin/task-trailer-check'
+assert_contains "and made executable" "$df" '/usr/local/bin/task-trailer-check \'
+assert_file     "task-trailer-check is in the build context" "$build/task-trailer-check"
+assert_eq "task-trailer-check is not a host entry point" "$(awk '$1 == "entry" {print $2}' "$REPO_ROOT/bin/ai/MANIFEST" | grep -c 'task-trailer-check')" 0
+assert_eq "task-trailer-check is an image file of the manifest" "$(awk '$1 == "image" && $2 == "bin/ai/image/task-trailer-check"' "$REPO_ROOT/bin/ai/MANIFEST" | wc -l | tr -d ' ')" 1
 assert_contains "ai-delegate is installed in the image" "$df" 'COPY ai-delegate       /usr/local/bin/ai-delegate'
 assert_no_file  "ai-delegate is not a host helper (it runs in the image only)"  "$AI_SANDBOX_ROOT/bin/ai-delegate"
 assert_contains "notes mention net-tools"           "$brain" '`net-tools`'

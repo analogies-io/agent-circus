@@ -144,6 +144,7 @@ COPY sandbox-env.sh   /etc/ai-sandbox-env.sh
 COPY sandbox-sdk      /usr/local/bin/sdk
 COPY ai-delegate       /usr/local/bin/ai-delegate
 COPY sandbox-knowledge-sync /usr/local/bin/sandbox-knowledge-sync
+COPY task-trailer-check /usr/local/bin/task-trailer-check
 COPY context-statusline /usr/local/bin/context-statusline
 COPY xdg-open         /usr/local/bin/xdg-open
 COPY claude-managed-settings.json /etc/claude-code/managed-settings.json
@@ -155,6 +156,7 @@ RUN mv /usr/bin/xdg-open /usr/bin/xdg-open-original \
                 /usr/local/bin/sandbox-desktop /usr/local/bin/xdg-open \
                 /usr/local/bin/idea /usr/local/bin/sdk /usr/local/bin/ai-delegate \
                 /usr/local/bin/sandbox-knowledge-sync \
+                /usr/local/bin/task-trailer-check \
                 /usr/local/bin/context-statusline \
     && chmod 0644 /etc/claude-code/managed-settings.json \
     && ln -s /etc/ai-sandbox-env.sh /etc/profile.d/ai-sandbox.sh \

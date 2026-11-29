@@ -55,6 +55,7 @@ image bin/ai/image/sandbox-env.sh
 image bin/ai/image/sandbox-idea
 image bin/ai/image/sandbox-knowledge-sync
 image bin/ai/image/sandbox-sdk
+image bin/ai/image/task-trailer-check
 image bin/ai/image/xdg-open
 image bin/ai/context-statusline
 
