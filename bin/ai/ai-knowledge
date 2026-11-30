@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# ai-knowledge -- the host side of the shared knowledge repository.
+# ai-knowledge -- the host side of the shared knowledge repository: the one
+# place where what the agents learn is written down, and where you decide what
+# stays.
 #
 # One private git repository holds the global, project-independent knowledge:
 # rules/global.md, roles/<name>.md, skills/<name>/ and decisions.md. Every
@@ -7,31 +9,44 @@
 # changes through its own clone: main checked out, one local branch
 # proposal/<date>-<slug>-<hex> per proposal. The integrator sandbox's clone
 # carries every open proposal branch and closes them with an ours-merge.
-# A process report is a ref in refs/reports/<name>, outside main and refs/heads:
-# every clone's is pushed once, only the integrator receives and closes them.
+# A process report is a ref in refs/reports/<name>, outside main and
+# refs/heads: every clone's is pushed once, only the integrator receives and
+# closes them.
 #
-# No sandbox has git credentials, so every fetch, merge and push happens here.
-# The host never runs git in a sandbox's clone, which the sandbox can write: it
-# reads the clone's branches and reports through ai_sandbox_confined_fetch into
-# refs/sandbox/<id>/ of its own repository (~/.ai-sandbox/knowledge/main), decides
-# there against its own refs/remotes/origin/main, and publishes from there. The clone
-# itself is made and updated by sandbox-knowledge-sync, inside the sandbox, from the
-# read-only bare origin this script refreshes (<sandbox dir>/knowledge-origin.git),
-# and removes a ref only as the status file lists it. A sync never fails create-ai-sandbox.sh:
-# whatever goes wrong is written to <sandbox dir>/status/knowledge, which
-# sandbox-doctor shows. After a sync a running sandbox of the current stamp
-# is made to run its command (docker exec).
+# No sandbox has git credentials, so every fetch, merge and push happens here,
+# where you are. The host never runs git in a sandbox's clone, which the
+# sandbox can write: it reads the clone's branches and reports through
+# ai_sandbox_confined_fetch into refs/sandbox/<id>/ of its own repository
+# (~/.ai-sandbox/knowledge/main), decides there against its own
+# refs/remotes/origin/main, and publishes from there. The clone itself is made
+# and updated by sandbox-knowledge-sync, inside the sandbox, from the
+# read-only bare origin this script refreshes
+# (<sandbox dir>/knowledge-origin.git), and removes a ref only as the status
+# file lists it. A sync never fails create-ai-sandbox.sh: whatever goes wrong
+# is written to <sandbox dir>/status/knowledge, which sandbox-doctor shows.
+# After a sync a running sandbox of the current stamp is made to run its
+# command (docker exec).
 #
-#   ai-knowledge init <remote-url> [--integrator DIR]  configure; seed an empty remote; render
-#   ai-knowledge sync [PROJECT_DIR]                     main + render, then publish this project's clone
-#   ai-knowledge sync --all                             main + render, then every current sandbox's clone
-#                                                       in parallel (AI_KNOWLEDGE_JOBS, default 4)
-#   ai-knowledge render                                 render main into the shared store
-#   ai-knowledge status [PROJECT_DIR]                   config and the last sync status
-#   ai-knowledge proposals [--repo DIR]                 list open proposal files across proposal/* branches
-#   ai-knowledge reports [--repo DIR]                   list open report files across refs/reports/* (not branches; never in main)
-#   ai-knowledge propose FILE [--repo DIR] [--slug S] [--project-id ID] [--machine M] [--project P] [--push]
-#                                                       file FILE as a proposal/* branch from origin/main
+# Commands:
+#   ai-knowledge init <remote-url> [--integrator DIR]
+#       configure; seed an empty remote; render
+#   ai-knowledge sync [PROJECT_DIR]
+#       main + render, then publish this project's clone
+#   ai-knowledge sync --all
+#       main + render, then every current sandbox's clone in parallel
+#       (AI_KNOWLEDGE_JOBS, default 4)
+#   ai-knowledge render
+#       render main into the shared store
+#   ai-knowledge status [PROJECT_DIR]
+#       config and the last sync status
+#   ai-knowledge proposals [--repo DIR]
+#       list open proposal files across proposal/* branches
+#   ai-knowledge reports [--repo DIR]
+#       list open report files across refs/reports/* (not branches; never in
+#       main)
+#   ai-knowledge propose FILE [--repo DIR] [--slug S] [--project-id ID]
+#                            [--machine M] [--project P] [--push]
+#       file FILE as a proposal/* branch from origin/main
 set -Eeuo pipefail
 HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # set -e ends the script on any unguarded failure, inside functions too (-E);
