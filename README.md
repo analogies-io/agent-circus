@@ -39,9 +39,9 @@ flowchart LR
 
 ## Supported host
 
-The circus has one tested venue.
+The circus has two tested venues.
 
-Ubuntu 22.04 on x86_64 is the only tested one. You need Docker Engine with the
+Ubuntu 22.04 and 24.04 on x86_64 are the tested ones (both used daily by the author). You need Docker Engine with the
 `compose` and `buildx` plugins, `git`, `rsync` and `python3`.
 
 ## Quick start

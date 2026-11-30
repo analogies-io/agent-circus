@@ -24,5 +24,5 @@ not open a public issue for a vulnerability. There is no promised response time.
 - Options documented as weakening isolation (`--with-docker`, `--audio`,
   `--display=host`, `--host-logins`).
 - Behaviour of the agents themselves (Claude Code, Codex, agy) and their logins.
-- Other hosts than the tested one, and the utilities listed as "Other utilities"
+- Other hosts than the tested ones, and the utilities listed as "Other utilities"
   in the README.
