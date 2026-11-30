@@ -51,7 +51,9 @@ The slow part is Docker building the image, not you.
 ```sh
 git clone https://github.com/analogies-io/agent-circus.git
 cd agent-circus
-bin/ai/ai-sandbox-install --from .   # shows the changes, asks, installs into ~/.ai-sandbox
+bin/ai/ai-sandbox-install   # first run: creates ~/.ai-sandbox/installed/src.git, then says it has no hosting remote
+git --git-dir="$HOME/.ai-sandbox/installed/src.git" remote add origin https://github.com/analogies-io/agent-circus.git
+bin/ai/ai-sandbox-install   # fetches main, shows what it installs, asks, installs into ~/.ai-sandbox
 ```
 
 `ai-sandbox-install` adds a block to your `~/.bashrc` that puts `~/.ai-sandbox/bin`
@@ -75,9 +77,10 @@ Update later with `ai-sandbox-install` (default revision: `main`).
 
 ## Delegation to agy and codex
 
-Inside a sandbox, Claude Code may call `agy` and `codex` without asking. They
-work only if you log in to them inside that sandbox, so not logging in is how you
-keep a project's content away from them. A sandbox exists so an agent can work
+Inside a sandbox, Claude Code may call `agy` without asking, directly or through
+`ai-delegate`; `codex` is installed as well. Both work only if you log in to them
+inside that sandbox, so not logging in is how you keep a project's content away
+from them. A sandbox exists so an agent can work
 without needless limits; its boundary is the container, not a prompt for every
 command. Even a circus needs a fence, not a chaperone for every juggler.
 
