@@ -40,7 +40,7 @@ stubs="$tmp/xstubs"; mkdir -p "$stubs"
 printf '%s\n' '#!/usr/bin/env python3' 'import os, socket, sys, time' \
     'p = "/tmp/.X11-unix/X" + sys.argv[1].lstrip(":")' 'os.path.lexists(p) and os.unlink(p)' \
     's = socket.socket(socket.AF_UNIX); s.bind(p)' 'time.sleep(120)' > "$stubs/Xephyr"
-printf '#!/bin/sh\nexit 0\n' > "$stubs/Xvfb"; cp "$stubs/Xvfb" "$stubs/xpra"; chmod +x "$stubs"/*
+printf '#!/bin/sh\nexit 0\n' > "$stubs/Xvfb"; cp "$stubs/Xvfb" "$stubs/xpra"; cp "$stubs/Xvfb" "$stubs/xauth"; chmod +x "$stubs"/*
 x11_made=no; [ -d /tmp/.X11-unix ] || { mkdir -p /tmp/.X11-unix && x11_made=yes; }
 cleanup_x() {
     pkill -f "$stubs/Xephyr" 2>/dev/null || true
@@ -60,7 +60,7 @@ for pj in "$pn" "$px"; do
     d=$(dir "$pj")
     for f in "$d/start-display.sh" "$d/stop-display.sh"; do
         assert_eq "O11: $(basename "$f") of $(basename "$pj") holds no mkdir, chmod, ln or rm that names the socket directory" \
-            "$(grep -vE '\bnofollow (mkdir|hardlink|remove) ' "$f" | grep -cE '\b(mkdir|chmod|ln|rm)\b.*(SOCK_DIR|SOCK_REL|X11_SOCKET_DIR|\.ai-sandbox-)')" 0
+            "$([ -f "$f" ] || { echo "missing: $f"; exit; }; grep -vE '\bnofollow (mkdir|hardlink|remove) ' "$f" | grep -cE '\b(mkdir|chmod|ln|rm)\b.*(SOCK_DIR|SOCK_REL|X11_SOCKET_DIR|\.ai-sandbox-)')" 0
     done
 done
 assert_eq "O11: display.sh holds no mkdir, chmod, ln or rm that names the socket directory" \
