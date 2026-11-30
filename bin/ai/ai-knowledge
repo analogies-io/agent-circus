@@ -702,11 +702,14 @@ prepare_targets() {
 # holds the very commit of refs/reports/<name> (refs/origin-reports/<name>): the archive is created once and never
 # moved, so it outlives the report's deletion and tells every clone and host the report was closed. An archive at
 # another commit closes nothing.
-closed_on_remote() {   # <name>
-    local a r
+archived_at() {   # <name> <commit>: the archive holds exactly this commit (peeled)
+    local a
+    [ -n "$2" ] || return 1
     a=$(hostgit rev-parse -q --verify "refs/origin-archive/$1^{commit}" 2>/dev/null || true)
-    r=$(hostgit rev-parse -q --verify "refs/origin-reports/$1^{commit}" 2>/dev/null || true)
-    [ -n "$a" ] && [ "$a" = "$r" ]
+    [ -n "$a" ] && [ "$a" = "$2" ]
+}
+closed_on_remote() {   # <name>
+    archived_at "$1" "$(hostgit rev-parse -q --verify "refs/origin-reports/$1^{commit}" 2>/dev/null || true)"
 }
 
 # C-KNOW: the sandbox's origin is rewritten from the host's own refs, never from the
@@ -1071,7 +1074,7 @@ sync_clone() {
         if [ "$role" = integrator ]; then
             [ "$(hostgit rev-parse -q --verify "refs/origin-reports/$rname" 2>/dev/null || true)" != "$rtip" ] || continue
             # closed on the remote (its archive holds this commit): another clone's report, never pushed back
-            [ "$(hostgit rev-parse -q --verify "refs/origin-archive/$rname" 2>/dev/null || true)" != "$rtip" ] || continue
+            ! archived_at "$rname" "$rtip" || continue
         elif [ "$(hostgit rev-parse -q --verify "$rrec" 2>/dev/null || true)" = "$rtip" ]; then
             STATUS_KEYS+=("pushed-report=$rname"); continue
         fi
@@ -1164,7 +1167,7 @@ sync_clone() {
                 case $rlisted in *" $rname "*) continue ;; esac
                 rmtip=$(hostgit rev-parse -q --verify "$rref^{commit}" 2>/dev/null || true)
                 [ -n "$rmtip" ] || continue
-                [ "$(hostgit rev-parse -q --verify "refs/origin-archive/$rname" 2>/dev/null || true)" = "$rmtip" ] || continue
+                archived_at "$rname" "$rmtip" || continue
                 ! hostgit show-ref -q --verify "refs/origin-reports/$rname" || continue
                 STATUS_KEYS+=("closed-report=$rname"); rlisted="$rlisted$rname "
             done < <(hostgit for-each-ref --format='%(refname)' "$mirror/reports/")
