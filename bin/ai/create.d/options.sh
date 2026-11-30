@@ -53,8 +53,8 @@ Options:
                    sandbox can record from your microphone, and a program in
                    the sandbox can make the host's sound server, which runs as
                    you, act on its requests: a sandbox with --audio is outside
-                   the promise that a sandbox is given no host daemon's
-                   socket but its display's.
+                   the promise that a sandbox is
+                   given no host daemon's socket but its display's.
                    Remembered until --no-audio.
   --no-audio       Drop a remembered --audio: the host's sound stays out of the
                    sandbox.
@@ -70,9 +70,10 @@ Options:
                    mode and copies nothing: run 'ai-sandbox-account refresh'.
                    There is no way back by option: 'ai-sandbox-account reset'
                    removes the copied logins and records the inside mode.
-  --memory=GB      RAM the sandbox may use, a whole number of GB. Default: 2
-                   (one CPU core). Remembered. The sandbox gets half as many
-                   CPU cores as GB, rounded up (see Resources below).
+  --memory=GB      RAM the sandbox may use, a whole number of GB.
+                   Default: 2 (one CPU core). Remembered. The sandbox gets
+                   half as many CPU cores as GB, rounded up (see Resources
+                   below).
   --rebuild        Force a no-cache rebuild of the image. That image is
                    shared by every project, so other sandboxes pick up the new
                    one on their next start.
