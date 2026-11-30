@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/logo.svg" alt="agent-circus logo" width="160"></p>
+
 # agent-circus
 
 *A circus for your AI agents, with a very patient ringmaster.*
