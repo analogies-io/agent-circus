@@ -372,5 +372,17 @@ assert_eq       "--runtime other gives 2"    "$rc" '2'
 "$DELEGATE" scout "$tmp/task.md" --runtime >/dev/null 2>&1; rc=$?
 assert_eq       "--runtime without value gives 2" "$rc" '2'
 
+# --help: stdout, exit 0, and what it says about the codex mode is the mode the route passes
+help_out=$("$DELEGATE" --help 2>"$tmp/e"); rc=$?
+assert_eq       "--help exits 0"             "$rc" '0'
+assert_eq       "--help prints nothing on stderr" "$(wc -c < "$tmp/e" | tr -d ' ')" '0'
+assert_contains "--help names the usage"     "$help_out" 'ai-delegate <scout|writer|second-reviewer> <task-file>'
+assert_contains "--help names both runtimes" "$help_out" '--runtime agy|codex'
+assert_contains "--help names the codex login check" "$help_out" 'codex login status'
+assert_contains "--help names the agy login check"   "$help_out" 'agy models'
+assert_contains "--help names the codex mode keys"   "$help_out" 'approval_policy=on-request, approvals_reviewer=auto_review, sandbox_mode=workspace-write'
+assert_eq       "-h is --help"               "$("$DELEGATE" -h 2>&1)" "$help_out"
+assert_eq       "--help in the usage line of a bad call" "$("$DELEGATE" --bogus 2>&1 >/dev/null | grep -c -- '--runtime agy|codex')" '1'
+
 cd /; rm -rf "$tmp"
 finish

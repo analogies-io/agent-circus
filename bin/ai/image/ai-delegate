@@ -11,6 +11,43 @@
 # (use the Claude subagent instead).
 set -euo pipefail
 
+# "Approve for me": codex's automatic review judges each tool call. Given as -c keys, not --approve-for-me,
+# because `codex exec resume` has no such flag; the values are the ones the create seed writes
+# into a sandbox's config.toml (ai_sandbox_codex_default in bin/ai/ai-sandbox-lib.sh).
+codex_mode=(approval_policy=on-request approvals_reviewer=auto_review sandbox_mode=workspace-write)
+
+help() {
+    local mode
+    mode=$(printf '%s, ' "${codex_mode[@]}"); mode=${mode%, }
+    cat <<HELP
+usage: ai-delegate <scout|writer|second-reviewer> <task-file> [--runtime agy|codex] [--model <id>] [--conversation <id>]
+
+Hands one small task to a second model and prints its answer on stdout. Only the
+lead calls it, from inside a git repository; the role comes from the shared
+knowledge repository. A run gives up after 9 minutes, so give the Bash call a
+timeout of at least 600000 ms or run it in the background.
+
+--runtime agy    The default. Gemini through a headless agy. Needs agy signed in
+                 (\`agy models\`) and ~/.gemini/agents/<role>.md. --model defaults to
+                 gemini-3.8-flash-high.
+--runtime codex  Codex through \`codex exec\`. Needs codex signed in
+                 (\`codex login status\`) and ~/.codex/agents/<role>.toml. Codex
+                 judges the safety of its own tool calls ("approve for me"), by
+                 these settings:
+                 $mode
+                 --model defaults to the model in codex's own configuration.
+--conversation   Round 2: continues the conversation whose id an earlier run printed
+                 on stderr as "ai-delegate: conversation_id=<id>".
+
+The runtime is your choice per task; a failed run of one never starts the other.
+
+Exit: 0 answer printed; 1 the model's run failed or its answer was empty; 2 bad
+usage, or a missing role, task file or repository; 3 the runtime is missing or not
+signed in (use the Claude subagent; none exists for second-reviewer, so ask the
+user to sign in).
+HELP
+}
+
 usage() { echo "usage: ai-delegate <scout|writer|second-reviewer> <task-file> [--runtime agy|codex] [--model <id>] [--conversation <id>]" >&2; exit 2; }
 
 role="" task="" model="" conversation="" runtime="agy"
@@ -19,6 +56,7 @@ while [ $# -gt 0 ]; do
         --model) [ $# -ge 2 ] || usage; model="$2"; shift 2 ;;
         --conversation) [ $# -ge 2 ] || usage; conversation="$2"; shift 2 ;;
         --runtime) [ $# -ge 2 ] || usage; runtime="$2"; shift 2 ;;
+        -h|--help) help; exit 0 ;;
         -*) usage ;;
         *) if [ -z "$role" ]; then role="$1"; elif [ -z "$task" ]; then task="$1"; else usage; fi; shift ;;
     esac
@@ -54,10 +92,8 @@ if [ "$runtime" = "codex" ]; then
     { printf '%s\n\n' "$data_line"; cat "$task"; } > "$run/prompt.md"
     model_arg=()
     [ -z "$model" ] || model_arg=(-m "$model")
-    # "Approve for me": codex's automatic review judges each tool call. Set as -c keys, not --approve-for-me,
-    # because `codex exec resume` has no such flag; the values are the ones the create seed writes
-    # into a sandbox's config.toml (ai_sandbox_codex_default in bin/ai/ai-sandbox-lib.sh).
-    mode_args=(-c approval_policy=on-request -c approvals_reviewer=auto_review -c sandbox_mode=workspace-write)
+    mode_args=()
+    for kv in "${codex_mode[@]}"; do mode_args+=(-c "$kv"); done
     # `exec resume` has no -C, so both forms start in the repository top.
     cd "$top"
     rc=0
