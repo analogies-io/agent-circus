@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      #agent-circus-cursor {
+        animation: agent-circus-blink 1.4s step-end infinite;
+      }
+      @keyframes agent-circus-blink {
+        65% { opacity: 0; }
+      }
+    }
+  </style>
+  <path fill="#7657DB" d="M382 386
+    A190 190 0 1 1 421 173
+    C440 214 425 243 387 249
+    Q381 250 384 244
+    C397 225 389 204 370 184
+    A140 140 0 1 0 347 351
+    Z"/>
+  <path fill="#D35D46"
+    d="M347 351 412 283Q417 278 422 283L454 315Q459 320 454 325L382 386Z"/>
+  <path fill="#008D7D"
+    d="M179 192 250 247Q257 253 250 259L179 314 157 286 200 253 157 220Z"/>
+  <path id="agent-circus-cursor" fill="#D35D46"
+    d="M275 221H309Q313 221 313 225V292Q313 296 309 296H275Q271 296 271 292V225Q271 221 275 221Z"/>
+</svg>
