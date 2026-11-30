@@ -43,8 +43,8 @@ The runtime is your choice per task; a failed run of one never starts the other.
 
 Exit: 0 answer printed; 1 the model's run failed or its answer was empty; 2 bad
 usage, or a missing role, task file or repository; 3 the runtime is missing or not
-signed in, or, for agy, failed or did not answer the 30-second preflight (use the Claude subagent; none exists for second-reviewer, so ask the
-user to sign in).
+signed in, or, for agy, failed or did not answer the 30-second preflight (use the
+Claude subagent; none exists for second-reviewer, so ask the user to sign in).
 HELP
 }
 
