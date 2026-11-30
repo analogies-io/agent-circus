@@ -38,6 +38,8 @@ edit this repository.
   archives it on the remote as `refs/reports-archive/<name>` and deletes it from
   `refs/reports/` everywhere. A closed report stays readable from the archive on the
   host: `git fetch origin refs/reports-archive/<name>`, then `git show FETCH_HEAD:<path>`.
+  The archive is permanent and marks the report closed for every clone and host: the same
+  commit filed again is deleted at the next sync; only a new commit reopens it.
 
 ## Flow
 
