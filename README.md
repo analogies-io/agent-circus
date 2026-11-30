@@ -1,5 +1,99 @@
-# dev-tools
-My development utils
+# agent-circus
+
+*A circus for your AI agents, with a very patient ringmaster.*
+
+**Status:** a personal project in daily use by its author. Security hardening is
+in progress: treat it as useful, not as audited.
+
+## What it is
+
+You let AI agents write code. Bold of you. **ai-sandbox**, the main
+tool here, gives each project its own Docker sandbox for them (Claude Code,
+Codex, Gemini CLI / agy), so the monkeys get a cage, not your whole machine.
+The sandbox holds no git credentials, so every fetch and push happens on
+the host, by you. Around it:
+
+- delegation of small tasks from the main agent to a second model (`ai-delegate`,
+  inside the sandbox image; it takes its roles from the knowledge repository below);
+- an optional private "shared knowledge" git repository of rules and roles that
+  every sandbox reads read-only, changed only by proposals you approve
+  ([docs/shared-knowledge.md](docs/shared-knowledge.md));
+- a status line for Claude Code showing context use (`tools/context_statusline`);
+- secret-scanning git hooks ([below](#git-hooks)).
+
+```mermaid
+flowchart LR
+  subgraph host[Host - you, git credentials, ~/.ai-sandbox]
+    cli[ai-sandbox-* commands]
+    kr[(Optional knowledge repository)]
+  end
+  subgraph sb[Sandbox container - one per project]
+    agents[Claude Code / Codex / agy]
+    proj[Project directory]
+  end
+  cli -->|create, enter, stop| sb
+  kr -->|rendered, read-only| agents
+  agents -->|proposals, approved on host| kr
+  agents --- proj
+```
+
+## Supported host
+
+The circus has two tested venues.
+
+Ubuntu 22.04 and 24.04 on x86_64 are the tested ones (both used daily by the author). You need Docker Engine with the
+`compose` and `buildx` plugins, `git`, `rsync` and `python3`.
+
+## Quick start
+
+The slow part is Docker building the image, not you.
+
+```sh
+git clone https://github.com/analogies-io/agent-circus.git
+cd agent-circus
+bin/ai/ai-sandbox-install   # first run: creates ~/.ai-sandbox/installed/src.git, then says it has no hosting remote
+git --git-dir="$HOME/.ai-sandbox/installed/src.git" remote add origin https://github.com/analogies-io/agent-circus.git
+bin/ai/ai-sandbox-install   # fetches main, shows what it installs, asks, installs into ~/.ai-sandbox
+```
+
+`ai-sandbox-install` adds a block to your `~/.bashrc` that puts `~/.ai-sandbox/bin`
+on `PATH`; open a new shell. Tell the toolchain how much RAM all running
+sandboxes together may use (nothing starts until this is set), then create and
+enter a sandbox from your project directory:
+
+```sh
+mkdir -p ~/.ai-sandbox && echo 'AI_SANDBOX_MEMORY_BUDGET_GB=8' >> ~/.ai-sandbox/config
+cd ~/my-project
+create-ai-sandbox.sh      # generates the configuration, builds the image, starts the sandbox
+ai-sandbox                # enter it; with arguments, runs a command inside
+```
+
+Log in to your agents inside the sandbox; each project keeps its own logins
+(`--host-logins` copies yours instead, see `create-ai-sandbox.sh --help`). The
+other commands are `ai-sandbox-stop`, `ai-sandbox-restart`, `ai-sandbox-rm`,
+`ai-sandbox-account`, `ai-sandbox-gc` and `ai-sandbox-attach`; `create-ai-sandbox.sh --help`
+documents all of them and every option (`--display`, `--memory`, `--with-docker`, ...).
+Update later with `ai-sandbox-install` (default revision: `main`).
+
+## Delegation to agy and codex
+
+Inside a sandbox, Claude Code may call `agy` without asking, directly or through
+`ai-delegate`; `codex` is installed as well. Both work only if you log in to them
+inside that sandbox, so not logging in is how you keep a project's content away
+from them. A sandbox exists so an agent can work
+without needless limits; its boundary is the container, not a prompt for every
+command. Even a circus needs a fence, not a chaperone for every juggler.
+
+## Licence
+
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Contributions:
+[CONTRIBUTING.md](CONTRIBUTING.md). Vulnerabilities: [SECURITY.md](SECURITY.md).
+
+## Other utilities
+
+Not part of ai-sandbox; they wandered in and nobody has shown them out yet: `bin/cassandra`, `bin/video`,
+`bin/collect-sha.sh`, `bin/remove-empty-dirs`, `tools/semantic_docs`,
+`bin/ai/ai-sync`, `bin/ai/update-antigravity-ide.sh`.
 
 ## Git hooks
 
