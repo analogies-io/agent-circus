@@ -192,7 +192,7 @@ assert_eq "the markers are the settings markers and the login markers, nothing e
 assert_eq ".claude.json holds exactly the three keys" "$(python3 -I -c 'import json,sys; print(sorted(json.load(open(sys.argv[1]))))' "$d2/.claude.json")" "['hasCompletedOnboarding', 'oauthAccount', 'userID']"
 assert_eq "O12 a --host-logins sandbox has the default too" "$(cat "$d2/.codex/config.toml")" "$(printf 'approval_policy = "on-request"\napprovals_reviewer = "auto_review"\nsandbox_mode = "workspace-write"\n\n[projects."%s"]\ntrust_level = "trusted"\n' "$(ai_sandbox_env_value "$d2" SANDBOX_PROJECT_DIR)")"
 assert_eq ".env records the host mode" "$(ai_sandbox_env_value "$d2" SANDBOX_HOST_LOGINS)" 1
-assert_contains "create says I1 does not hold" "$(cat "$tmp/err")" 'I1 does not hold'
+assert_contains "create says the logins are not its own" "$(cat "$tmp/err")" 'not its own'
 assert_eq "credentials keep their mode" "$(stat -c %a "$d2/.claude/.credentials.json")" "$(stat -c %a "$HOME/.claude/.credentials.json")"
 log2=$(cut -f2- "$d2/host-logins.log" | LC_ALL=C sort)
 assert_contains "host-logins.log names the credentials" "$log2" '.claude/.credentials.json'
@@ -209,7 +209,7 @@ chmod u+w "$d2/claude-data/Local Storage"
 assert_contains "a partly written directory row is printed with a mark" "$out" "$(printf 'claude-data/Local Storage\tpartial')"
 assert_contains "a complete row is printed bare" "$out" '.codex/auth.json'
 
-# --- O10: a host without agy settings (deauville) gets no file
+# --- O10: a host without agy settings gets no file
 p3=$(mkp p3); d3=$(dir_of "$p3")
 mv "$HOME/.gemini/antigravity-cli/settings.json" "$tmp/agy-settings.json"
 run "$p3" >/dev/null
