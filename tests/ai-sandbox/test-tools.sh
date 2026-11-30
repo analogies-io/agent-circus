@@ -192,15 +192,33 @@ assert_contains "notes mention codex"               "$brain" '`codex`'
 assert_contains "notes mention nano"                "$brain" '`nano`'
 assert_contains "notes mention gitleaks"             "$brain" '`gitleaks`'
 assert_contains "notes say how to call agy"         "$brain" 'agy -p "<prompt>" --model'
-assert_contains "notes mention ai-delegate"         "$brain" 'ai-delegate <role> <task-file>'
-assert_contains "notes say when to fall back"       "$brain" 'only when it exits 3 (agy not'
-assert_contains "notes forbid a second-reviewer subagent" "$brain" 'Never spawn `second-reviewer` as a Claude subagent.'
-assert_contains "notes say only the lead delegates"  "$brain" 'Only the lead runs `ai-delegate`; subagents never call it.'
-assert_contains "notes give the delegate timeout"   "$brain" 'timeout of at least 600000 ms'
-assert_contains "notes say how to run it in the background" "$brain" 'or run it in the background'
-assert_contains "notes route fetched-document tasks away from ai-delegate" "$brain" 'first, except a task that needs text from a fetched document: that goes to the'
-assert_contains "notes name the fetched-document route"  "$brain" 'Claude scout subagent or a script.'
-assert_contains "notes point to the delegation skill" "$brain" '`external-model-delegation`, the instruction for using any external model.'
+# The delegation notes name roles and a skill that only a knowledge repository carries: a host without one is not told them.
+assert_eq "no knowledge repository: notes mention ai-delegate is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'ai-delegate <role> <task-file>')" 0
+assert_eq "no knowledge repository: notes say when to fall back is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'only when it exits 3 (agy not')" 0
+assert_eq "no knowledge repository: notes forbid a second-reviewer subagent is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'Never spawn `second-reviewer` as a Claude subagent.')" 0
+assert_eq "no knowledge repository: notes say only the lead delegates is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'Only the lead runs `ai-delegate`; subagents never call it.')" 0
+assert_eq "no knowledge repository: notes give the delegate timeout is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'timeout of at least 600000 ms')" 0
+assert_eq "no knowledge repository: notes say how to run it in the background is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'or run it in the background')" 0
+assert_eq "no knowledge repository: notes route fetched-document tasks away from ai-delegate is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'first, except a task that needs text from a fetched document: that goes to the')" 0
+assert_eq "no knowledge repository: notes name the fetched-document route is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'Claude scout subagent or a script.')" 0
+assert_eq "no knowledge repository: notes point to the delegation skill is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- '`external-model-delegation`, the instruction for using any external model.')" 0
+assert_contains "agy stays an approved provider without a knowledge repository" "$brain" 'approved model provider here'
+# With a knowledge repository configured the same notes are written (to the file rendered into GLOBAL.md).
+# The fake home's own paths: the lib's AI_KNOWLEDGE_* were resolved before fake_home.
+kroot="$HOME/.ai-sandbox/knowledge"
+mkdir -p "$kroot"; printf 'REMOTE=file://%s/none\nINTEGRATOR=none\n' "$tmp" > "$kroot/config"
+bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start "$proj" >"$tmp/out.know" 2>&1 || true
+kenv=$(tr -s ' \n' ' ' < "$kroot/sandbox-environment.md")
+assert_contains "knowledge repository: notes mention ai-delegate" "$kenv" 'ai-delegate <role> <task-file>'
+assert_contains "knowledge repository: notes say when to fall back" "$kenv" 'only when it exits 3 (agy not'
+assert_contains "knowledge repository: notes forbid a second-reviewer subagent" "$kenv" 'Never spawn `second-reviewer` as a Claude subagent.'
+assert_contains "knowledge repository: notes say only the lead delegates" "$kenv" 'Only the lead runs `ai-delegate`; subagents never call it.'
+assert_contains "knowledge repository: notes give the delegate timeout" "$kenv" 'timeout of at least 600000 ms'
+assert_contains "knowledge repository: notes say how to run it in the background" "$kenv" 'or run it in the background'
+assert_contains "knowledge repository: notes route fetched-document tasks away from ai-delegate" "$kenv" 'first, except a task that needs text from a fetched document: that goes to the'
+assert_contains "knowledge repository: notes name the fetched-document route" "$kenv" 'Claude scout subagent or a script.'
+assert_contains "knowledge repository: notes point to the delegation skill" "$kenv" '`external-model-delegation`, the instruction for using any external model.'
+rm -f "$kroot/config"
 assert_eq "notes no longer claim agy fetches URLs" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c 'may fetch URLs')" 0
 assert_contains "ai-delegate is installed in the image" "$df" 'COPY ai-delegate       /usr/local/bin/ai-delegate'
 assert_no_file  "ai-delegate is not a host helper (it runs in the image only)"  "$AI_SANDBOX_ROOT/bin/ai-delegate"

@@ -253,7 +253,7 @@ ai_sandbox_say_host_logins() {   # <sandbox dir>
     [ -f "$1/.seeded" ] || return 0
     [ -z "$(ai_sandbox_env_value "$1" SANDBOX_HOST_LOGINS)" ] || return 0
     {
-        echo "Sandbox $(basename "$1") predates the logins mode: its logins may be copies of the host's, and I1 does not hold for them."
+        echo "Sandbox $(basename "$1") predates the logins mode: its logins may be copies of the host's, and they are not its own."
         echo "Only 'ai-sandbox-account refresh' on the host renews them. To replace them with logins made inside the sandbox, run on the host:"
         echo "    ai-sandbox-account reset"
     } >&2
@@ -1140,7 +1140,7 @@ ai_sandbox_make_state_dir() {   # <sandbox dir> <entry>
     esac
 }
 
-# Host build-cache overlay volumes (docs/superpowers/specs/2026-10-02-ai-sandbox-build-caches-design.md).
+# Host build-cache overlay volumes.
 # Each row is '<key>|<path under $HOME>', the same path on the host (the
 # overlay lower) and in the container (host and container $HOME are equal).
 ai_sandbox_build_caches() {

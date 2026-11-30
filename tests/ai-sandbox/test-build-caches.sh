@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build-cache overlay volumes (docs/superpowers/specs/2026-10-02-ai-sandbox-build-caches-design.md).
+# Build-cache overlay volumes.
 # Each task's new assertions are added here as its own section.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
