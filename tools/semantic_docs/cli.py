@@ -80,7 +80,7 @@ def clear_command(store: VectorStore):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Semantic Docs - Local vector search for documentation and daily tasks."
+        description="Semantic Docs - Local vector search for documentation and daily tasks. Ask your notes a question instead of grepping for the right word."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
