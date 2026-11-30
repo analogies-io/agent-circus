@@ -26,9 +26,6 @@ Project-specific knowledge stays out of the repository. Project rules live in th
 project tree; Claude memory and conversations travel between computers with
 `ai-sync` as before.
 
-Design: [2026-09-18-shared-knowledge-v2-design.md](superpowers/specs/2026-09-18-shared-knowledge-v2-design.md),
-which supersedes the flow and branch model of
-[2026-09-14-shared-knowledge-design.md](superpowers/specs/2026-09-14-shared-knowledge-design.md).
 Host helper: [bin/ai/ai-knowledge](../bin/ai/ai-knowledge).
 Seed content: [bin/ai/knowledge-seed/](../bin/ai/knowledge-seed).
 

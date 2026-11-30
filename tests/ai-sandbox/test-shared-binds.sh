@@ -35,7 +35,7 @@ sandbox_compose() { echo "$AI_SANDBOX_ROOT/$(ai_sandbox_project_id "$1")-agent/d
 host() {   # <knowledge yes|no>
     fake_home >/dev/null; tmp=$FAKE_HOME_DIR
     . "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"
-    stubs="$tmp/xstubs"; mkdir -p "$stubs"; printf '#!/bin/sh\nexit 0\n' > "$stubs/Xephyr"; cp "$stubs/Xephyr" "$stubs/Xvfb"; cp "$stubs/Xephyr" "$stubs/xpra"; chmod +x "$stubs"/*
+    stubs="$tmp/xstubs"; mkdir -p "$stubs"; printf '#!/bin/sh\nexit 0\n' > "$stubs/Xephyr"; cp "$stubs/Xephyr" "$stubs/Xvfb"; cp "$stubs/Xephyr" "$stubs/xpra"; cp "$stubs/Xephyr" "$stubs/xauth"; chmod +x "$stubs"/*
     mkdir -p "$HOME/.gemini" "$HOME/.claude"; echo '# brain' > "$HOME/.gemini/GEMINI.md"; echo ig > "$HOME/.gitignore"
     if [ "$1" = yes ]; then
         git config --global user.email t@example.com; git config --global user.name t; git config --global init.defaultBranch main

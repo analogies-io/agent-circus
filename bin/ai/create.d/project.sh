@@ -71,8 +71,8 @@ SANDBOX_DIR="$AI_SANDBOX_ROOT/${CONTAINER_NAME}"
 
 # I10: compose would recreate a running container inside 'up', with no gap in
 # which to reset the build caches, so this script refuses before writing
-# anything -- with or without --no-start (docs/superpowers/specs/
-# 2026-10-02-ai-sandbox-build-caches-design.md).
+# anything -- with or without --no-start
+# (the build-cache volumes: see the "Build caches" notes in create.d/compose.sh).
 if ai_sandbox_container_running "$CONTAINER_NAME"; then
     die "$CONTAINER_NAME is running. Stop it first: ai-sandbox-stop"
 fi
@@ -109,7 +109,7 @@ HOST_UID=$(id -u)
 HOST_GID=$(id -g)
 HOST_USER="${USER:-$(id -un)}"
 # reads-outside: the host machine's name, as the environment variable named here, read by
-# the agents inside a sandbox (the shared knowledge repository's code-handover rule says on
+# the agents inside a sandbox (the shared knowledge repository's `handover` skill (state note) says on
 # which host a project state was written). Not HOSTNAME, which is the container's own.
 # Never remembered in .env: the next create follows a renamed host. Characters that mean
 # something to YAML or the shell are dropped.

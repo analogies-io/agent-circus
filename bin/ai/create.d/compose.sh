@@ -201,7 +201,7 @@ cat <<COMPOSE_VOLS
       - "${SANDBOX_DIR}/npm:${CONTAINER_HOME}/.npm"
 COMPOSE_VOLS
 
-# Build caches (docs/superpowers/specs/2026-10-02-ai-sandbox-build-caches-design.md):
+# Build caches:
 # an overlay Docker volume per row of ai_sandbox_build_caches, declared under
 # the top-level 'volumes:' section appended below. Host and container paths
 # are identical here (CONTAINER_HOME == HOME).

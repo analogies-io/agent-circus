@@ -120,7 +120,9 @@ shown, not integrated; a rule it suggests goes through the proposal triage above
    both stay. A closed report is not re-opened, but it is kept: the user can read it
    back on the host from the archive (`git -C ~/.ai-sandbox/knowledge/main fetch
    origin refs/reports-archive/<name>`, then `show FETCH_HEAD:<path>`). This clone
-   never holds the archive.
+   never holds the archive. The archive is permanent and is the record that the
+   report is closed, on every host: a report filed again at the same commit is
+   deleted at the next sync, and only a new commit reopens it.
 
 ## Re-opening a closed proposal
 

@@ -20,7 +20,7 @@ a="$tmp/work/a"; mkdir -p "$a"; da=$(dir_of "$a")
 assert_eq "create without options exits 0" "$(create "$a")" 0
 assert_eq "a new sandbox records the inside mode" "$(mode "$da")" 0
 assert_eq "once" "$(keyline "$da")" 1
-assert_eq "no host-logins message without the option" "$(grep -c 'I1 does not hold' "$tmp/out")" 0
+assert_eq "no host-logins message without the option" "$(grep -c 'not its own' "$tmp/out")" 0
 create "$a" >/dev/null
 assert_eq "a second create keeps 0" "$(mode "$da")" 0
 # L-2: a first create that stops after the seed (here: the build context cannot be written) has
@@ -46,11 +46,11 @@ assert_eq "R2-L1 the rerun keeps the new sandbox's 2 GB" "$(ai_sandbox_env_value
 b="$tmp/work/b"; mkdir -p "$b"; db=$(dir_of "$b")
 assert_eq "create --host-logins exits 0" "$(create "$b" --host-logins)" 0
 assert_eq "records the host mode" "$(mode "$db")" 1
-assert_contains "says that I1 does not hold" "$(cat "$tmp/out")" 'I1 does not hold'
+assert_contains "says the logins are not its own" "$(cat "$tmp/out")" 'not its own'
 assert_contains "names the command that renews them" "$(cat "$tmp/out")" 'ai-sandbox-account refresh'
 create "$b" >/dev/null
 assert_eq "a re-create without the option keeps 1" "$(mode "$db")" 1
-assert_contains "and says it again" "$(cat "$tmp/out")" 'I1 does not hold'
+assert_contains "and says it again" "$(cat "$tmp/out")" 'not its own'
 assert_eq "once, in .env" "$(keyline "$db")" 1
 
 # --host-logins on a sandbox recorded 0: records 1, copies nothing, names refresh (D4)
@@ -82,14 +82,14 @@ sed -i '/^SANDBOX_HOST_LOGINS=/d' "$dd_/.env"
 for cmd in ai-sandbox ai-sandbox-restart; do
     for running in true false; do
         assert_eq "$cmd (running=$running) exits as before on an unrecorded sandbox" "$(start "$d" "$cmd" "$running")" 0
-        assert_contains "$cmd (running=$running) says that I1 does not hold" "$(cat "$tmp/start.out")" 'I1 does not hold'
+        assert_contains "$cmd (running=$running) says the logins are not its own" "$(cat "$tmp/start.out")" 'not its own'
         assert_contains "$cmd (running=$running) names reset" "$(cat "$tmp/start.out")" 'ai-sandbox-account reset'
     done
 done
 assert_eq "the sandbox is still unrecorded" "$(mode "$dd_")" ""
 create "$d" >/dev/null
 assert_contains "create --no-start says it for an unrecorded sandbox" "$(cat "$tmp/out")" 'ai-sandbox-account reset'
-assert_contains "and that I1 does not hold" "$(cat "$tmp/out")" 'I1 does not hold'
+assert_contains "and that the logins are not its own" "$(cat "$tmp/out")" 'not its own'
 sed -i '/^SANDBOX_HOST_LOGINS=/d' "$dd_/.env"
 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$d" >"$tmp/out" 2>&1; r=$?
 assert_eq "a full create of an unrecorded sandbox exits 0" "$r" 0
@@ -98,7 +98,7 @@ for m in 0 1; do
     sed -i '/^SANDBOX_HOST_LOGINS=/d' "$dd_/.env"; echo "SANDBOX_HOST_LOGINS=$m" >> "$dd_/.env"
     for cmd in ai-sandbox ai-sandbox-restart; do
         start "$d" "$cmd" true >/dev/null
-        assert_eq "$cmd prints no legacy line for a sandbox recorded $m" "$(grep -c 'I1 does not hold' "$tmp/start.out")" 0
+        assert_eq "$cmd prints no legacy line for a sandbox recorded $m" "$(grep -c 'not its own' "$tmp/start.out")" 0
     done
 done
 

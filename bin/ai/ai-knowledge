@@ -440,7 +440,10 @@ lock_drop() {
 # The canonical checkout only ever fast-forwards; nobody edits it by hand.
 # One fetch brings the remote's heads and its reports, each into a namespace of its own
 # (C-KNOW): the reports reach the integrator's origin, nothing else reads them here.
-FETCH_SPECS=('+refs/heads/*:refs/remotes/origin/*' '+refs/reports/*:refs/origin-reports/*')
+# The remote's archive refs come into refs/origin-archive the same way: the record that a report is closed
+# (see closed_on_remote), read by the host alone; no origin and no clone ever holds it.
+REPORT_FETCH_SPECS=('+refs/reports/*:refs/origin-reports/*' '+refs/reports-archive/*:refs/origin-archive/*')
+FETCH_SPECS=('+refs/heads/*:refs/remotes/origin/*' "${REPORT_FETCH_SPECS[@]}")
 MAIN_FETCHED=yes
 sync_main() {
     [ -d "$KNOWLEDGE_MAIN/.git" ] || { warn "no checkout at $KNOWLEDGE_MAIN; run: ai-knowledge init"; return 1; }
@@ -697,17 +700,42 @@ prepare_targets() {
     done
 }
 
+# A report is closed on the remote when refs/reports-archive/<name> (the host's copy: refs/origin-archive/<name>)
+# holds the very commit of refs/reports/<name> (refs/origin-reports/<name>): the archive is created once and never
+# moved, so it outlives the report's deletion and tells every clone and host the report was closed. An archive at
+# another commit closes nothing.
+archived_at() {   # <name> <commit>: the archive holds exactly this commit (peeled)
+    local a
+    [ -n "$2" ] || return 1
+    a=$(hostgit rev-parse -q --verify "refs/origin-archive/$1^{commit}" 2>/dev/null || true)
+    [ -n "$a" ] && [ "$a" = "$2" ]
+}
+closed_on_remote() {   # <name>
+    archived_at "$1" "$(hostgit rev-parse -q --verify "refs/origin-reports/$1^{commit}" 2>/dev/null || true)"
+}
+
 # C-KNOW: the sandbox's origin is rewritten from the host's own refs, never from the
 # clone: refs/heads/* from refs/remotes/origin/*, and for the integrator alone
 # refs/reports/* from refs/origin-reports/*. Whatever else an origin holds is removed.
 # The refs are named in full; origin/HEAD is a pointer and not a branch.
 refresh_origin() {   # <sandbox dir> <proposals|integrator>
-    local o ref
-    local -a specs=('+refs/remotes/origin/*:refs/heads/*' '^refs/remotes/origin/HEAD')
+    local o ref name
+    local -a specs=('+refs/remotes/origin/*:refs/heads/*' '^refs/remotes/origin/HEAD') closed=()
     ai_sandbox_make_origin "$1" || return 1
     o=$(ai_sandbox_origin_dir "$1")
-    [ "$2" != integrator ] || specs+=('+refs/origin-reports/*:refs/reports/*')
+    if [ "$2" = integrator ]; then
+        specs+=('+refs/origin-reports/*:refs/reports/*')
+        # A closed name is left out inside the same pruning fetch, so no later fetch brings it back.
+        while IFS= read -r ref; do
+            [[ ${ref#refs/origin-reports/} =~ $REPORT_RE ]] || continue
+            ! closed_on_remote "${ref#refs/origin-reports/}" || { specs+=("^$ref"); closed+=("${ref#refs/origin-reports/}"); }
+        done < <(ai_sandbox_host_git "$KNOWLEDGE_MAIN" for-each-ref --format='%(refname)' refs/origin-reports)
+    fi
     ai_sandbox_host_git "$o" fetch -q --prune --no-tags "$KNOWLEDGE_MAIN" "${specs[@]}" || return 1
+    # A negative refspec also shields the origin's existing ref from --prune, so a closed name is deleted here.
+    for name in ${closed[@]+"${closed[@]}"}; do
+        ai_sandbox_host_git "$o" update-ref -d "refs/reports/$name" || return 1
+    done
     while IFS= read -r ref; do
         case $ref in
             refs/heads/*) continue ;;
@@ -798,8 +826,9 @@ tip_state() {   # <commit>
 PROPOSAL_RE='^proposal/[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+-[0-9a-f]{4}$'
 # reads-outside: refs/reports/<name>, refs/reports-closed/<name> and refs/reports-archive/<name>
 # of the private remote, read by the process-report skill and the integrator's
-# knowledge-integrate skill (the archive is written by the host alone, create only, and read by
-# hand). A name is matched after the refs/reports/ prefix.
+# knowledge-integrate skill (the archive is written by the host alone, create only, read by
+# hand and by the host's own sync, which fetches it into refs/origin-archive: the record that a
+# report is closed; no clone and no origin gets it). A name is matched after the refs/reports/ prefix.
 REPORT_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+-[0-9a-f]{4}$'
 
 # After a sync, a running container whose stamp is current runs the in-sandbox command
@@ -1014,10 +1043,12 @@ sync_clone() {
     # refs/pushed-reports/<id>/<name> and lists the report as pushed-report= while the clone holds that
     # commit; the clone's command drops it, and the record goes once the mirror no longer holds the
     # report. The integrator keeps its reports until closed: it pushes one the host's own copy of the
-    # remote's reports lacks, and deletes a tombstone's report on the remote under a lease on the
-    # tombstone's value. closed-report= is written only for a tombstone whose report a fetch of the
-    # remote's reports, made after those deletions, no longer finds (N1): a sync that did not reach
-    # the remote lists nothing, and the clone keeps both refs.
+    # remote's reports lacks unless its archive holds that commit (closed_on_remote), deletes a
+    # tombstone's report on the remote under a lease on the tombstone's value, and deletes again,
+    # under a lease on the fetched tip, a report its archive holds. closed-report= is written only for
+    # a tombstone, or a clone report at its archived commit, that a fetch of the remote's reports, made
+    # after those deletions, no longer finds (N1): a sync that did not reach the remote lists nothing,
+    # and the clone keeps both refs.
     local rrec rn
     while IFS= read -r rref; do
         [ -n "$rref" ] || continue
@@ -1044,6 +1075,8 @@ sync_clone() {
         rrec="refs/pushed-reports/$id/$rname"
         if [ "$role" = integrator ]; then
             [ "$(hostgit rev-parse -q --verify "refs/origin-reports/$rname" 2>/dev/null || true)" != "$rtip" ] || continue
+            # closed on the remote (its archive holds this commit): another clone's report, never pushed back
+            ! archived_at "$rname" "$rtip" || continue
         elif [ "$(hostgit rev-parse -q --verify "$rrec" 2>/dev/null || true)" = "$rtip" ]; then
             STATUS_KEYS+=("pushed-report=$rname"); continue
         fi
@@ -1064,7 +1097,7 @@ sync_clone() {
 
     if [ "$role" = integrator ] && [ "$net" = yes ]; then
         local -a rtombs=()
-        local rfail=" " rstale=" " rorig rarch
+        local rfail=" " rstale=" " rorig rarch rlisted=" " rmtip
         while IFS= read -r rref; do
             [ -n "$rref" ] || continue
             rname=${rref#"$mirror/reports-closed/"}
@@ -1096,9 +1129,28 @@ sync_clone() {
                 *) net_failed "$rc" "$out"; warn "cannot delete report $rname on the remote: $out"; rfail="$rfail$rname " ;;
             esac
         done < <(hostgit for-each-ref --format='%(refname)' "$mirror/reports-closed/")
+        # A report the remote still holds although its archive holds that commit (an old host or a second clone
+        # pushed it back) is deleted again under the lease on the tip just fetched; nothing is lost.
+        while IFS= read -r rref; do
+            [ -n "$rref" ] || continue
+            rname=${rref#refs/origin-reports/}
+            [[ $rname =~ $REPORT_RE ]] || continue
+            case " ${rtombs[*]-} " in *" $rname "*) continue ;; esac
+            closed_on_remote "$rname" || continue
+            rtip=$(hostgit rev-parse "$rref^{commit}")
+            rc=0; out=$(git_net -C "$KNOWLEDGE_MAIN" push -q "--force-with-lease=refs/reports/$rname:$rtip" origin ":refs/reports/$rname" 2>&1) || rc=$?
+            if [ "$rc" -eq 0 ]; then
+                STATUS_NOTE="${STATUS_NOTE:+$STATUS_NOTE; }report $rname closed again from its archive"; continue
+            fi
+            case $out in
+                *"remote ref does not exist"*) ;;
+                *"stale info"*) rstale="$rstale$rname " ;;
+                *) net_failed "$rc" "$out"; warn "cannot delete report $rname on the remote: $out"; rfail="$rfail$rname " ;;
+            esac
+        done < <(hostgit for-each-ref --format='%(refname)' refs/origin-reports/)
         # git answers "stale info" for a report the remote no longer has too, so only this fetch tells
         # a report that moved from one that is gone.
-        rc=0; out=$(git_net -C "$KNOWLEDGE_MAIN" fetch -q --prune origin '+refs/reports/*:refs/origin-reports/*' 2>&1) || rc=$?
+        rc=0; out=$(git_net -C "$KNOWLEDGE_MAIN" fetch -q --prune origin "${REPORT_FETCH_SPECS[@]}" 2>&1) || rc=$?
         if [ "$rc" -eq 0 ]; then
             for rname in ${rtombs[@]+"${rtombs[@]}"}; do
                 case $rfail in *" $rname "*) continue ;; esac
@@ -1106,11 +1158,24 @@ sync_clone() {
                     case $rstale in *" $rname "*) STATUS_NOTE="${STATUS_NOTE:+$STATUS_NOTE; }report $rname not closed: the remote ref moved since it was fetched" ;; esac
                     continue
                 fi
-                STATUS_KEYS+=("closed-report=$rname")
+                STATUS_KEYS+=("closed-report=$rname"); rlisted="$rlisted$rname "
             done
+            # Whoever deleted a closed report from the remote, now or in an earlier sync, on this host or another:
+            # a report of this clone at the archived commit that the remote no longer lists is closed here too.
+            while IFS= read -r rref; do
+                [ -n "$rref" ] || continue
+                rname=${rref#"$mirror/reports/"}
+                [[ $rname =~ $REPORT_RE ]] || continue
+                case $rlisted in *" $rname "*) continue ;; esac
+                rmtip=$(hostgit rev-parse -q --verify "$rref^{commit}" 2>/dev/null || true)
+                [ -n "$rmtip" ] || continue
+                archived_at "$rname" "$rmtip" || continue
+                ! hostgit show-ref -q --verify "refs/origin-reports/$rname" || continue
+                STATUS_KEYS+=("closed-report=$rname"); rlisted="$rlisted$rname "
+            done < <(hostgit for-each-ref --format='%(refname)' "$mirror/reports/")
         else
             net_failed "$rc" "$out"
-            HINT_FETCH+=("$(hint git -C "$KNOWLEDGE_MAIN" fetch --prune origin '+refs/reports/*:refs/origin-reports/*')")
+            HINT_FETCH+=("$(hint git -C "$KNOWLEDGE_MAIN" fetch --prune origin "${REPORT_FETCH_SPECS[@]}")")
         fi
     fi
 

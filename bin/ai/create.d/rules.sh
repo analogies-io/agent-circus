@@ -81,6 +81,21 @@ for _p in "${CLAUDE_PLUGINS[@]}"; do
     CLAUDE_PLUGIN_NAMES+="${CLAUDE_PLUGIN_NAMES:+, }\`${_p%@*}\`"
 done
 unset _p
+# The delegation notes name roles and a skill that only a knowledge repository
+# carries, so a host without one is not told them.
+DELEGATE_NOTES=""
+if [ "$KNOWLEDGE" = "yes" ]; then
+DELEGATE_NOTES="- For scout, writer and second-reviewer tasks, use \`ai-delegate <role> <task-file>\`
+  first, except a task that needs text from a fetched document: that goes to the
+  Claude scout subagent or a script. Spawn the Claude subagent of the same role
+  only when it exits 3 (agy not signed in) or 1 (agy failed).
+  Never spawn \`second-reviewer\` as a Claude subagent.
+  Only the lead runs \`ai-delegate\`; subagents never call it.
+  Give its Bash call a timeout of at least 600000 ms or run it in the background:
+  agy may take 9 minutes. Before writing any such task, read the skill
+  \`external-model-delegation\`, the instruction for using any external model.
+"
+fi
 TOOL_NOTES="- \`headroom\` -- token compression for tool output, logs and files
   (\`headroom wrap <tool>\`, \`headroom proxy --port 8787\`, \`headroom doctor\`, \`headroom mcp\`),
   or \`from headroom import compress\`. Use it to shrink large JSON payloads, logs or
@@ -99,16 +114,7 @@ TOOL_NOTES="- \`headroom\` -- token compression for tool output, logs and files
   approved model provider here). Call it as one bare command with the prompt
   right after \`-p\`, before \`--model\`; do not chain it with other commands. If
   \`agy models\` says it is not signed in, use Claude instead.
-- For scout, writer and second-reviewer tasks, use \`ai-delegate <role> <task-file>\`
-  first, except a task that needs text from a fetched document: that goes to the
-  Claude scout subagent or a script. Spawn the Claude subagent of the same role
-  only when it exits 3 (agy not signed in) or 1 (agy failed).
-  Never spawn \`second-reviewer\` as a Claude subagent.
-  Only the lead runs \`ai-delegate\`; subagents never call it.
-  Give its Bash call a timeout of at least 600000 ms or run it in the background:
-  agy may take 9 minutes. Before writing any such task, read the skill
-  \`external-model-delegation\`, the instruction for using any external model.
-- \`./gradlew --offline\` works for what the host has downloaded, and the
+${DELEGATE_NOTES}- \`./gradlew --offline\` works for what the host has downloaded, and the
   network stays available; writes to the Gradle and Maven caches are
   discarded at the next container start; the host's \`gradle.properties\`,
   \`init.d\` and Maven settings are absent. If \`sandbox-doctor\` reports the

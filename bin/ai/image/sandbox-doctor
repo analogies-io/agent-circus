@@ -103,7 +103,7 @@ if [ -d "$HOME/.sdkman/candidates" ]; then
 else
     status "sdkman" "not mounted"
 fi
-# Build caches (docs/superpowers/specs/2026-10-02-ai-sandbox-build-caches-design.md):
+# Build caches:
 # one row per overlay mount, the same three keys as ai_sandbox_build_caches.
 @BUILD_CACHE_LOOP@
     _bck=${_bc%%:*}; _bcp=${_bc#*:}
