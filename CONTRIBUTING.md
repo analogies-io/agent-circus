@@ -11,7 +11,8 @@ see the README):
 
 ## Tests
 
-Plain bash and Python, no framework to install:
+Plain bash and Python, no framework to install; the ai-sandbox suite needs
+`ast-grep` on `PATH` and fails without it:
 
     bash tests/ai-sandbox/run-tests.sh              # every ai-sandbox suite
     bash tests/ai-sandbox/test-<name>.sh            # one suite

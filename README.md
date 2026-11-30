@@ -10,11 +10,11 @@ in progress: treat it as useful, not as audited.
 You let AI agents write code. Bold of you. **ai-sandbox**, the main
 tool here, gives each project its own Docker sandbox for them (Claude Code,
 Codex, Gemini CLI / agy), so the monkeys get a cage, not your whole machine.
-The sandbox holds no git credentials, so every fetch, merge and push happens on
+The sandbox holds no git credentials, so every fetch and push happens on
 the host, by you. Around it:
 
 - delegation of small tasks from the main agent to a second model (`ai-delegate`,
-  inside the sandbox image);
+  inside the sandbox image; it takes its roles from the knowledge repository below);
 - an optional private "shared knowledge" git repository of rules and roles that
   every sandbox reads read-only, changed only by proposals you approve
   ([docs/shared-knowledge.md](docs/shared-knowledge.md));
@@ -42,7 +42,7 @@ flowchart LR
 The circus has one tested venue.
 
 Ubuntu 22.04 on x86_64 is the only tested one. You need Docker Engine with the
-`compose` and `buildx` plugins, `git` and `python3`.
+`compose` and `buildx` plugins, `git`, `rsync` and `python3`.
 
 ## Quick start
 
