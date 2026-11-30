@@ -60,8 +60,8 @@ Options:
                    desktop apps' sessions, the MCP configurations and the JetBrains
                    licences) into the new sandbox as well as the settings. Off by
                    default: a sandbox then holds only logins made inside it, which
-                   renew themselves there. Remembered. With it, I1 does not hold
-                   for those logins, and only 'ai-sandbox-account refresh' on the
+                   renew themselves there. Remembered. With it, those logins are not the
+                   sandbox's own, and only 'ai-sandbox-account refresh' on the
                    host renews them, so it is not for a sandbox worked from the
                    phone. Given to an existing sandbox it records the mode and
                    copies nothing: run 'ai-sandbox-account refresh'. There is no
@@ -314,14 +314,14 @@ if [ "$HOST_LOGINS_EXPLICIT" = "yes" ]; then
     LOGINS_MODE=1
     if [ "$seeded" = "no" ]; then
         LOGINS_SEED="yes"
-        warn "--host-logins: the host's logins are copied into this sandbox. I1 does not hold for them: only 'ai-sandbox-account refresh' on the host renews them, so this sandbox is not for work from the phone."
+        warn "--host-logins: the host's logins are copied into this sandbox. They are not its own: only 'ai-sandbox-account refresh' on the host renews them, so this sandbox is not for work from the phone."
     elif [ "$stored" = "1" ]; then
-        warn "This sandbox holds the host's logins (--host-logins). I1 does not hold for them: only 'ai-sandbox-account refresh' on the host renews them."
+        warn "This sandbox holds the host's logins (--host-logins). They are not its own: only 'ai-sandbox-account refresh' on the host renews them."
     else
-        warn "--host-logins recorded for this sandbox; nothing is copied now. Run 'ai-sandbox-account refresh' on the host to copy the logins. I1 does not hold for them: only refresh renews them."
+        warn "--host-logins recorded for this sandbox; nothing is copied now. Run 'ai-sandbox-account refresh' on the host to copy the logins. They are not its own: only refresh renews them."
     fi
 elif [ "$stored" = "1" ]; then
-    warn "This sandbox holds the host's logins (--host-logins). I1 does not hold for them: only 'ai-sandbox-account refresh' on the host renews them."
+    warn "This sandbox holds the host's logins (--host-logins). They are not its own: only 'ai-sandbox-account refresh' on the host renews them."
 elif [ -z "$stored" ] && [ "$seeded" = "no" ]; then
     LOGINS_MODE=0
 fi
