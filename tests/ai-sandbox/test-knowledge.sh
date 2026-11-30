@@ -1162,15 +1162,16 @@ git -C "$remote" update-ref "refs/reports-archive/$rn_b" "$(git -C "$remote" rev
 knowledge sync "$integ" >/dev/null 2>&1
 assert_eq "reopen 3: the report stays on the remote and in the origin" "$(has_ref "$remote" "$rr_b")$(has_ref "$idir/knowledge-origin.git" "$rr_b")" yesyes
 assert_eq "reopen 3: nothing listed closed, the archive unchanged" "$(grep -c '^closed-report=' "$(status_file "$iclone")")$(git -C "$remote" rev-parse "refs/reports-archive/$rn_b")" "0$(git -C "$remote" rev-parse main)"
-git -C "$remote" update-ref -d "refs/reports-archive/$rn_b"; git -C "$remote" update-ref -d "$rr_b"
+git -C "$remote" update-ref -d "refs/reports-archive/$rn_b"; git -C "$remote" update-ref -d "$rr_b"; git -C "$iclone" update-ref -d "$rr_b"
 knowledge sync "$integ" >/dev/null 2>&1; sbsync "$integ" >/dev/null
+assert_eq "reopen 3: cleaned up, the report is on neither side" "$(has_ref "$remote" "$rr_b")$(has_ref "$iclone" "$rr_b")" nono
 
 # offline: a clone's report at its archived tip is neither pushed nor hinted as pending
 git -C "$iclone" update-ref "$rr1" "$rr1_tip"
 mv "$remote" "$remote.away"
 knowledge sync "$integ" >/dev/null 2>&1
 mv "$remote.away" "$remote"
-assert_eq "reopen 4: offline, nothing pending" "$(status_of "$iclone" | grep -c 'pending push')" 0
+assert_contains "reopen 4: offline, nothing pending" "$(status_of "$iclone")" "pending push: 0 branch(es)"
 assert_eq "reopen 4: the clone keeps the ref while offline" "$(has_ref "$iclone" "$rr1")" yes
 
 # a second host's clone: the remote has the archive and no report; the clone holds the report at the archived tip,
@@ -1798,11 +1799,11 @@ assert_eq "O8: no link planted where the base design wrote points at a changed t
 assert_eq "O8: and the links are still links" "$(for l in .sync-status .git/ai-knowledge-role .git/hooks/pre-commit .git/info/exclude; do [ -L "$gwc/$l" ] && echo l; done | tr -d '\n')" "llll"
 # O19: every ref outside the sandboxes' namespaces is one the host wrote from the remote, equal to the remote's
 host_outside=$(orefs "$hostrepo" | grep -v '^refs/sandbox/\|^refs/pushed-reports/')
-assert_eq "O19: the host-owned repository holds outside refs/sandbox and refs/pushed-reports only main, the proposals the host filed itself, origin/* and origin-reports/*" \
-    "$(printf '%s\n' "$host_outside" | grep -vc '^refs/heads/main \|^refs/heads/proposal/\|^refs/remotes/origin/\|^refs/origin-reports/')" 0
+assert_eq "O19: the host-owned repository holds outside refs/sandbox and refs/pushed-reports only main, the proposals the host filed itself, origin/*, origin-reports/* and origin-archive/*" \
+    "$(printf '%s\n' "$host_outside" | grep -vc '^refs/heads/main \|^refs/heads/proposal/\|^refs/remotes/origin/\|^refs/origin-reports/\|^refs/origin-archive/')" 0
 assert_eq "O19: each of them equals the remote's after the sync" \
-    "$( { orefs "$hostrepo" refs/remotes/origin | grep -v '^refs/remotes/origin/HEAD ' | sed 's#^refs/remotes/origin/#H #'; orefs "$hostrepo" refs/origin-reports | sed 's#^refs/origin-reports/#R #'; } )" \
-    "$( { orefs "$remote" refs/heads | sed 's#^refs/heads/#H #'; orefs "$remote" refs/reports | sed 's#^refs/reports/#R #'; } )"
+    "$( { orefs "$hostrepo" refs/remotes/origin | grep -v '^refs/remotes/origin/HEAD ' | sed 's#^refs/remotes/origin/#H #'; orefs "$hostrepo" refs/origin-reports | sed 's#^refs/origin-reports/#R #'; orefs "$hostrepo" refs/origin-archive | sed 's#^refs/origin-archive/#A #'; } )" \
+    "$( { orefs "$remote" refs/heads | sed 's#^refs/heads/#H #'; orefs "$remote" refs/reports | sed 's#^refs/reports/#R #'; orefs "$remote" refs/reports-archive | sed 's#^refs/reports-archive/#A #'; } )"
 assert_eq "O19: the host's main and its work tree equal the remote's main" "$(git -C "$hostrepo" rev-parse refs/heads/main)$(git -C "$hostrepo" status --porcelain)" "$(git -C "$remote" rev-parse main)"
 assert_eq "O19: and so does the render" "$(grep -c 'planted by the clone' "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" 0
 assert_eq "O19: the host's own refs outside the namespaces are those the first fetch of the remote left (none of the clone's tags arrived)" \
