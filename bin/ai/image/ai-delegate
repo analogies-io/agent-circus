@@ -11,7 +11,7 @@
 # (use the Claude subagent instead).
 set -euo pipefail
 
-# "Approve for me": codex's automatic review judges each tool call. Given as -c keys, not --approve-for-me,
+# "Approve for me": codex's automatic review judges each request to go beyond its own sandbox. Given as -c keys, not --approve-for-me,
 # because `codex exec resume` has no such flag; the values are the ones the create seed writes
 # into a sandbox's config.toml (ai_sandbox_codex_default in bin/ai/ai-sandbox-lib.sh).
 codex_mode=(approval_policy=on-request approvals_reviewer=auto_review sandbox_mode=workspace-write)
@@ -32,8 +32,8 @@ timeout of at least 600000 ms or run it in the background.
                  gemini-3.8-flash-high.
 --runtime codex  Codex through \`codex exec\`. Needs codex signed in
                  (\`codex login status\`) and ~/.codex/agents/<role>.toml. Codex
-                 judges the safety of its own tool calls ("approve for me"), by
-                 these settings:
+                 judges each request to go beyond its own sandbox ("approve for
+                 me"); a command its sandbox allows runs unreviewed. Settings:
                  $mode
                  --model defaults to the model in codex's own configuration.
 --conversation   Round 2: continues the conversation whose id an earlier run printed
@@ -43,7 +43,7 @@ The runtime is your choice per task; a failed run of one never starts the other.
 
 Exit: 0 answer printed; 1 the model's run failed or its answer was empty; 2 bad
 usage, or a missing role, task file or repository; 3 the runtime is missing or not
-signed in (use the Claude subagent; none exists for second-reviewer, so ask the
+signed in, or, for agy, failed or did not answer the 30-second preflight (use the Claude subagent; none exists for second-reviewer, so ask the
 user to sign in).
 HELP
 }

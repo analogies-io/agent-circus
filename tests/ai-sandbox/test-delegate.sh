@@ -360,6 +360,8 @@ assert_contains "codex resume: -o is under .ai-delegate" "$(argv_get 'a[a.index(
 assert_contains "codex resume: conversation_id on stderr" "$(cat "$tmp/e")" "ai-delegate: conversation_id=$fx_thread_id"
 "$DELEGATE" scout "$tmp/task.md" --runtime codex --conversation -x >"$tmp/o" 2>"$tmp/e"; rc=$?
 assert_eq       "codex resume: an id that is an option gives 2" "$rc" '2'
+"$DELEGATE" scout "$tmp/task.md" --runtime codex --conversation 'a/b' >"$tmp/o" 2>"$tmp/e"; rc=$?
+assert_eq       "codex resume: an id with another character gives 2" "$rc" '2'
 STUB_EVENTS=/dev/null "$DELEGATE" scout "$tmp/task.md" --runtime codex >"$tmp/o" 2>"$tmp/e"; rc=$?
 assert_eq       "codex: events without a thread id still exit 0" "$rc" '0'
 assert_eq       "codex: no conversation_id line then" "$(grep -c conversation_id "$tmp/e")" '0'
@@ -382,7 +384,7 @@ assert_contains "--help names the codex login check" "$help_out" 'codex login st
 assert_contains "--help names the agy login check"   "$help_out" 'agy models'
 assert_contains "--help names the codex mode keys"   "$help_out" 'approval_policy=on-request, approvals_reviewer=auto_review, sandbox_mode=workspace-write'
 assert_eq       "-h is --help"               "$("$DELEGATE" -h 2>&1)" "$help_out"
-assert_eq       "--help in the usage line of a bad call" "$("$DELEGATE" --bogus 2>&1 >/dev/null | grep -c -- '--runtime agy|codex')" '1'
+assert_eq       "a bad call prints the usage line naming --runtime agy|codex" "$("$DELEGATE" --bogus 2>&1 >/dev/null | grep -c -- '--runtime agy|codex')" '1'
 
 cd /; rm -rf "$tmp"
 finish
