@@ -1117,6 +1117,82 @@ git -C "$iclone" update-ref -d "refs/reports-closed/$rn9"; git -C "$iclone" upda
 git -C "$remote" update-ref -d "$rr9"; git -C "$remote" update-ref -d "refs/reports-archive/$rn9"
 knowledge sync "$integ" >/dev/null 2>&1
 
+# Closure holds on every clone and host: the remote's refs/reports-archive/<name> at the report's own tip is the record
+# that a report is closed, so a clone that still holds it (another host's, with no tombstone) cannot bring it back.
+# Here rn1 is closed (archive at rr1_tip, no report on the remote, none in the clone).
+reopen_status_keys() { grep -c "^closed-report=$1\$" "$(status_file "$iclone")"; }   # <name>
+
+# a second clone / an old host gives the remote and the clone the report again at its archived tip: the sync deletes it
+# on the remote again (the archive holds that commit), lists it closed, and the clone's command drops it
+git -C "$remote" update-ref "$rr1" "$rr1_tip"; git -C "$iclone" update-ref "$rr1" "$rr1_tip"
+knowledge sync "$integ" >/dev/null 2>&1
+assert_eq "reopen 1: the remote lacks the resurrected report" "$(has_ref "$remote" "$rr1")" no
+assert_eq "reopen 1: the archive is unchanged" "$(git -C "$remote" rev-parse "refs/reports-archive/$rn1" 2>/dev/null)" "$rr1_tip"
+assert_eq "reopen 1: the status lists it closed-report=" "$(reopen_status_keys "$rn1")" 1
+assert_contains "reopen 1: the status says it was closed again from its archive" "$(status_of "$iclone")" "closed again from its archive"
+sbsync "$integ" >/dev/null
+assert_eq "reopen 1: the clone lacks the report and any tombstone" "$(has_ref "$iclone" "$rr1")$(has_ref "$iclone" "refs/reports-closed/$rn1")" nono
+assert_eq "reopen 1: the listing does not show it" "$(knowledge reports --repo "$iclone" | grep -c "^$rn1 ")" 0
+
+# the fetch path: report and archive at one tip, no tombstone anywhere, and the remote keeps the report (a hook refuses
+# its deletion): the integrator's origin must not carry it, so no clone's fetch brings it back
+rr_a=$(report_in "$clone" p 2026-11-30_2026-12-01 ""); rn_a=${rr_a#refs/reports/}
+rr_b=$(report_in "$clone" p 2026-12-02_2026-12-03 ""); rn_b=${rr_b#refs/reports/}
+knowledge sync "$proj" >/dev/null 2>&1
+git -C "$remote" update-ref "refs/reports-archive/$rn_a" "$(git -C "$remote" rev-parse "$rr_a")"
+mkdir -p "$remote/hooks"; printf '#!/bin/sh\ncase "$1" in refs/reports/*) [ "$3" = 0000000000000000000000000000000000000000 ] && { echo "no deletes" >&2; exit 1; } ;; esac\nexit 0\n' > "$remote/hooks/update"; chmod +x "$remote/hooks/update"
+knowledge sync "$integ" >/dev/null 2>&1
+assert_eq "reopen 2: the remote still has it (the hook refused the deletion)" "$(has_ref "$remote" "$rr_a")" yes
+assert_eq "reopen 2: the integrator's origin lacks the closed report, holds the open one" "$(has_ref "$idir/knowledge-origin.git" "$rr_a")$(has_ref "$idir/knowledge-origin.git" "$rr_b")" noyes
+sbsync "$integ" >/dev/null
+assert_eq "reopen 2: the existing clone did not receive it" "$(has_ref "$iclone" "$rr_a")$(has_ref "$iclone" "$rr_b")" noyes
+rm -rf "$tmp/reopen-fresh"; git init -q "$tmp/reopen-fresh"
+git -C "$tmp/reopen-fresh" fetch -q "$idir/knowledge-origin.git" 'refs/reports/*:refs/reports/*'
+assert_eq "reopen 2: a clone made fresh has the open report only" "$(has_ref "$tmp/reopen-fresh" "$rr_a")$(has_ref "$tmp/reopen-fresh" "$rr_b")" noyes
+# a name closed afterwards does not return from the next fetch either: the prune removes nothing it must keep
+knowledge sync "$integ" >/dev/null 2>&1
+assert_eq "reopen 2: and the next sync keeps it out of the origin" "$(has_ref "$idir/knowledge-origin.git" "$rr_a")" no
+rm -f "$remote/hooks/update"
+knowledge sync "$integ" >/dev/null 2>&1
+assert_eq "reopen 2: without the hook the next sync deletes it on the remote" "$(has_ref "$remote" "$rr_a")" no
+sbsync "$integ" >/dev/null
+
+# an archive at another commit than the report: nothing is closed, the report stays on the remote and in the origin
+git -C "$remote" update-ref "refs/reports-archive/$rn_b" "$(git -C "$remote" rev-parse main)"
+knowledge sync "$integ" >/dev/null 2>&1
+assert_eq "reopen 3: the report stays on the remote and in the origin" "$(has_ref "$remote" "$rr_b")$(has_ref "$idir/knowledge-origin.git" "$rr_b")" yesyes
+assert_eq "reopen 3: nothing listed closed, the archive unchanged" "$(grep -c '^closed-report=' "$(status_file "$iclone")")$(git -C "$remote" rev-parse "refs/reports-archive/$rn_b")" "0$(git -C "$remote" rev-parse main)"
+git -C "$remote" update-ref -d "refs/reports-archive/$rn_b"; git -C "$remote" update-ref -d "$rr_b"
+knowledge sync "$integ" >/dev/null 2>&1; sbsync "$integ" >/dev/null
+
+# offline: a clone's report at its archived tip is neither pushed nor hinted as pending
+git -C "$iclone" update-ref "$rr1" "$rr1_tip"
+mv "$remote" "$remote.away"
+knowledge sync "$integ" >/dev/null 2>&1
+mv "$remote.away" "$remote"
+assert_eq "reopen 4: offline, nothing pending" "$(status_of "$iclone" | grep -c 'pending push')" 0
+assert_eq "reopen 4: the clone keeps the ref while offline" "$(has_ref "$iclone" "$rr1")" yes
+
+# a second host's clone: the remote has the archive and no report; the clone holds the report at the archived tip,
+# no tombstone. A failed post-deletion fetch lists nothing (git stub: the second fetch of the remote's reports fails)
+real_git=$(command -v git); failgit="$tmp/reopen-failgit"; mkdir -p "$failgit"
+printf '#!/bin/sh\ncase "$*" in *"+refs/reports/*:refs/origin-reports/*"*) n=$(cat "%s" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "%s"; if [ "$n" -ge 2 ]; then echo "fatal: simulated failure" >&2; exit 128; fi ;; esac\nexec "%s" "$@"\n' "$failgit/count" "$failgit/count" "$real_git" > "$failgit/git"
+chmod +x "$failgit/git"; rm -f "$failgit/count"
+PATH="$failgit:$PATH" knowledge sync "$integ" >/dev/null 2>&1
+sbsync "$integ" >/dev/null
+assert_eq "reopen 5: the second fetch did fail (the stub counted it)" "$(cat "$failgit/count" 2>/dev/null)" 2
+assert_eq "reopen 5: a failed fetch lists nothing and the clone keeps the ref" "$(reopen_status_keys "$rn1")$(has_ref "$iclone" "$rr1")" 0yes
+knowledge sync "$integ" >/dev/null 2>&1
+assert_eq "reopen 5: the next sync lists it" "$(reopen_status_keys "$rn1")" 1
+sbsync "$integ" >/dev/null
+assert_eq "reopen 5: the clone is clean and the listing omits it" "$(has_ref "$iclone" "$rr1")$(knowledge reports --repo "$iclone" | grep -c "^$rn1 ")" no0
+# a clone holding the name at a tip other than the archive's is left alone
+git -C "$iclone" update-ref "$rr1" "$(git -C "$iclone" rev-parse main)"
+knowledge sync "$integ" >/dev/null 2>&1; sbsync "$integ" >/dev/null
+assert_eq "reopen 5: another tip: no closed-report=, the clone keeps its ref" "$(reopen_status_keys "$rn1")$(has_ref "$iclone" "$rr1")" 0yes
+git -C "$iclone" update-ref -d "$rr1"; git -C "$remote" update-ref -d "$rr1" 2>/dev/null
+knowledge sync "$integ" >/dev/null 2>&1
+
 # R4: a tombstone whose name is off the pattern is ignored, even in the integrator clone
 git -C "$remote" update-ref refs/reports/Odd_Name "$(git -C "$remote" rev-parse main)"
 ks "$integ"
