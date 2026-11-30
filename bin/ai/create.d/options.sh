@@ -6,11 +6,13 @@ usage() {
     cat <<'USAGE'
 Usage: create-ai-sandbox.sh [OPTIONS] [PROJECT_DIR]
 
-Creates or refreshes an isolated container sandbox for PROJECT_DIR, defaulting
-to the current directory. Running from a subdirectory is safe: the nearer of the
-directory's sandboxed ancestor and its ancestor holding a .git entry is used,
-else the directory itself. Sandboxes are keyed on the project's full path, so two
-projects whose directories share a name do not collide.
+Builds a cage for your AI agents: an isolated container sandbox for
+PROJECT_DIR, defaulting to the current directory. Run it again and it
+refreshes the cage instead of building a second one. Running from a
+subdirectory is safe: the nearer of the directory's sandboxed ancestor and its
+ancestor holding a .git entry is used, else the directory itself. Sandboxes
+are keyed on the project's full path, so two projects whose directories share
+a name do not collide.
 
 Options:
   --display=MODE   How GUI apps reach a screen. Default: none. Remembered.
@@ -32,9 +34,9 @@ Options:
                               in the sandbox can keylog and screenshot your
                               whole session, in every application. Opt in
                               explicitly.
-                     none     No GUI at all. CLI agents only, and an image without the GUI
-                              applications (headless Chromium for Playwright and
-                              Puppeteer is in every image).
+                     none     No GUI at all. CLI agents only, and an image
+                              without the GUI applications (headless Chromium
+                              for Playwright and Puppeteer is in every image).
                      auto     wayland if available, else xpra, else nested, else
                               fail with instructions. Never silently falls back
                               to host.
@@ -56,20 +58,22 @@ Options:
                    Remembered until --no-audio.
   --no-audio       Drop a remembered --audio: the host's sound stays out of the
                    sandbox.
-  --host-logins    Copy the host's logins (Claude Code, Codex, Gemini CLI, agy, the
-                   desktop apps' sessions, the MCP configurations and the JetBrains
-                   licences) into the new sandbox as well as the settings. Off by
-                   default: a sandbox then holds only logins made inside it, which
-                   renew themselves there. Remembered. With it, those logins are not the
-                   sandbox's own, and only 'ai-sandbox-account refresh' on the
-                   host renews them, so it is not for a sandbox worked from the
-                   phone. Given to an existing sandbox it records the mode and
-                   copies nothing: run 'ai-sandbox-account refresh'. There is no
-                   way back by option: 'ai-sandbox-account reset' removes the
-                   copied logins and records the inside mode.
-  --memory=GB      RAM the sandbox may use, a whole number of GB. Default: 2 (one CPU core).
-                   Remembered. The sandbox gets half as many CPU cores as GB,
-                   rounded up (see Resources below).
+  --host-logins    Hand the agents your own keys: copy the host's logins (Claude
+                   Code, Codex, Gemini CLI, agy, the desktop apps' sessions,
+                   the MCP configurations and the JetBrains licences) into the
+                   new sandbox as well as the settings. Off by default: a
+                   sandbox then holds only logins made inside it, which renew
+                   themselves there. Remembered. With it, those logins are not
+                   the sandbox's own, and only 'ai-sandbox-account refresh' on
+                   the host renews them, so it is not for a sandbox worked
+                   from the phone. Given to an existing sandbox it records the
+                   mode and copies nothing: run 'ai-sandbox-account refresh'.
+                   There is no way back by option: 'ai-sandbox-account reset'
+                   removes the copied logins and records the inside mode.
+  --memory=GB      RAM the sandbox may use, a whole number of GB.
+                   Default: 2 (one CPU core). Remembered. The sandbox gets
+                   half as many CPU cores as GB, rounded up (see Resources
+                   below).
   --rebuild        Force a no-cache rebuild of the image. That image is
                    shared by every project, so other sandboxes pick up the new
                    one on their next start.
@@ -79,8 +83,8 @@ Options:
 Options marked "Remembered" persist per project: re-running with no flags keeps
 the last choice, and passing the option again changes it.
 
-Commands on the host (run from the installed revision, ~/.ai-sandbox/bin, which is on
-your PATH; create-ai-sandbox.sh installs none of them):
+Commands on the host (run from the installed revision, ~/.ai-sandbox/bin,
+which is on your PATH; create-ai-sandbox.sh installs none of them):
   ai-sandbox-install    [<revision>] [--from <dir>] -- install a revision of
                         dev-tools; shows the changes and asks first
   ai-sandbox            enter the sandbox for the current project; with
@@ -92,7 +96,8 @@ your PATH; create-ai-sandbox.sh installs none of them):
   ai-sandbox-account    status | refresh | reset -- which logins this project's
                         sandbox holds (made inside, or copied from the host);
                         refresh re-copies the host's (host mode only), reset
-                        removes the copied ones and returns to logins made inside
+                        removes the copied ones and returns to logins made
+                        inside
   ai-sandbox-extensions refresh -- reinstall the shared IDE extensions
   ai-sandbox-gc         reclaim duplicated state and unused images; confirms
                         before removing anything
@@ -110,13 +115,14 @@ Commands inside the sandbox:
   sandbox-desktop       start a window manager on the private display
 
 Layout under ~/.ai-sandbox:
-  <project>-<hash>-agent/   per project: logins, tool state, compose file, and the
-                            Antigravity brain and conversations. The tools'
-                            settings are copied from the host once, cut to the
-                            keys that are safe to carry (logins only with
-                            --host-logins), then never overwritten, so each
-                            project holds its own Claude, Codex or Gemini
-                            account, made by logging in inside the sandbox.
+  <project>-<hash>-agent/   per project: logins, tool state, compose file,
+                            and the Antigravity brain and conversations. The
+                            tools' settings are copied from the host
+                            once, cut to the keys that are safe to carry
+                            (logins only with --host-logins), then never
+                            overwritten, so each project holds its own
+                            Claude, Codex or Gemini account, made by logging
+                            in inside the sandbox.
   shared/                   IDE extensions, plugins, CLI builds and the agent
                             skills under ~/.agents, synced from the host and
                             read-only in every sandbox.
@@ -134,29 +140,32 @@ brain, also read as ~/.claude/CLAUDE.md) and this project's own
 project's Claude Code history or memory. Edits there are real edits on the host.
 The Antigravity brain and conversations are the sandbox's own, not the host's.
 
-Codex starts in "Approve for me" with this project trusted: a new sandbox gets a
-~/.codex/config.toml with approval_policy, approvals_reviewer, sandbox_mode and the
-project's trust, and agy gets the project in its trustedWorkspaces. These are file
-defaults, not locks: change them inside the sandbox, and a re-creation keeps what you
-changed ('ai-sandbox-account reset' writes the defaults again).
+Codex starts in "Approve for me" with this project trusted: a new sandbox
+gets a ~/.codex/config.toml with approval_policy, approvals_reviewer,
+sandbox_mode and the project's trust, and agy gets the project in its
+trustedWorkspaces. These are file defaults, not locks: change them inside the
+sandbox, and a re-creation keeps what you changed ('ai-sandbox-account reset'
+writes the defaults again).
 
 Shared knowledge (optional): after 'ai-knowledge init <private-git-url>
 --integrator <dev-tools dir>' the global rules and roles come from that
 repository instead, rendered read-only into every sandbox as GEMINI.md,
 CLAUDE.md, ~/.codex/AGENTS.md and the tools' agents directories. Each sandbox
 gets its own clone at ~/knowledge with main checked out, made and kept current
-inside the sandbox from a read-only origin the host maintains; the 'propose-rule'
-skill commits one file on a proposal/<date>-<slug>-<hex> branch, and the host
-pushes it on the next 'ai-knowledge sync' (or 'sync --all', or a re-run of this script), reading the clone
-without running git in it. A 'process-report' report travels the same way as a ref
+inside the sandbox from a read-only origin the host maintains; the
+'propose-rule' skill commits one file on a proposal/<date>-<slug>-<hex>
+branch, and the host pushes it on the next 'ai-knowledge sync' (or 'sync
+--all', or a re-run of this script), reading the clone without running git in
+it. A 'process-report' report travels the same way as a ref
 refs/reports/<name>. A sandbox created before this setup (its SANDBOX_KNOWLEDGE
 stamp is not the one knowledge needs, 2) is refused at start until it is
 re-created: run this script for its project again.
 
 IntelliJ IDEA: if /opt/idea-IU exists on the host it is mounted read-only and
-runnable inside the sandbox as 'idea'. Settings are copied from the host once, per
-project, the licence only with --host-logins (otherwise activate it inside);
-plugins are shared between projects; indexes are per project. Being read-only, the IDE cannot update itself -- update it on the host.
+runnable inside the sandbox as 'idea'. Settings are copied from the host
+once, per project, the licence only with --host-logins (otherwise activate it
+inside); plugins are shared between projects; indexes are per project. Being
+read-only, the IDE cannot update itself -- update it on the host.
 For a different install path, set IDEA_HOST_DIR in the environment.
 
 SDKMAN: the host's ~/.sdkman is mounted read-only, so its toolchains are shared
@@ -175,16 +184,17 @@ directory and are discarded on every start; nothing is ever written back to
 the host. 'sandbox-doctor' reports each mount; 'ai-sandbox-gc' reclaims
 leftovers from a reset it could not delete outright.
 
-Resources: the container is capped at --memory GB of RAM (default 2, one CPU core) with no
-swap, and /dev/shm at 1 GB, which counts against that cap; a changed size
-applies from the next start. CPUs follow the memory: half as many cores as GB,
-rounded up and never more than the host has, pinned as a cpuset so that
-'nproc' inside reports the same number. The cores are chosen to spread the
-sandboxes over the host and remembered in the sandbox's .env. All running
-sandboxes together may use at most AI_SANDBOX_MEMORY_BUDGET_GB, which you write
-by hand into ~/.ai-sandbox/config (no default; nothing is created or started
-until it is set): a start that would exceed it is refused, with the running
-sandboxes and their sizes listed, until one is stopped or the budget is raised.
+Resources: the container is capped at --memory GB of RAM (default 2, one CPU
+core) with no swap, and /dev/shm at 1 GB, which counts against that cap; a
+changed size applies from the next start. CPUs follow the memory: half as
+many cores as GB, rounded up and never more than the host has, pinned as a
+cpuset so that 'nproc' inside reports the same number. The cores are chosen
+to spread the sandboxes over the host and remembered in the sandbox's .env.
+All running sandboxes together may use at most AI_SANDBOX_MEMORY_BUDGET_GB,
+which you write by hand into ~/.ai-sandbox/config (no default; nothing is
+created or started until it is set): a start that would exceed it is
+refused, with the running sandboxes and their sizes listed, until one is
+stopped or the budget is raised.
 A sandbox also yields to the host: lower CPU shares, a higher OOM score so it
 is killed first under host memory pressure, and at most 4096 processes.
 USAGE

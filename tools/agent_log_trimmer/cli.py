@@ -7,7 +7,7 @@ from agent_log_trimmer.core.pipeline import Pipeline
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Universal Build Log Trimmer for AI Agents."
+        description="Universal Build Log Trimmer for AI Agents: squeezes a build log down to the lines an agent needs, so it does not read a thousand progress bars."
     )
     parser.add_argument("file", nargs="?", type=str, default="build.output.txt", help="Path to build log file (default: build.output.txt).")
     parser.add_argument("-c", "--context", type=int, default=3, help="Context lines to retain around error occurrences (default: 3).")
