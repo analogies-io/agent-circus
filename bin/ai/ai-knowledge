@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ai-knowledge -- the host side of the shared knowledge repository: the one
-# place where what the agents learn is written down, and where you decide what
-# stays.
+# place where what the agents learn for every project is written down, and
+# where you decide what stays.
 #
 # One private git repository holds the global, project-independent knowledge:
 # rules/global.md, roles/<name>.md, skills/<name>/ and decisions.md. Every
