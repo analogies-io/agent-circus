@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# ai-sandbox-install -- make one revision of this repository the one the host runs.
+# ai-sandbox-install -- decide which revision of this repository the host runs.
 #
 #   ai-sandbox-install [<revision>] [--from <directory>]
 #
-# <revision> is a full object id or a branch name (default: main). Without --from the
-# revision comes from the hosting remote ('origin' of ~/.ai-sandbox/installed/src.git);
-# with --from, from the repository whose top level is <directory> (no link at or below its
-# stamped project), which a sandbox may be able to write: its branches are fetched through
-# the confined git (C-GIT) and nothing else of it is.
-# The command shows the commits and the changed paths, asks, exports the commit's files
-# under bin/ai, tools, tests/ai-sandbox and verify-ai-sandbox-on-host.sh without applying
-# any attribute of the commit, makes them read-only as installed/rev/<commit>, and
-# switches installed/current to it. ~/.ai-sandbox/bin is a link to installed/current/bin/ai.
+# <revision> is a full object id or a branch name (default: main). Without
+# --from it comes from the hosting remote ('origin' of
+# ~/.ai-sandbox/installed/src.git). With --from it comes from the repository
+# whose top level is <directory> (no link at or below its stamped project).
+# A sandbox may be able to write that one, so it is not trusted: its branches
+# are fetched through the confined git (C-GIT) and nothing else of it is.
+# The command shows the commits and the changed paths, then asks. On a yes it
+# exports the commit's files under bin/ai, tools, tests/ai-sandbox and
+# verify-ai-sandbox-on-host.sh, applying no attribute of the commit, makes
+# them read-only as installed/rev/<commit>, and switches installed/current to
+# it. ~/.ai-sandbox/bin is a link to installed/current/bin/ai.
 #
-# Exit: 0 installed (or already installed; nothing is asked), 1 declined, not found, no
-# hosting remote, fetch or export failed (installed/current is unchanged), 2 usage, 3 the
-# refusal to run from a tree a sandbox can write, 124 / 125 from the confined fetch.
+# Exit: 0 installed (or already installed; nothing is asked), 1 declined, not
+# found, no hosting remote, fetch or export failed (installed/current stays as
+# it was), 2 usage, 3 the refusal to run from a tree a sandbox can write,
+# 124 / 125 from the confined fetch.
 set -euo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-lib.sh"
 ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
