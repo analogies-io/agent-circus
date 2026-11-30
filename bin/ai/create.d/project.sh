@@ -109,7 +109,7 @@ HOST_UID=$(id -u)
 HOST_GID=$(id -g)
 HOST_USER="${USER:-$(id -un)}"
 # reads-outside: the host machine's name, as the environment variable named here, read by
-# the agents inside a sandbox (the shared knowledge repository's code-handover rule says on
+# the agents inside a sandbox (the shared knowledge repository's `handover` skill (state note) says on
 # which host a project state was written). Not HOSTNAME, which is the container's own.
 # Never remembered in .env: the next create follows a renamed host. Characters that mean
 # something to YAML or the shell are dropped.
