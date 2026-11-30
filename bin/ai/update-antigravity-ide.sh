@@ -33,9 +33,6 @@ print_usage() {
     cat << EOF
 Usage: $(basename "$0") [options]
 
-Fetches the latest Antigravity IDE and Hub and installs them, unless you
-already have them.
-
 Options:
   -d, --dir <path>     Target installation directory (default: /usr/local)
   -b, --bin <path>     Directory for symlinks (default: /usr/local/bin)

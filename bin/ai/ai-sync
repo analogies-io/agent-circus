@@ -44,63 +44,41 @@ usage() {
     cat <<'USAGE'
 Usage: ai-sync <action> [options]
 
-Keeps your AI agents' memories in Google Drive, so a second machine does not
-have to learn everything again from scratch.
-
 Actions:
   push              Export & backup local AI state to Google Drive
   pull              Import & restore AI state from Google Drive
-  status | check    Dry-run preview; add push (default) or pull to pick the
-                    direction
+  status | check    Dry-run preview; add push (default) or pull to pick the direction
   help              Display this help message
 
 Options:
-  -r, --remote <target>   rclone remote path
-                          (default: gdrive:AI_Sync or $AI_SYNC_REMOTE)
-  -D, --delete            Mirror mode: also delete files missing on the source
-                          side. Deleted and overwritten files are moved to a
-                          trash folder ($REMOTE/.trash/<stamp> on push,
-                          ~/.ai-sync-trash/<stamp> on pull).
+  -r, --remote <target>   rclone remote path (default: gdrive:AI_Sync or $AI_SYNC_REMOTE)
+  -D, --delete            Mirror mode: also delete files missing on the source side.
+                          Deleted and overwritten files are moved to a trash folder
+                          ($REMOTE/.trash/<stamp> on push, ~/.ai-sync-trash/<stamp> on pull).
   -n, --dry-run           Perform trial run with no real changes
   -v, --verbose           Show detailed output from rclone
   -h, --help              Show this help message
 
-Without --delete every step is additive: files are added or overwritten, never
-removed.
+Without --delete every step is additive: files are added or overwritten, never removed.
 
 Components Synchronized:
-  1. Shared Brain & Rules   (~/.gemini/GEMINI.md,
-                             ~/.gemini/config/AGENTS.md,
-                             ~/.gemini/config/config.json,
-                             ~/.gemini/config/mcp_config.json)
-  2. Skills & Plugins       (~/.agents, ~/.gemini/config/{skills,plugins},
-                             ~/.gemini/skills, ~/.claude/skills,
-                             ~/.claude/plugins/installed_plugins.json,
-                             ~/.claude/plugins/known_marketplaces.json)
-  3. Vector Database        (~/.gemini/semantic_docs_db - LanceDB semantic
-                             search)
-  4. Antigravity knowledge items
-                            (~/.gemini/antigravity-ide/knowledge,
-                             ~/.gemini/antigravity/knowledge; unrelated to
-                             the ai-knowledge repository)
-  5. Claude Code Memory     (~/.claude/settings.json,
-                             ~/.claude/projects/**/memory/**)
-  6. Gemini Console (agy)   (~/.gemini/antigravity/
-                             {antigravity_state.pbtxt,annotations,prompting},
-                             ~/.antigravity/argv.json)
-  7. Brain Artifacts        (Curated *.md and *.metadata.json from
-                             ~/.gemini/antigravity-ide/brain/ and
-                             agy/brain/)
+  1. Shared Brain & Rules   (~/.gemini/GEMINI.md, ~/.gemini/config/{AGENTS.md,config.json,mcp_config.json})
+  2. Skills & Plugins       (~/.agents, ~/.gemini/config/{skills,plugins}, ~/.gemini/skills, ~/.claude/skills,
+                             ~/.claude/plugins/{installed_plugins,known_marketplaces}.json)
+  3. Vector Database        (~/.gemini/semantic_docs_db - LanceDB semantic search)
+  4. Antigravity knowledge items (~/.gemini/antigravity-ide/knowledge, ~/.gemini/antigravity/knowledge;
+                             unrelated to the ai-knowledge repository)
+  5. Claude Code Memory     (~/.claude/settings.json, ~/.claude/projects/**/memory/**)
+  6. Gemini Console (agy)   (~/.gemini/antigravity/{antigravity_state.pbtxt,annotations,prompting}, ~/.antigravity/argv.json)
+  7. Brain Artifacts        (Curated *.md and *.metadata.json from ~/.gemini/antigravity-ide/brain/ and agy/brain/)
 
-Security & Safety (the part where it behaves):
+Security & Safety:
   - ~/.claude.json is NEVER touched.
-  - Auth tokens & credentials (.credentials.json, google_accounts.json) are
-    NEVER uploaded.
-  - Config files are scanned for token-like values before push; a hit aborts
-    the push (set AI_SYNC_ALLOW_SECRETS=1 to override).
+  - Auth tokens & credentials (.credentials.json, google_accounts.json) are NEVER uploaded.
+  - Config files are scanned for token-like values before push; a hit aborts the push
+    (set AI_SYNC_ALLOW_SECRETS=1 to override).
   - Symlinks are preserved (stored as .rclonelink files on the remote).
-  - Video recordings (*.webp), screenshots (*.png, *.jpg), raw session traces
-    and scratchpads are skipped.
+  - Video recordings (*.webp), screenshots (*.png, *.jpg), raw session traces and scratchpads are skipped.
 
 USAGE
 }
