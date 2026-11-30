@@ -1034,10 +1034,12 @@ sync_clone() {
     # refs/pushed-reports/<id>/<name> and lists the report as pushed-report= while the clone holds that
     # commit; the clone's command drops it, and the record goes once the mirror no longer holds the
     # report. The integrator keeps its reports until closed: it pushes one the host's own copy of the
-    # remote's reports lacks, and deletes a tombstone's report on the remote under a lease on the
-    # tombstone's value. closed-report= is written only for a tombstone whose report a fetch of the
-    # remote's reports, made after those deletions, no longer finds (N1): a sync that did not reach
-    # the remote lists nothing, and the clone keeps both refs.
+    # remote's reports lacks unless its archive holds that commit (closed_on_remote), deletes a
+    # tombstone's report on the remote under a lease on the tombstone's value, and deletes again,
+    # under a lease on the fetched tip, a report its archive holds. closed-report= is written only for
+    # a tombstone, or a clone report at its archived commit, that a fetch of the remote's reports, made
+    # after those deletions, no longer finds (N1): a sync that did not reach the remote lists nothing,
+    # and the clone keeps both refs.
     local rrec rn
     while IFS= read -r rref; do
         [ -n "$rref" ] || continue
