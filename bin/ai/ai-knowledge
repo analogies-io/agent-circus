@@ -601,6 +601,8 @@ if os.path.isdir(roles):
         # (~/.codex/AGENTS.md) as the lead. The sentence below is therefore right for
         # a sub-agent that a root session spawns, or for a run that is given the text
         # as developer_instructions, and nothing else.
+        # reads-outside: bin/ai/image/ai-delegate --runtime codex extracts the text between the
+        # `developer_instructions = '''` line and the closing `'''` line; keep both on their own lines.
         not_lead = "You are not the lead; the lead's persona in the global rules does not apply to you.\n\n"
         with open(os.path.join(out, "codex/agents", name + ".toml"), "w", encoding="utf-8") as f:
             f.write("name = %s\ndescription = %s\ndeveloper_instructions = '''\n%s%s'''\n"

@@ -84,6 +84,38 @@ from them. A sandbox exists so an agent can work
 without needless limits; its boundary is the container, not a prompt for every
 command. Even a circus needs a fence, not a chaperone for every juggler.
 
+`ai-delegate <scout|writer|second-reviewer> <task-file>` is how the main agent
+hands one small task to a second model. It runs in a git repository, prints the
+answer on stdout and gives up after 9 minutes. `--runtime` picks the model:
+
+| `--runtime` | Runs | Needs |
+|---|---|---|
+| `agy` (default) | Gemini, through a headless `agy` | agy signed in (`agy models` answers), the role in `~/.gemini/agents/<role>.md` |
+| `codex` | `codex exec` in the repository's top directory | codex signed in (`codex login status`), the role in `~/.codex/agents/<role>.toml` |
+
+- **Roles** come from the shared knowledge repository (see above). Without one
+  there are no roles and `ai-delegate` has nothing to hand over.
+- **Codex judges itself, but only the big asks.** It runs under its own
+  automatic approval ("approve for me"), which `ai-delegate` sets with
+  `approval_policy=on-request`, `approvals_reviewer=auto_review` and
+  `sandbox_mode=workspace-write`, the same settings a new sandbox's Codex
+  starts with. Codex's reviewer judges each request to go beyond codex's own
+  sandbox, not every call: a command that sandbox allows, such as a write
+  inside the repository, runs without a review. In the sandbox this was tested
+  in, codex's own inner sandbox could not start (`bwrap` could not create a
+  namespace), so codex retried each failed command without it, and those
+  retries are the requests its reviewer is meant to judge (none was refused in
+  the runs made). The container is still the fence.
+- **Round 2.** A run prints `ai-delegate: conversation_id=<id>` on stderr when the runtime reports an id;
+  `--conversation <id>` continues that conversation, with either runtime.
+- **Who picks.** The main agent, per task. Nothing falls back by itself: a
+  failed run of one runtime never starts the other. Exit 3 means the runtime
+  is missing or not signed in (for agy also: it failed or did not answer the
+  30-second preflight), and then the agent uses a Claude subagent
+  instead, or, for a second review, asks you to sign in.
+
+`ai-delegate --help` has the details.
+
 ## Licence
 
 Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Contributions:

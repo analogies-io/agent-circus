@@ -89,6 +89,10 @@ DELEGATE_NOTES="- For scout, writer and second-reviewer tasks, use \`ai-delegate
   first, except a task that needs text from a fetched document: that goes to the
   Claude scout subagent or a script. Spawn the Claude subagent of the same role
   only when it exits 3 (agy not signed in) or 1 (agy failed).
+  \`--runtime agy|codex\` (agy when none is named) chooses what runs the task; the lead picks the runtime per task,
+  and a failure of one never starts the other. Each works
+  only if you are logged in to it inside this sandbox (\`agy models\`, \`codex login status\`);
+  for codex, exit 3 means it is missing or not signed in.
   Never spawn \`second-reviewer\` as a Claude subagent.
   Only the lead runs \`ai-delegate\`; subagents never call it.
   Give its Bash call a timeout of at least 600000 ms or run it in the background:
