@@ -202,6 +202,7 @@ assert_eq "no knowledge repository: notes say how to run it in the background is
 assert_eq "no knowledge repository: notes route fetched-document tasks away from ai-delegate is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'first, except a task that needs text from a fetched document: that goes to the')" 0
 assert_eq "no knowledge repository: notes name the fetched-document route is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- 'Claude scout subagent or a script.')" 0
 assert_eq "no knowledge repository: notes point to the delegation skill is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- '`external-model-delegation`, the instruction for using any external model.')" 0
+assert_eq "no knowledge repository: notes name the runtimes is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- '`--runtime agy|codex` (agy when none is named)')" 0
 assert_contains "agy stays an approved provider without a knowledge repository" "$brain" 'approved model provider here'
 # With a knowledge repository configured the same notes are written (to the file rendered into GLOBAL.md).
 # The fake home's own paths: the lib's AI_KNOWLEDGE_* were resolved before fake_home.
@@ -218,6 +219,9 @@ assert_contains "knowledge repository: notes say how to run it in the background
 assert_contains "knowledge repository: notes route fetched-document tasks away from ai-delegate" "$kenv" 'first, except a task that needs text from a fetched document: that goes to the'
 assert_contains "knowledge repository: notes name the fetched-document route" "$kenv" 'Claude scout subagent or a script.'
 assert_contains "knowledge repository: notes point to the delegation skill" "$kenv" '`external-model-delegation`, the instruction for using any external model.'
+assert_contains "knowledge repository: notes name both runtimes" "$kenv" '`--runtime agy|codex` (agy when none is named)'
+assert_contains "knowledge repository: notes say the lead picks the runtime" "$kenv" 'the lead picks the runtime per task'
+assert_contains "knowledge repository: notes say each runtime needs a login in the sandbox" "$kenv" 'only if you are logged in to it inside this sandbox (`agy models`, `codex login status`)'
 rm -f "$kroot/config"
 assert_eq "notes no longer claim agy fetches URLs" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c 'may fetch URLs')" 0
 assert_contains "ai-delegate is installed in the image" "$df" 'COPY ai-delegate       /usr/local/bin/ai-delegate'
