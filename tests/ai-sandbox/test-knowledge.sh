@@ -1139,13 +1139,14 @@ assert_eq "reopen 1: the listing does not show it" "$(knowledge reports --repo "
 rr_a=$(report_in "$clone" p 2026-11-30_2026-12-01 ""); rn_a=${rr_a#refs/reports/}
 rr_b=$(report_in "$clone" p 2026-12-02_2026-12-03 ""); rn_b=${rr_b#refs/reports/}
 knowledge sync "$proj" >/dev/null 2>&1
+ks "$integ"      # the origin and the clone hold both reports while they are open (the normal flow)
 git -C "$remote" update-ref "refs/reports-archive/$rn_a" "$(git -C "$remote" rev-parse "$rr_a")"
 mkdir -p "$remote/hooks"; printf '#!/bin/sh\ncase "$1" in refs/reports/*) [ "$3" = 0000000000000000000000000000000000000000 ] && { echo "no deletes" >&2; exit 1; } ;; esac\nexit 0\n' > "$remote/hooks/update"; chmod +x "$remote/hooks/update"
 knowledge sync "$integ" >/dev/null 2>&1
 assert_eq "reopen 2: the remote still has it (the hook refused the deletion)" "$(has_ref "$remote" "$rr_a")" yes
 assert_eq "reopen 2: the integrator's origin lacks the closed report, holds the open one" "$(has_ref "$idir/knowledge-origin.git" "$rr_a")$(has_ref "$idir/knowledge-origin.git" "$rr_b")" noyes
 sbsync "$integ" >/dev/null
-assert_eq "reopen 2: the existing clone did not receive it" "$(has_ref "$iclone" "$rr_a")$(has_ref "$iclone" "$rr_b")" noyes
+assert_eq "reopen 2: the existing clone keeps its copy until the remote's deletion lets 4b list it" "$(has_ref "$iclone" "$rr_a")$(has_ref "$iclone" "$rr_b")" yesyes
 rm -rf "$tmp/reopen-fresh"; git init -q "$tmp/reopen-fresh"
 git -C "$tmp/reopen-fresh" fetch -q "$idir/knowledge-origin.git" 'refs/reports/*:refs/reports/*'
 assert_eq "reopen 2: a clone made fresh has the open report only" "$(has_ref "$tmp/reopen-fresh" "$rr_a")$(has_ref "$tmp/reopen-fresh" "$rr_b")" noyes
@@ -1156,6 +1157,7 @@ rm -f "$remote/hooks/update"
 knowledge sync "$integ" >/dev/null 2>&1
 assert_eq "reopen 2: without the hook the next sync deletes it on the remote" "$(has_ref "$remote" "$rr_a")" no
 sbsync "$integ" >/dev/null
+assert_eq "reopen 2: and the clone's command then drops it" "$(has_ref "$iclone" "$rr_a")$(has_ref "$iclone" "$rr_b")" noyes
 
 # an archive at another commit than the report: nothing is closed, the report stays on the remote and in the origin
 git -C "$remote" update-ref "refs/reports-archive/$rn_b" "$(git -C "$remote" rev-parse main)"
