@@ -37,8 +37,10 @@
 #       (AI_KNOWLEDGE_JOBS, default 4)
 #   ai-knowledge render
 #       render main into the shared store
-#   ai-knowledge check-sizes [--repo DIR]
-#       exit 1 with one line per layer over a harness's budget; render warns the same way
+#   ai-knowledge check [--repo DIR]
+#       exit 1 with one line per layer over a harness's budget, per selection-table fault; warn and
+#       unavailable lines set no status. The render prints the same lines and, where the repository
+#       has skills/lead-rules/role-selection.md, refuses on a breach and keeps the previous render
 #   ai-knowledge status [PROJECT_DIR]
 #       config and the last sync status
 #   ai-knowledge proposals [--repo DIR]
@@ -75,8 +77,8 @@ ENV_LEAD_BEGIN='<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->'
 ENV_LEAD_END='<!-- END dev-tools:ai-sandbox-environment-lead -->'
 
 # Size budgets (C3): a layer must fit what each harness loads whole, with 10% to spare.
-# Every constant below is read by size_breaches (check-sizes and the render's warning) and by
-# tests/ai-sandbox/test-tools.sh (SIZE_E, SIZE_E_LEAD) and test-check-sizes.sh; a limit is a row of
+# Every constant below is read by size_breaches (check and the render) and by
+# tests/ai-sandbox/test-tools.sh (SIZE_E, SIZE_E_LEAD) and test-check.sh; a limit is a row of
 # docs/superpowers/evidence/2026-12-05-roles-and-rules-layering-limits.md ("the limits table").
 # Budgets, in bytes: core  floor(0.9 * L_GLOBAL) - SIZE_E - SIZE_P,
 #                    lead  floor(0.9 * L_LEAD) - SIZE_E_LEAD, role floor(0.9 * L_ROLE).
@@ -121,7 +123,7 @@ SIZE_L_ROLE_AGY_PASTE=16000
 SIZE_AGY_NATIVE_ROLES=yes
 # SIZE_DELEGATE_ROLES: the roles ai-delegate accepts, the ones pasted into the prompt (agy) or given
 # through -c (codex). Consumer: bin/ai/image/ai-delegate, the `case "$role" in` line; a test in
-# test-check-sizes.sh fails when the two differ.
+# test-check.sh fails when the two differ.
 SIZE_DELEGATE_ROLES="scout writer second-reviewer"
 
 log()  { printf '  %s\n' "$*"; }
@@ -550,7 +552,9 @@ sync_main_and_render() {
 }
 
 # One line per layer over a harness's budget, on stdout; exit 1 if any, 2 if DIR is no knowledge
-# checkout. check-sizes and cmd_render both call it, so the render's warning is the command's verdict.
+# checkout. check and cmd_render both call it, so the render's verdict is the command's. Kinds of line:
+# breach (a layer over a budget it must fit, a selection-table fault), warn (the lead layer against agy,
+# Q3 re-asked after phase 2), unavailable (a role over agy's native budget only: not shipped there).
 size_breaches() {   # <knowledge checkout>
     [ -d "$1" ] && [ -r "$1" ] && { [ -d "$1/rules" ] || [ -d "$1/roles" ] || [ -d "$1/skills" ]; } || return 2
     SIZE_E="$SIZE_E" SIZE_E_LEAD="$SIZE_E_LEAD" \
@@ -562,7 +566,7 @@ size_breaches() {   # <knowledge checkout>
     SIZE_L_ROLE_AGY_PASTE="$SIZE_L_ROLE_AGY_PASTE" SIZE_AGY_NATIVE_ROLES="$SIZE_AGY_NATIVE_ROLES" \
     SIZE_DELEGATE_ROLES="$SIZE_DELEGATE_ROLES" \
     python3 -I - "$1" <<'PYEOF'
-import os, sys
+import os, re, sys
 root = sys.argv[1]
 env = lambda k: os.environ[k]
 num = lambda k: int(env(k))
@@ -571,9 +575,13 @@ E, E_LEAD = num("SIZE_E"), num("SIZE_E_LEAD")
 HARNESSES = (("Claude Code", "CLAUDE"), ("codex", "CODEX"), ("agy", "AGY"))
 breaches = []
 
-def check(layer, path, size, limit, harness, kind):
+def check(layer, path, size, limit, harness, kind, verdict="breach", note=""):
     if size > limit:
-        breaches.append("breach %s %s %d > %d bytes (%s, %s)" % (layer, path, size, limit, harness, kind))
+        breaches.append("%s %s %s %d > %d bytes (%s, %s)%s" % (verdict, layer, path, size, limit, harness, kind, note))
+        if verdict == "breach":
+            status.append(1)
+
+status = []
 
 def size_of(rel):
     p = os.path.join(root, rel)
@@ -588,8 +596,12 @@ lead = size_of("skills/lead-rules/SKILL.md")
 if lead is not None:
     kinds = {"CLAUDE": "Skill body", "CODEX": "skill file read by path", "AGY": "skill file read by path"}
     for harness, key in HARNESSES:
+        # agy: a warning only, the lead layer reaches it by path as today; Q3 for it is re-asked after phase 2
+        agy = key == "AGY"
         check("lead", "skills/lead-rules/SKILL.md", lead,
-              budget(num("SIZE_L_LEAD_" + key)) - E_LEAD, harness, kinds[key])
+              budget(num("SIZE_L_LEAD_" + key)) - E_LEAD, harness, kinds[key],
+              "warn" if agy else "breach",
+              "; Q3 for the lead layer is re-asked after phase 2" if agy else "")
 roles_dir = os.path.join(root, "roles")
 delegate = env("SIZE_DELEGATE_ROLES").split()
 if os.path.isdir(roles_dir):
@@ -605,15 +617,47 @@ if os.path.isdir(roles_dir):
         if name in delegate:
             check("role", rel, size, budget(num("SIZE_L_ROLE_CODEX_PASTE")), "codex", "role through -c, ai-delegate")
         if env("SIZE_AGY_NATIVE_ROLES") == "yes":
-            check("role", rel, size, budget(num("SIZE_L_ROLE_AGY_NATIVE")), "agy", "agent file, --agent")
+            # over agy's budget only: the render omits the agent file, the role is unavailable there;
+            # a delegate role must reach agy (ai-delegate reads it), so for it this is a breach
+            check("role", rel, size, budget(num("SIZE_L_ROLE_AGY_NATIVE")), "agy", "agent file, --agent",
+                  "breach" if name in delegate else "unavailable")
         if name in delegate:
             check("role", rel, size, budget(num("SIZE_L_ROLE_AGY_PASTE")), "agy", "role pasted, ai-delegate")
+
+# The role-selection table (skills/lead-rules/role-selection.md), read where it exists: rows are the lines
+# starting "|" below a header line holding "Situation"; the role is the last cell without spaces and
+# backticks. A "|" line above the first header, or a list line of the index of kinds, is no row.
+SEL = "skills/lead-rules/role-selection.md"
+sel_text = None
+if os.path.isfile(os.path.join(root, SEL)):
+    sel_text = open(os.path.join(root, SEL), encoding="utf-8").read()
+    sel_size = size_of(SEL)
+    # B_sel: the smallest by-path L of the harnesses the lead runs on, no environment block
+    check("selection", SEL, sel_size, budget(min(num("SIZE_L_LEAD_CODEX"), num("SIZE_L_LEAD_AGY"))), "agy", "file read by path")
+    rows, in_table = set(), False
+    for line in sel_text.splitlines():
+        if not line.lstrip().startswith("|"):
+            in_table = False
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if "Situation" in line:
+            in_table = True
+        elif in_table and not all(re.fullmatch(r":?-+:?", c) for c in cells):
+            rows.add(cells[-1].replace("`", "").strip())
+    names = sorted(fn[:-3] for fn in (os.listdir(roles_dir) if os.path.isdir(roles_dir) else [])
+                   if fn.endswith(".md") and fn.lower() != "readme.md")
+    for name in names:
+        if name not in rows:
+            breaches.append("breach selection roles/%s.md is in no row of %s" % (name, SEL)); status.append(1)
+    for row in sorted(rows):
+        if row not in names:
+            breaches.append("breach selection %s row names no role file: %s" % (SEL, row)); status.append(1)
 print("\n".join(breaches))
-sys.exit(1 if breaches else 0)
+sys.exit(1 if status else 0)
 PYEOF
 }
 
-cmd_check_sizes() {
+cmd_check() {
     local repo="$KNOWLEDGE_MAIN" rc=0
     while [ $# -gt 0 ]; do
         case $1 in
@@ -634,11 +678,23 @@ cmd_render() {
     command -v python3 >/dev/null 2>&1 || { warn "python3 is required to render; the previous render is kept"; return 1; }
     command -v rsync   >/dev/null 2>&1 || { warn "rsync is required to render; the previous render is kept"; return 1; }
     mkdir -p "$AI_SANDBOX_ROOT/shared" "$AI_KNOWLEDGE_RENDER" || return 1
-    local tmp
+    # The verdict is the command's own. A repository with skills/lead-rules/role-selection.md has gone through
+    # the layering: a breach refuses the render before anything is written. One without it (seed_main's) is
+    # only warned, as in phase 1, so ai-knowledge init never fails on a seeded repository.
+    local verdict vrc=0 unavailable tmp
+    verdict=$(size_breaches "$KNOWLEDGE_MAIN" 2>/dev/null) || vrc=$?
+    [ -z "$verdict" ] || printf '%s\n' "$verdict" | sed 's/^/!! /' >&2
+    if [ "$vrc" -eq 1 ] && [ -f "$KNOWLEDGE_MAIN/skills/lead-rules/role-selection.md" ]; then
+        warn "refused: a layer is over the budget of a harness (lines above); the previous render in $AI_KNOWLEDGE_RENDER is kept"
+        return 1
+    fi
+    # Roles over agy's budget only are not shipped to agy (the check's "unavailable" lines)
+    unavailable=$(printf '%s\n' "$verdict" | sed -n 's|^unavailable role roles/\([^ ]*\)\.md .*|\1|p' | tr '\n' ' ')
     tmp=$(mktemp -d "$AI_SANDBOX_ROOT/shared/.knowledge-render.XXXXXX") || return 1
-    if ! python3 -I - "$KNOWLEDGE_MAIN" "$tmp" "$KNOWLEDGE_ENV_BLOCK" "$KNOWLEDGE_ENV_LEAD_BLOCK" <<'PYEOF'
+    if ! python3 -I - "$KNOWLEDGE_MAIN" "$tmp" "$KNOWLEDGE_ENV_BLOCK" "$KNOWLEDGE_ENV_LEAD_BLOCK" "$unavailable" <<'PYEOF'
 import os, re, shutil, stat, sys
-main, out, env_block, env_lead_block = sys.argv[1:5]
+main, out, env_block, env_lead_block, unavailable_agy = sys.argv[1:6]
+unavailable_agy = unavailable_agy.split()
 
 def refuse(path, why):
     sys.exit("refused: %s %s" % (os.path.relpath(path, main), why))
@@ -724,8 +780,10 @@ if os.path.isdir(roles):
         # its tool names, model names and effort levels differ from Claude's.
         with open(os.path.join(out, "claude/agents", name + ".md"), "w", encoding="utf-8") as f:
             f.write(text)
-        with open(os.path.join(out, "gemini/agents", name + ".md"), "w", encoding="utf-8") as f:
-            f.write(drop_claude_keys(text))
+        # keyed by file name: that is what the check's unavailable line names
+        if fn[:-3] not in unavailable_agy:
+            with open(os.path.join(out, "gemini/agents", name + ".md"), "w", encoding="utf-8") as f:
+                f.write(drop_claude_keys(text))
         # Antigravity has no agent types; a model-decision rule with the role's
         # description is the closest thing, for projects that link it in.
         with open(os.path.join(out, "antigravity/rules", name + ".md"), "w", encoding="utf-8") as f:
@@ -773,8 +831,6 @@ PYEOF
         return 1
     fi
     rm -rf "$tmp"
-    # Phase 1 only warns: a layer over a budget is named, the render still succeeds.
-    size_breaches "$KNOWLEDGE_MAIN" 2>/dev/null | sed 's/^/!! /' >&2 || true
     wire_host
     log "rendered $KNOWLEDGE_MAIN -> $AI_KNOWLEDGE_RENDER"
 }
@@ -1680,7 +1736,7 @@ case "${1:-}" in
     _sync-clone) shift; cmd_sync_clone "$@" ;;
     render)    lock_take "$AI_KNOWLEDGE_ROOT/.lock" || die "another ai-knowledge holds $AI_KNOWLEDGE_ROOT/.lock; try again"
                cmd_render || exit 1 ;;
-    check-sizes) shift; cmd_check_sizes "$@" || exit $? ;;
+    check) shift; cmd_check "$@" || exit $? ;;
     status)    shift; cmd_status "$@" ;;
     proposals) shift; cmd_proposals "$@" ;;
     reports)   shift; cmd_reports "$@" ;;
