@@ -37,6 +37,8 @@
 #       (AI_KNOWLEDGE_JOBS, default 4)
 #   ai-knowledge render
 #       render main into the shared store
+#   ai-knowledge check-sizes [--repo DIR]
+#       exit 1 with one line per layer over a harness's budget; render warns the same way
 #   ai-knowledge status [PROJECT_DIR]
 #       config and the last sync status
 #   ai-knowledge proposals [--repo DIR]
@@ -71,6 +73,56 @@ ENV_BEGIN='<!-- BEGIN dev-tools:ai-sandbox-environment -->'
 ENV_END='<!-- END dev-tools:ai-sandbox-environment -->'
 ENV_LEAD_BEGIN='<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->'
 ENV_LEAD_END='<!-- END dev-tools:ai-sandbox-environment-lead -->'
+
+# Size budgets (C3): a layer must fit what each harness loads whole, with 10% to spare.
+# Every constant below is read by size_breaches (check-sizes and the render's warning) and by
+# tests/ai-sandbox/test-tools.sh (SIZE_E, SIZE_E_LEAD) and test-knowledge.sh; a limit is a row of
+# docs/superpowers/evidence/2026-12-05-roles-and-rules-layering-limits.md ("the limits table").
+# Budgets, in bytes: core  floor(0.9 * L_GLOBAL) - SIZE_E - SIZE_P,
+#                    lead  floor(0.9 * L_LEAD) - SIZE_E_LEAD, role floor(0.9 * L_ROLE).
+# SIZE_E: the all-agents environment block rendered into GLOBAL.md, at most this many bytes with
+# every feature on (--with-docker, --audio, knowledge configured, SDKMAN present); pinned by
+# tests/ai-sandbox/test-tools.sh, which measured 5,114.
+SIZE_E=5300
+# SIZE_E_LEAD: the lead environment block appended to the rendered lead skill, same test, measured 2,522.
+SIZE_E_LEAD=2700
+# SIZE_P_*: bytes the harness adds beside the core. Claude Code: none found (limits table, row
+# "Claude Code global"); codex: its project cap (32,768) excludes the global file (row "codex project
+# summed with global"); agy: 0 is an inference (project cap taken per file), not probed.
+SIZE_P_CLAUDE=0
+SIZE_P_CODEX=0
+SIZE_P_AGY=0
+# SIZE_L_GLOBAL_*: loaded whole up to, global file. Limits table rows "Claude Code global" (64,097, a
+# lower bound) and "codex global" (1,000,000, a lower bound), so those budgets are conservative; agy:
+# the user's figure of 2026-12-05 (about 16 KB, not measured), not a limits-table measurement.
+SIZE_L_GLOBAL_CLAUDE=64097
+SIZE_L_GLOBAL_CODEX=1000000
+SIZE_L_GLOBAL_AGY=16000
+# SIZE_L_LEAD_*: the lead layer's own mechanism. Claude Code: row "lead mechanism: Skill body" (250,000,
+# lower bound); codex: row "lead mechanism: reading the skill file by path" (40,000: the shell tool's
+# output cut, so the skill must be one cat); agy: the user's figure, as above. Claude Code's
+# SessionStart hook (10,000 characters, main session only) is not a phase-1 mechanism and enters no constant.
+SIZE_L_LEAD_CLAUDE=250000
+SIZE_L_LEAD_CODEX=40000
+SIZE_L_LEAD_AGY=16000
+# SIZE_L_ROLE_*: a role file by delivery mechanism. Claude Code native agent file: row "role (native
+# agent file)" (250,097 bytes of file, a lower bound); codex agents/*.toml: row "role by agents/*.toml"
+# (250,000, lower bound); codex paste through -c developer_instructions (the ai-delegate path): row
+# "role by developer_instructions through -c" (125,000, lower bound); agy by --agent and pasted into
+# the prompt: the user's figure, rows "role by --agent" and "role pasted into the prompt".
+SIZE_L_ROLE_CLAUDE_NATIVE=250097
+SIZE_L_ROLE_CODEX_NATIVE=250000
+SIZE_L_ROLE_CODEX_PASTE=125000
+SIZE_L_ROLE_AGY_NATIVE=16000
+SIZE_L_ROLE_AGY_PASTE=16000
+# SIZE_AGY_NATIVE_ROLES: whether agy's native agent files are checked. yes because the limits table row
+# "agy role by --agent" shows --agent <name> delivers ~/.gemini/agents/<name>.md, while the row "agy agent
+# listing" shows no session list (the roles reach agy only by that flag).
+SIZE_AGY_NATIVE_ROLES=yes
+# SIZE_DELEGATE_ROLES: the roles ai-delegate accepts, the ones pasted into the prompt (agy) or given
+# through -c (codex). Consumer: bin/ai/image/ai-delegate, the `case "$role" in` line; a test in
+# test-knowledge.sh fails when the two differ.
+SIZE_DELEGATE_ROLES="scout writer second-reviewer"
 
 log()  { printf '  %s\n' "$*"; }
 warn() { printf '!! %s\n' "$*" >&2; }
@@ -499,6 +551,84 @@ sync_main_and_render() {
 
 # Under 'cmd_render || ...' errexit is off inside, so every step is checked
 # here; the previous render is replaced only once all of them passed.
+# One line per layer over a harness's budget, on stdout; exit 1 if any, 2 if DIR is no knowledge
+# checkout. check-sizes and cmd_render both call it, so the render's warning is the command's verdict.
+size_breaches() {   # <knowledge checkout>
+    [ -d "$1" ] && [ -r "$1" ] && { [ -d "$1/rules" ] || [ -d "$1/roles" ] || [ -d "$1/skills" ]; } || return 2
+    SIZE_E="$SIZE_E" SIZE_E_LEAD="$SIZE_E_LEAD" \
+    SIZE_P_CLAUDE="$SIZE_P_CLAUDE" SIZE_P_CODEX="$SIZE_P_CODEX" SIZE_P_AGY="$SIZE_P_AGY" \
+    SIZE_L_GLOBAL_CLAUDE="$SIZE_L_GLOBAL_CLAUDE" SIZE_L_GLOBAL_CODEX="$SIZE_L_GLOBAL_CODEX" SIZE_L_GLOBAL_AGY="$SIZE_L_GLOBAL_AGY" \
+    SIZE_L_LEAD_CLAUDE="$SIZE_L_LEAD_CLAUDE" SIZE_L_LEAD_CODEX="$SIZE_L_LEAD_CODEX" SIZE_L_LEAD_AGY="$SIZE_L_LEAD_AGY" \
+    SIZE_L_ROLE_CLAUDE_NATIVE="$SIZE_L_ROLE_CLAUDE_NATIVE" SIZE_L_ROLE_CODEX_NATIVE="$SIZE_L_ROLE_CODEX_NATIVE" \
+    SIZE_L_ROLE_CODEX_PASTE="$SIZE_L_ROLE_CODEX_PASTE" SIZE_L_ROLE_AGY_NATIVE="$SIZE_L_ROLE_AGY_NATIVE" \
+    SIZE_L_ROLE_AGY_PASTE="$SIZE_L_ROLE_AGY_PASTE" SIZE_AGY_NATIVE_ROLES="$SIZE_AGY_NATIVE_ROLES" \
+    SIZE_DELEGATE_ROLES="$SIZE_DELEGATE_ROLES" \
+    python3 -I - "$1" <<'PYEOF'
+import os, sys
+root = sys.argv[1]
+env = lambda k: os.environ[k]
+num = lambda k: int(env(k))
+budget = lambda limit: limit * 9 // 10          # floor(0.9 x L)
+E, E_LEAD = num("SIZE_E"), num("SIZE_E_LEAD")
+HARNESSES = (("Claude Code", "CLAUDE"), ("codex", "CODEX"), ("agy", "AGY"))
+breaches = []
+
+def check(layer, path, size, limit, harness, kind):
+    if size > limit:
+        breaches.append("breach %s %s %d > %d bytes (%s, %s)" % (layer, path, size, limit, harness, kind))
+
+def size_of(rel):
+    p = os.path.join(root, rel)
+    return os.path.getsize(p) if os.path.isfile(p) else None
+
+core = size_of("rules/global.md")
+if core is not None:
+    for harness, key in HARNESSES:
+        check("core", "rules/global.md", core,
+              budget(num("SIZE_L_GLOBAL_" + key)) - E - num("SIZE_P_" + key), harness, "global file")
+lead = size_of("skills/lead-rules/SKILL.md")
+if lead is not None:
+    kinds = {"CLAUDE": "Skill body", "CODEX": "skill file read by path", "AGY": "skill file read by path"}
+    for harness, key in HARNESSES:
+        check("lead", "skills/lead-rules/SKILL.md", lead,
+              budget(num("SIZE_L_LEAD_" + key)) - E_LEAD, harness, kinds[key])
+roles_dir = os.path.join(root, "roles")
+delegate = env("SIZE_DELEGATE_ROLES").split()
+if os.path.isdir(roles_dir):
+    for fn in sorted(os.listdir(roles_dir)):
+        if not fn.endswith(".md") or fn.lower() == "readme.md":
+            continue
+        rel, name = "roles/" + fn, fn[:-3]
+        size = size_of(rel)
+        if size is None:
+            continue
+        check("role", rel, size, budget(num("SIZE_L_ROLE_CLAUDE_NATIVE")), "Claude Code", "native agent file")
+        check("role", rel, size, budget(num("SIZE_L_ROLE_CODEX_NATIVE")), "codex", "agents/*.toml")
+        if name in delegate:
+            check("role", rel, size, budget(num("SIZE_L_ROLE_CODEX_PASTE")), "codex", "role through -c, ai-delegate")
+        if env("SIZE_AGY_NATIVE_ROLES") == "yes":
+            check("role", rel, size, budget(num("SIZE_L_ROLE_AGY_NATIVE")), "agy", "agent file, --agent")
+        if name in delegate:
+            check("role", rel, size, budget(num("SIZE_L_ROLE_AGY_PASTE")), "agy", "role pasted, ai-delegate")
+print("\n".join(breaches))
+sys.exit(1 if breaches else 0)
+PYEOF
+}
+
+cmd_check_sizes() {
+    local repo="$KNOWLEDGE_MAIN" rc=0
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --repo)   [ $# -ge 2 ] || { warn "--repo needs a directory"; return 2; }; repo=$2; shift 2 ;;
+            --repo=*) repo=${1#*=}; shift ;;
+            *)        warn "unknown argument: $1"; return 2 ;;
+        esac
+    done
+    size_breaches "$repo" || rc=$?
+    [ "$rc" -ne 2 ] || warn "$repo is not a readable knowledge checkout"
+    return "$rc"
+}
+
 cmd_render() {
     [ -d "$KNOWLEDGE_MAIN" ] || { warn "no checkout at $KNOWLEDGE_MAIN; run: ai-knowledge init"; return 1; }
     command -v python3 >/dev/null 2>&1 || { warn "python3 is required to render; the previous render is kept"; return 1; }
@@ -643,6 +773,8 @@ PYEOF
         return 1
     fi
     rm -rf "$tmp"
+    # Phase 1 only warns: a layer over a budget is named, the render still succeeds.
+    size_breaches "$KNOWLEDGE_MAIN" 2>/dev/null | sed 's/^/!! /' >&2 || true
     wire_host
     log "rendered $KNOWLEDGE_MAIN -> $AI_KNOWLEDGE_RENDER"
 }
@@ -1548,6 +1680,7 @@ case "${1:-}" in
     _sync-clone) shift; cmd_sync_clone "$@" ;;
     render)    lock_take "$AI_KNOWLEDGE_ROOT/.lock" || die "another ai-knowledge holds $AI_KNOWLEDGE_ROOT/.lock; try again"
                cmd_render || exit 1 ;;
+    check-sizes) shift; cmd_check_sizes "$@" || exit $? ;;
     status)    shift; cmd_status "$@" ;;
     proposals) shift; cmd_proposals "$@" ;;
     reports)   shift; cmd_reports "$@" ;;

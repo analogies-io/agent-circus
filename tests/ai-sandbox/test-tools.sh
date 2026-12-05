@@ -253,6 +253,15 @@ for needle in '`headroom`' '`sg` (ast-grep) and `comby`' 'corepack' '`gitleaks`'
               'Networking is bridged' "The sandbox uses the host's timezone" 'Only explicitly passed-through serial ports' 'Double-check what you are doing'; do
     assert_contains "knowledge repository: the all-agents file keeps: $needle" "$kall" "$needle"
 done
+# O20: with every feature on (docker, audio, an IDEA directory, SDKMAN, knowledge configured) the two generated blocks stay
+# within the pinned SIZE_E and SIZE_E_LEAD of bin/ai/ai-knowledge, the reserves its size budgets subtract.
+mkdir -p "$tmp/idea"
+IDEA_HOST_DIR="$tmp/idea" bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --with-docker --audio --memory=16 --no-start "$proj" >"$tmp/out.full" 2>&1 || true
+size_e=$(sed -n 's/^SIZE_E=//p' "$REPO_ROOT/bin/ai/ai-knowledge"); size_el=$(sed -n 's/^SIZE_E_LEAD=//p' "$REPO_ROOT/bin/ai/ai-knowledge")
+all_bytes=$(wc -c < "$kroot/sandbox-environment.md" | tr -d ' '); lead_bytes=$(wc -c < "$kroot/sandbox-environment-lead.md" | tr -d ' ')
+assert_contains "O20: the full-feature run wrote the docker note" "$(cat "$kroot/sandbox-environment.md")" 'Docker'
+assert_eq "O20: the all-agents block is at most SIZE_E ($all_bytes of $size_e)" "$([ "$all_bytes" -le "$size_e" ] && echo yes)" yes
+assert_eq "O20: the lead block is at most SIZE_E_LEAD ($lead_bytes of $size_el)" "$([ "$lead_bytes" -le "$size_el" ] && echo yes)" yes
 rm -f "$kroot/config"
 assert_eq "notes no longer claim agy fetches URLs" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c 'may fetch URLs')" 0
 assert_contains "task-trailer-check is installed in the image" "$df" 'COPY task-trailer-check /usr/local/bin/task-trailer-check'
