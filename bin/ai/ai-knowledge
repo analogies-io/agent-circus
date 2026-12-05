@@ -82,7 +82,7 @@ ENV_LEAD_END='<!-- END dev-tools:ai-sandbox-environment-lead -->'
 #                    lead  floor(0.9 * L_LEAD) - SIZE_E_LEAD, role floor(0.9 * L_ROLE).
 # SIZE_E: the all-agents environment block rendered into GLOBAL.md, at most this many bytes with
 # every feature on (--with-docker, --audio, knowledge configured, SDKMAN present); pinned by
-# tests/ai-sandbox/test-tools.sh, which measured 5,163 (the longest display note, wayland).
+# tests/ai-sandbox/test-tools.sh, which measured it with the longest display note (xpra).
 SIZE_E=5300
 # SIZE_E_LEAD: the lead environment block appended to the rendered lead skill, same test, measured 2,522.
 SIZE_E_LEAD=2700

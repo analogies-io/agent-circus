@@ -256,21 +256,22 @@ done
 # O20: with every feature on (docker, audio, an IDEA directory, SDKMAN, knowledge configured) the two generated blocks stay
 # within the pinned SIZE_E and SIZE_E_LEAD of bin/ai/ai-knowledge, the reserves its size budgets subtract.
 mkdir -p "$tmp/idea"
-# the display notes differ in length: measure the block for every note-bearing mode this test can reach, the longest
-# one (wayland, needs a socket of its own) beside none, and take the larger of each block
+# the display notes differ in length (rules.sh DISPLAY_NOTE: xpra is the longest, then wayland, none the shortest): measure
+# the block for each of those modes and take the larger; xpra needs stub xpra, Xvfb, xauth, mcookie on PATH (display.sh require)
+mkdir -p "$tmp/xstub"; for b in xpra Xvfb xauth mcookie; do printf '#!/bin/sh\nexit 0\n' > "$tmp/xstub/$b"; chmod +x "$tmp/xstub/$b"; done
 mkdir -p "$tmp/xdg"; python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$tmp/xdg/wl-o20"
 size_e=$(sed -n 's/^SIZE_E=//p' "$REPO_ROOT/bin/ai/ai-knowledge"); size_el=$(sed -n 's/^SIZE_E_LEAD=//p' "$REPO_ROOT/bin/ai/ai-knowledge")
 all_bytes=0; lead_bytes=0; modes_run=""
-for mode in none wayland; do
+for mode in none wayland xpra; do
     rm -f "$kroot/sandbox-environment.md" "$kroot/sandbox-environment-lead.md"
-    XDG_RUNTIME_DIR="$tmp/xdg" WAYLAND_DISPLAY=wl-o20 IDEA_HOST_DIR="$tmp/idea" bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=$mode --with-docker --audio --memory=16 --no-start "$proj" >"$tmp/out.full.$mode" 2>&1 || true
+    PATH="$tmp/xstub:$PATH" XDG_RUNTIME_DIR="$tmp/xdg" WAYLAND_DISPLAY=wl-o20 IDEA_HOST_DIR="$tmp/idea" bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=$mode --with-docker --audio --memory=16 --no-start "$proj" >"$tmp/out.full.$mode" 2>&1 || true
     [ -f "$kroot/sandbox-environment.md" ] || continue
     modes_run="$modes_run $mode"
     a=$(wc -c < "$kroot/sandbox-environment.md" | tr -d ' '); l=$(wc -c < "$kroot/sandbox-environment-lead.md" | tr -d ' ')
     [ "$a" -le "$all_bytes" ] || all_bytes=$a
     [ "$l" -le "$lead_bytes" ] || lead_bytes=$l
 done
-assert_eq "O20: both display modes produced the blocks" "$modes_run" " none wayland"
+assert_eq "O20: all three display modes produced the blocks" "$modes_run" " none wayland xpra"
 assert_contains "O20: the full-feature run wrote the docker note" "$(cat "$kroot/sandbox-environment.md")" 'Docker'
 assert_eq "O20: the all-agents block is at most SIZE_E ($all_bytes of $size_e)" "$([ "$all_bytes" -le "$size_e" ] && echo yes)" yes
 assert_eq "O20: the lead block is at most SIZE_E_LEAD ($lead_bytes of $size_el)" "$([ "$lead_bytes" -le "$size_el" ] && echo yes)" yes
