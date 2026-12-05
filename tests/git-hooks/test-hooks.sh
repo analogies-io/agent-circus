@@ -97,6 +97,10 @@ assert_eq "a Task: line in the middle counts as missing" "$(tcommit "$(printf 's
 assert_contains "so it warns" "$(cat "$tmp/out")" "$warn_txt"
 assert_eq "a Task: trailer with a Co-Authored-By block after it is silent" "$(tcommit "$(printf 'subject\n\nTask: k1\nCo-Authored-By: A <a@a>')")" 0
 assert_eq "silent" "$(grep -c "$warn_txt" "$tmp/out")" 0
+assert_eq "a Task: trailer in its own block before the attribution block counts as missing" "$(tcommit "$(printf 'subject\n\nTask: k1\n\nCo-Authored-By: A <a@a>\nClaude-Session: s')")" 0
+assert_contains "so it warns" "$(cat "$tmp/out")" "$warn_txt"
+assert_eq "a Task: line in the attribution block, beside Co-Authored-By, succeeds" "$(tcommit "$(printf 'subject\n\nbody\n\nTask: k1\nCo-Authored-By: A <a@a>\nClaude-Session: s')")" 0
+assert_eq "and prints no warning" "$(grep -c "$warn_txt" "$tmp/out")" 0
 assert_eq "a fixup! commit succeeds" "$(tcommit 'fixup! subject')" 0
 assert_eq "and prints no warning" "$(grep -c "$warn_txt" "$tmp/out")" 0
 assert_eq "a squash! commit succeeds" "$(tcommit 'squash! subject')" 0

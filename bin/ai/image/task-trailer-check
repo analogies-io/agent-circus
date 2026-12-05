@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Advisory commit-msg check: warns on stderr when a commit message has no `Task: <key>`
-# trailer in its last block. It never blocks a commit: every failure inside (no message
+# trailer in its last block, the attribution block beside Co-Authored-By; a Task: line in any
+# other block does not count. It never blocks a commit: every failure inside (no message
 # file, git's trailer parser failing, no repository) ends in exit 0, silently.
 # Used by .githooks/commit-msg (dev-tools) and by the shim the sandbox entrypoint installs
 # into a project's repository (bin/ai/image/entrypoint.sh).
