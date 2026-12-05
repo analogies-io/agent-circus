@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Advisory, unlike pre-commit: a checkout without the script must not block a commit.
+check="$(dirname "$0")/../bin/ai/image/task-trailer-check"
+[ -f "$check" ] && [ -x "$check" ] && "$check" "$@"
+exit 0

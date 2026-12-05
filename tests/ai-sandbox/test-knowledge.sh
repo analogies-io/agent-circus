@@ -1666,6 +1666,58 @@ assert_contains "the image copies the command" "$dfile" "COPY sandbox-knowledge-
 assert_contains "and makes it executable" "$dfile" "/usr/local/bin/sandbox-knowledge-sync"
 assert_file "the build context holds the command" "$AI_SANDBOX_ROOT/image/build/sandbox-knowledge-sync"
 assert_eq "the command is not a host entry point" "$(awk '$1 == "entry" {print $2}' "$REPO_ROOT/bin/ai/MANIFEST" | grep -c 'sandbox-knowledge-sync')" 0
+
+# --- the task-trailer shim: the entrypoint step installs it into the repository at the working directory
+ttd="$o11/tt"; mkdir -p "$ttd/bin"
+printf '#!/bin/sh\nexit 0\n' > "$ttd/bin/task-trailer-check"; chmod +x "$ttd/bin/task-trailer-check"
+run_ep_tt() {   # <directory to start in> [extra PATH dir]: runs the entrypoint there; prints its exit status
+    ( cd "$1" || exit 99
+      SANDBOX_RUNTIME_DIR="$o11/ep-run" SANDBOX_ETC_DIR="$o11/ep-etc" SANDBOX_ZONEINFO_DIR="$o11/ep-zi" \
+          CLAUDE_PLUGINS_LIST=/nonexistent PATH="${2:-$epstub}:$ttd/bin:$PATH" TZ= bash "$ep" true >"$o11/ep-tt.out" 2>&1; echo $? )
+}
+ttgit() { git -c user.name=t -c user.email=t@t "$@"; }
+shim_n() { grep -c 'ai-sandbox-task-trailer-shim' "$1" 2>/dev/null || true; }
+git init -q "$ttd/fresh"
+assert_eq "the start succeeds in a fresh repository" "$(run_ep_tt "$ttd/fresh")" 0
+assert_file "the shim lands in the repository's hooks" "$ttd/fresh/.git/hooks/commit-msg"
+assert_eq "and carries the marker" "$(shim_n "$ttd/fresh/.git/hooks/commit-msg")" 1
+assert_eq "and is executable" "$([ -x "$ttd/fresh/.git/hooks/commit-msg" ] && echo yes)" yes
+assert_eq "no other hook is written" "$(ls "$ttd/fresh/.git/hooks" | grep -v '\.sample$' | tr '\n' ' ')" "commit-msg "
+# a linked worktree: .git is a file and the hooks directory is the main repository's
+git init -q "$ttd/main"; ttgit -C "$ttd/main" commit -q --allow-empty -m base; git -C "$ttd/main" worktree add -q "$ttd/linked" -b wt >/dev/null 2>&1
+assert_eq "a linked worktree has .git as a file" "$([ -f "$ttd/linked/.git" ] && echo yes)" yes
+assert_eq "the start succeeds in a linked worktree" "$(run_ep_tt "$ttd/linked")" 0
+assert_eq "the shim lands in the shared hooks directory" "$(shim_n "$ttd/main/.git/hooks/commit-msg")" 1
+# a foreign commit-msg is left alone
+git init -q "$ttd/foreign"; printf '#!/bin/sh\necho foreign\n' > "$ttd/foreign/.git/hooks/commit-msg"; chmod +x "$ttd/foreign/.git/hooks/commit-msg"
+assert_eq "the start succeeds beside a foreign commit-msg" "$(run_ep_tt "$ttd/foreign")" 0
+assert_eq "the foreign commit-msg is untouched" "$(cat "$ttd/foreign/.git/hooks/commit-msg")" "$(printf '#!/bin/sh\necho foreign')"
+# a shim carrying the marker is refreshed
+git init -q "$ttd/old"; printf '#!/bin/sh\n# ai-sandbox-task-trailer-shim: an older text\nexit 0\n' > "$ttd/old/.git/hooks/commit-msg"; chmod +x "$ttd/old/.git/hooks/commit-msg"
+assert_eq "the start succeeds over an older shim" "$(run_ep_tt "$ttd/old")" 0
+assert_eq "the older shim is refreshed" "$(grep -c 'an older text' "$ttd/old/.git/hooks/commit-msg")" 0
+assert_eq "and still carries the marker" "$(shim_n "$ttd/old/.git/hooks/commit-msg")" 1
+# a repository with its own core.hooksPath is skipped
+git init -q "$ttd/hp"; git -C "$ttd/hp" config core.hooksPath .githooks
+assert_eq "the start succeeds in a repository with core.hooksPath" "$(run_ep_tt "$ttd/hp")" 0
+assert_eq "no shim is written there" "$([ -e "$ttd/hp/.git/hooks/commit-msg" ] && echo yes || echo no)" no
+# without the image's script on PATH nothing is installed (an older image, the test fixtures)
+git init -q "$ttd/noimg"; mkdir -p "$ttd/nobin"
+assert_eq "the start succeeds without the script" "$(cd "$ttd/noimg" && SANDBOX_RUNTIME_DIR="$o11/ep-run" SANDBOX_ETC_DIR="$o11/ep-etc" SANDBOX_ZONEINFO_DIR="$o11/ep-zi" CLAUDE_PLUGINS_LIST=/nonexistent PATH="$epstub:$PATH" TZ= bash "$ep" true >/dev/null 2>&1; echo $?)" 0
+assert_eq "and writes no shim" "$([ -e "$ttd/noimg/.git/hooks/commit-msg" ] && echo yes || echo no)" no
+# the start does not fail when the hooks directory is read-only
+git init -q "$ttd/ro"; rm -rf "$ttd/ro/.git/hooks"; mkdir "$ttd/ro/.git/hooks"; chmod 555 "$ttd/ro/.git/hooks"
+assert_eq "the start succeeds with a read-only hooks directory" "$(run_ep_tt "$ttd/ro")" 0
+if [ "$(id -u)" != 0 ]; then assert_contains "and says it could not install" "$(cat "$o11/ep-tt.out")" "could not install the commit-msg trailer check"; fi
+chmod 755 "$ttd/ro/.git/hooks"
+# the start does not fail when the working directory is no repository
+mkdir "$ttd/norepo"
+assert_eq "the start succeeds outside a repository" "$(GIT_CEILING_DIRECTORIES="$ttd" run_ep_tt "$ttd/norepo")" 0
+assert_eq "and writes nothing there" "$(ls -A "$ttd/norepo" | wc -l | tr -d ' ')" 0
+# the image carries the script and the context holds it
+assert_contains "the image copies the check" "$dfile" "COPY task-trailer-check /usr/local/bin/task-trailer-check"
+assert_file "the build context holds the check" "$AI_SANDBOX_ROOT/image/build/task-trailer-check"
+assert_eq "the check is not a host entry point" "$(awk '$1 == "entry" {print $2}' "$REPO_ROOT/bin/ai/MANIFEST" | grep -c 'task-trailer-check')" 0
 assert_contains "the compose file passes the origin's mount path on" "$(cat "$pdir/docker-compose.yml")" "SANDBOX_KNOWLEDGE_ORIGIN=/run/ai-sandbox/knowledge-origin.git"
 
 # --- O7, O8, O19 (the gateway): a clone prepared as in X1 that also carries what a sandbox can write in its
