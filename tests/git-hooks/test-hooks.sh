@@ -113,6 +113,15 @@ assert_eq "a comment-only message file exits 0" "$("$REPO_ROOT/.githooks/commit-
 assert_eq "and prints nothing" "$(cat "$tmp/out")" ""
 : > "$tmp/empty-msg"
 assert_eq "an empty message file exits 0 with no output" "$("$REPO_ROOT/.githooks/commit-msg" "$tmp/empty-msg" 2>&1; echo $?)" 0
+# git commit -v: the hook's message file holds the scissors line and the diff below the trailers
+cat > "$tmp/ed-task" <<'ED'
+#!/bin/sh
+{ printf 'subject\n\nTask: k1\nCo-Authored-By: A <a@a>\n'; cat "$1"; } > "$1.t" && mv "$1.t" "$1"
+ED
+chmod +x "$tmp/ed-task"
+echo verbose > v.txt; git add v.txt
+assert_eq "a verbose commit with Task: in its attribution block succeeds" "$(GIT_EDITOR="$tmp/ed-task" git commit -q -v >"$tmp/out" 2>&1; echo $?)" 0
+assert_eq "and prints no warning (the diff below the scissors line is not the last block)" "$(grep -c "$warn_txt" "$tmp/out")" 0
 # a merge
 git checkout -q -b side; git commit -q --allow-empty -m side-work; git checkout -q main; git commit -q --allow-empty -m main-work
 git merge -q --no-ff --no-edit side >"$tmp/out" 2>&1; rc=$?

@@ -14,7 +14,8 @@ check() {
     subject=$(printf '%s\n' "$body" | sed -n '/[^[:space:]]/{p;q}')
     case "$subject" in 'fixup!'* | 'squash!'* | 'amend!'*) return 0 ;; esac
     [ -e "$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)" ] && return 0   # merge: git writes the message
-    trailers=$(printf '%s\n' "$body" | git interpret-trailers --parse 2>/dev/null) || return 0
+    # The raw file: git skips comments and the `git commit -v` scissors line with the diff below it.
+    trailers=$(git interpret-trailers --parse "$msg" 2>/dev/null) || return 0
     printf '%s\n' "$trailers" | grep -qiE '^Task:[[:space:]]*[^[:space:]]' && return 0
     echo "task-trailer-check: this commit has no 'Task: <key>' trailer. The rules want one on a commit that serves a task: add it with 'git commit --amend'. Ignore this if the commit serves no task." >&2
 }
