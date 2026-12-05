@@ -555,7 +555,7 @@ def drop_claude_keys(text):
     m = re.match(r"^(---\n)(.*?)(\n---\n?.*)$", text, re.DOTALL)
     if not m:
         return text
-    kept = [l for l in m.group(2).split("\n") if not re.match(r"(tools|model|effort)\s*:", l)]
+    kept = [l for l in m.group(2).split("\n") if not re.match(r"(tools|model|effort|disallowedTools)\s*:", l)]
     return m.group(1) + "\n".join(kept) + m.group(3)
 
 def toml_string(s):
@@ -590,7 +590,7 @@ if os.path.isdir(roles):
         description = meta.get("description", "")
         body = body.strip("\n") + "\n"
         # Claude Code subagents read the canonical format as is. Gemini CLI
-        # gets it without the front matter's tools:, model: and effort: keys, because
+        # gets it without the front matter's tools:, model:, effort: and disallowedTools: keys, because
         # its tool names, model names and effort levels differ from Claude's.
         with open(os.path.join(out, "claude/agents", name + ".md"), "w", encoding="utf-8") as f:
             f.write(text)
