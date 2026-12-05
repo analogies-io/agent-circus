@@ -23,7 +23,7 @@ if [ "$prompt" = "Reply with exactly the word OK and nothing else." ]; then
         hang) sleep 60; exit 0 ;;
         stuck) trap '' TERM; while :; do sleep 1; done ;;
         wrong) echo "Hello"; exit 0 ;;
-        unknown) echo "error: invalid model selection (--model \"gemini-9-x\" --effort \"\"): model gemini-9-x is not recognized as a known model or custom model in settings" >&2; exit 1 ;;
+        unknown) echo "error: invalid model selection (--model \"gemini-9-x\" --effort \"\"): model gemini-9-x is not recognized as a known model or custom model in settings" >&2; printf 'Available models:\n  Gemini 4 Neon (High)\n  Claude Sonnet 5.5 (High)\n' >&2; exit 1 ;;
         error) echo "Error: model not found: custom-model" >&2; exit 1 ;;
     esac
     echo "OK"; exit 0
@@ -117,13 +117,13 @@ assert_contains "preflight without OK message" "$(cat "$tmp/e")" 'agy failed the
 STUB_PREFLIGHT=error "$DELEGATE" scout "$tmp/task.md" --model custom-model >"$tmp/o" 2>"$tmp/e"; rc=$?
 assert_eq       "failed preflight exits 3" "$rc" '3'
 assert_contains "failed preflight quotes agy" "$(cat "$tmp/e")" 'agy failed the preflight (exit 1): Error: model not found: custom-model; use the Claude subagent'
+case "$(cat "$tmp/e")" in *'within 30 seconds'*) _fail "failed preflight is not called a timeout" "timeout message";; *) TESTS_RUN=$((TESTS_RUN+1)); _pass "failed preflight is not called a timeout";; esac
 STUB_PREFLIGHT=unknown "$DELEGATE" scout "$tmp/task.md" --model gemini-9-x >"$tmp/o" 2>"$tmp/e"; rc=$?
 assert_eq       "unknown model exits 2" "$rc" '2'
 assert_contains "unknown model names the id" "$(cat "$tmp/e")" 'gemini-9-x'
 assert_contains "unknown model points at agy models" "$(cat "$tmp/e")" 'agy models'
 assert_contains "unknown model quotes agy" "$(cat "$tmp/e")" 'is not recognized as a known model'
 case "$(cat "$tmp/e")" in *'not signed in'*) _fail "unknown model is not a sign-in failure" "sign-in message";; *) TESTS_RUN=$((TESTS_RUN+1)); _pass "unknown model is not a sign-in failure";; esac
-case "$(cat "$tmp/e")" in *'within 30 seconds'*) _fail "failed preflight is not called a timeout" "timeout message";; *) TESTS_RUN=$((TESTS_RUN+1)); _pass "failed preflight is not called a timeout";; esac
 
 "$DELEGATE" writer "$tmp/task.md" >/dev/null 2>"$tmp/e"; rc=$?
 assert_eq       "missing role exits 2"    "$rc" '2'
