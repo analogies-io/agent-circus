@@ -152,7 +152,7 @@ fi
 # The outer timeout guards against agy ignoring its own --print-timeout; -k kills it if it ignores SIGTERM.
 preflight_rc=0
 preflight_out=$(timeout -k 5s 31s agy -p "Reply with exactly the word OK and nothing else." --model "$model" \
-    --print-timeout 30s --disable-slash-commands 2>&1) || preflight_rc=$?
+    --print-timeout 30s --disable-slash-commands --dangerously-skip-permissions 2>&1) || preflight_rc=$?
 if [ "$preflight_rc" -eq 124 ] || [ "$preflight_rc" -eq 137 ]; then
     echo "agy did not answer the preflight within 30 seconds; use the Claude subagent" >&2
     exit 3
@@ -186,7 +186,7 @@ $data_line
 
 $(cat "$task")"
 
-# Writer and second-reviewer are told only their report shape; what agy may run is its own permission list.
+# Writer and second-reviewer are told only their report shape; agy runs with --dangerously-skip-permissions, so only the container's own limits bound what it may run.
 if [ "$role" = "writer" ]; then
     prompt="$prompt
 
@@ -211,7 +211,7 @@ resume=()
 
 rc=0
 resp=$(cd "$run/work" && TMPDIR="$run/tmp" agy -p "$prompt" --model "$model" --output-format json \
-    --print-timeout 9m --add-dir "$top" "${resume[@]}") || rc=$?
+    --print-timeout 9m --dangerously-skip-permissions --add-dir "$top" "${resume[@]}") || rc=$?
 
 printf '%s' "$resp" | python3 -c '
 import json, os, sys

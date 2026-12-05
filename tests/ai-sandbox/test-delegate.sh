@@ -19,6 +19,7 @@ for a in "$@"; do
     prev="$a"
 done
 if [ "$prompt" = "Reply with exactly the word OK and nothing else." ]; then
+    printf '%s\n' "$@" > "$STUB_DIR/preflight-argv"
     case "${STUB_PREFLIGHT:-}" in
         hang) sleep 60; exit 0 ;;
         stuck) trap '' TERM; while :; do sleep 1; done ;;
@@ -63,6 +64,8 @@ assert_contains "argv has json output"    "$argv" '--output-format'
 assert_contains "argv has json value"     "$argv" 'json'
 assert_contains "argv has print-timeout"  "$argv" '--print-timeout'
 assert_contains "print-timeout is 9m"     "$argv" '9m'
+assert_contains "run argv skips agy permission prompts"       "$argv" '--dangerously-skip-permissions'
+assert_contains "preflight argv skips agy permission prompts" "$(cat "$tmp/preflight-argv")" '--dangerously-skip-permissions'
 assert_contains "cwd is under .ai-delegate" "$(cat "$tmp/cwd")" '.ai-delegate/'
 assert_eq       "cwd was empty"           "$(tr -d ' ' < "$tmp/cwd_entries")" '0'
 assert_contains "TMPDIR is under .ai-delegate" "$(cat "$tmp/tmpdir")" '.ai-delegate/'
