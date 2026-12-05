@@ -76,13 +76,13 @@ ENV_LEAD_END='<!-- END dev-tools:ai-sandbox-environment-lead -->'
 
 # Size budgets (C3): a layer must fit what each harness loads whole, with 10% to spare.
 # Every constant below is read by size_breaches (check-sizes and the render's warning) and by
-# tests/ai-sandbox/test-tools.sh (SIZE_E, SIZE_E_LEAD) and test-knowledge.sh; a limit is a row of
+# tests/ai-sandbox/test-tools.sh (SIZE_E, SIZE_E_LEAD) and test-check-sizes.sh; a limit is a row of
 # docs/superpowers/evidence/2026-12-05-roles-and-rules-layering-limits.md ("the limits table").
 # Budgets, in bytes: core  floor(0.9 * L_GLOBAL) - SIZE_E - SIZE_P,
 #                    lead  floor(0.9 * L_LEAD) - SIZE_E_LEAD, role floor(0.9 * L_ROLE).
 # SIZE_E: the all-agents environment block rendered into GLOBAL.md, at most this many bytes with
 # every feature on (--with-docker, --audio, knowledge configured, SDKMAN present); pinned by
-# tests/ai-sandbox/test-tools.sh, which measured 5,114.
+# tests/ai-sandbox/test-tools.sh, which measured 5,163 (the longest display note, wayland).
 SIZE_E=5300
 # SIZE_E_LEAD: the lead environment block appended to the rendered lead skill, same test, measured 2,522.
 SIZE_E_LEAD=2700
@@ -121,7 +121,7 @@ SIZE_L_ROLE_AGY_PASTE=16000
 SIZE_AGY_NATIVE_ROLES=yes
 # SIZE_DELEGATE_ROLES: the roles ai-delegate accepts, the ones pasted into the prompt (agy) or given
 # through -c (codex). Consumer: bin/ai/image/ai-delegate, the `case "$role" in` line; a test in
-# test-knowledge.sh fails when the two differ.
+# test-check-sizes.sh fails when the two differ.
 SIZE_DELEGATE_ROLES="scout writer second-reviewer"
 
 log()  { printf '  %s\n' "$*"; }
@@ -549,8 +549,6 @@ sync_main_and_render() {
     return "$rc"
 }
 
-# Under 'cmd_render || ...' errexit is off inside, so every step is checked
-# here; the previous render is replaced only once all of them passed.
 # One line per layer over a harness's budget, on stdout; exit 1 if any, 2 if DIR is no knowledge
 # checkout. check-sizes and cmd_render both call it, so the render's warning is the command's verdict.
 size_breaches() {   # <knowledge checkout>
@@ -629,6 +627,8 @@ cmd_check_sizes() {
     return "$rc"
 }
 
+# Under 'cmd_render || ...' errexit is off inside, so every step is checked
+# here; the previous render is replaced only once all of them passed.
 cmd_render() {
     [ -d "$KNOWLEDGE_MAIN" ] || { warn "no checkout at $KNOWLEDGE_MAIN; run: ai-knowledge init"; return 1; }
     command -v python3 >/dev/null 2>&1 || { warn "python3 is required to render; the previous render is kept"; return 1; }
