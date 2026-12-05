@@ -233,14 +233,19 @@ no common history with its own `refs/remotes/origin/main`. `main` never carries
     refs/sandbox/<id>/reports/*                 its refs/reports/*
     refs/sandbox/<id>/reports-closed/*          its refs/reports-closed/*
     refs/pushed-reports/<id>/<name>             the commit the host pushed for that report
-~/.ai-sandbox/knowledge/sandbox-environment.md  the generated sandbox block, appended at render
+~/.ai-sandbox/knowledge/sandbox-environment.md  the generated sandbox block for every agent, appended at render
+~/.ai-sandbox/knowledge/sandbox-environment-lead.md
+                                                the generated notes only the lead acts on, appended to
+                                                the rendered skills/lead-rules/SKILL.md
 ~/.ai-sandbox/shared/knowledge/                 the render, mounted read-only
-    GLOBAL.md                                   rules/global.md + sandbox-environment.md
+    GLOBAL.md                                   rules/global.md + sandbox-environment.md (no lead-only text)
     claude/agents/<role>.md                     role file verbatim
-    gemini/agents/<role>.md                     role file verbatim
+    gemini/agents/<role>.md                     role file without the Claude-only keys tools:, model:,
+                                                effort: and disallowedTools:
     antigravity/rules/<role>.md                 model_decision rule with the role's description
     codex/agents/<role>.toml                    name, description, developer_instructions
-    skills/<name>/                              own skills
+    skills/<name>/                              own skills; skills/lead-rules/SKILL.md (the lead layer)
+                                                ends with sandbox-environment-lead.md
 ~/.ai-sandbox/<project>-<hash>-agent/knowledge  that sandbox's clone (written by the sandbox only)
 ~/.ai-sandbox/<project>-<hash>-agent/knowledge-origin.git
                                                 bare, host-written, read-only in the sandbox: the
@@ -352,9 +357,15 @@ a warning naming the path (`test-knowledge-links.sh`,
 writes).
 
 `create-ai-sandbox.sh` no longer writes its sandbox-environment block into
-`GEMINI.md`. It writes it to `sandbox-environment.md` and re-renders. When the
-knowledge repository is configured, that block also tells the agent where its clone
-is and how to propose a rule.
+`GEMINI.md`. It writes the all-agents block to `sandbox-environment.md` and the notes
+only the lead acts on (the agy call, the `ai-delegate` notes, the cache-lifetime line, the
+knowledge note with where its clone is and how to propose a rule) to
+`sandbox-environment-lead.md`, and re-renders. The render appends the second file to the
+rendered lead layer, `skills/lead-rules/SKILL.md`, and never to `GLOBAL.md`; a main with
+no such skill gets a warning and the lead notes are left out. Without a knowledge
+repository both blocks go to `GEMINI.md`, the lead block after the other. `ai-knowledge
+check-sizes` measures the source files (`rules/global.md`, `skills/lead-rules/SKILL.md`,
+`roles/*.md`) against the per-tool size limits, with the environment-block sizes reserved.
 
 `ai-sync` skips `GEMINI.md` in both directions once the config file exists. Git is
 the transport for the rules now.

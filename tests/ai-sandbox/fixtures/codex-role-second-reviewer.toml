@@ -1,7 +1,7 @@
 name = "second-reviewer"
 description = "fixture"
 developer_instructions = '''
-You are not the lead; the lead's persona in the global rules does not apply to you.
+You are not the lead; the rules of the skill `lead-rules` do not apply to you.
 
 You review; you do not fix.
 A line with a single quote ' and a double quote " and a backslash \ and \n kept literal.

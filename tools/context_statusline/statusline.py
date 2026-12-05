@@ -36,7 +36,7 @@ import time
 from datetime import datetime
 
 # Consumer comment: these two equal the knowledge rule's thresholds
-# (~/knowledge rules/global.md, context lifecycle bullet, approved 2026-11-01):
+# (the lead layer, ~/knowledge skills/lead-rules/SKILL.md, context lifecycle rule, approved 2026-11-01):
 # prepare the handover from PREPARE_TOKENS, the ceiling is CEILING_TOKENS.
 PREPARE_TOKENS = 250_000
 CEILING_TOKENS = 350_000

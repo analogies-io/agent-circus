@@ -71,7 +71,7 @@ sbsync() {
 ks() { knowledge sync "$1" >/dev/null 2>&1; sbsync "$1" >/dev/null; }   # <project dir>: the host's sync, then the container's
 remote="$tmp/remote.git"; git init -q --bare "$remote"
 mkdir -p "$HOME/.gemini" "$HOME/.claude"
-printf '# Rules\n\n- be brief\n\n<!-- BEGIN dev-tools:ai-sandbox-environment -->\nsandbox block\n<!-- END dev-tools:ai-sandbox-environment -->\n' > "$HOME/.gemini/GEMINI.md"
+printf '# Rules\n\n- be brief\n\n<!-- BEGIN dev-tools:ai-sandbox-environment -->\nsandbox block\n<!-- END dev-tools:ai-sandbox-environment -->\n\n<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->\nlead block\n<!-- END dev-tools:ai-sandbox-environment-lead -->\n' > "$HOME/.gemini/GEMINI.md"
 integ="$tmp/work/dev-tools"; mkdir -p "$integ"; git -C "$integ" init -q
 proj="$tmp/work/p"; mkdir -p "$proj"; git -C "$proj" init -q
 
@@ -91,8 +91,12 @@ assert_file "gemini role rendered" "$AI_KNOWLEDGE_RENDER/gemini/agents/planner.m
 assert_contains "antigravity role rendered with model_decision" \
     "$(cat "$AI_KNOWLEDGE_RENDER/antigravity/rules/planner.md")" "trigger: model_decision"
 assert_contains "codex role rendered as toml" "$(cat "$AI_KNOWLEDGE_RENDER/codex/agents/planner.toml")" 'developer_instructions = '
-assert_contains "codex role says the lead's persona is not its own" "$(cat "$AI_KNOWLEDGE_RENDER/codex/agents/planner.toml")" "You are not the lead; the lead's persona in the global rules does not apply to you."
+# O19: the contract sentence of the plan's C-block (T06), and no persona word in the codex copy
+assert_contains "codex role says the rules of the lead-rules skill are not its own" "$(cat "$AI_KNOWLEDGE_RENDER/codex/agents/planner.toml")" 'You are not the lead; the rules of the skill `lead-rules` do not apply to you.'
+assert_eq "codex role no longer mentions a persona" "$(grep -c 'persona' "$AI_KNOWLEDGE_RENDER/codex/agents/planner.toml")" 0
 assert_eq "claude copy of the role is unchanged by that line" "$(grep -c 'persona' "$AI_KNOWLEDGE_RENDER/claude/agents/planner.md")" 0
+# O16: a GEMINI.md holding both blocks, stripped by init (seed_main), leaves no marker in rules/global.md
+assert_eq "init strips both environment blocks from the seeded rules" "$(git -C "$remote" show main:rules/global.md | grep -c 'ai-sandbox-environment')" 0
 
 # The codex route of ai-delegate reads the toml this render writes: feed it one freshly rendered file
 # (the planner's, under a role name the route serves) and compare what reaches codex with the literal.
@@ -139,6 +143,16 @@ assert_eq "effort key absent from the front matter of the gemini copy" "$(awk 'N
 grep -v -x 'effort: high' "$AI_KNOWLEDGE_RENDER/claude/agents/probe.md" > "$tmp/probe.expected"
 assert_same_bytes "gemini copy is the claude copy minus the effort line" "$tmp/probe.expected" "$AI_KNOWLEDGE_RENDER/gemini/agents/probe.md"
 assert_contains "a body line starting with effort: stays in the gemini copy" "$(cat "$AI_KNOWLEDGE_RENDER/gemini/agents/probe.md")" "effort: a body line stays"
+# `disallowedTools:` is Claude-only too (the plan's O41): Claude copy keeps it, the others drop it
+printf -- '---\nname: probe\ndescription: probe role\ndisallowedTools: Agent\n---\ndisallowedTools: a body line stays\nbody\n' > "$AI_KNOWLEDGE_ROOT/main/roles/probe.md"
+knowledge render >"$tmp/render-disallowed.out" 2>&1 || cat "$tmp/render-disallowed.out"
+assert_eq "disallowedTools key kept in the claude copy" "$(awk 'NR==1{next} /^---$/{exit} /^disallowedTools: Agent$/{n++} END{print n+0}' "$AI_KNOWLEDGE_RENDER/claude/agents/probe.md")" 1
+assert_eq "disallowedTools key absent from the front matter of the gemini copy" "$(awk 'NR==1{next} /^---$/{exit} /^disallowedTools:/{n++} END{print n+0}' "$AI_KNOWLEDGE_RENDER/gemini/agents/probe.md")" 0
+grep -v -x 'disallowedTools: Agent' "$AI_KNOWLEDGE_RENDER/claude/agents/probe.md" > "$tmp/probe.expected"
+assert_same_bytes "gemini copy is the claude copy minus the disallowedTools line" "$tmp/probe.expected" "$AI_KNOWLEDGE_RENDER/gemini/agents/probe.md"
+assert_contains "a body line starting with disallowedTools: stays in the gemini copy" "$(cat "$AI_KNOWLEDGE_RENDER/gemini/agents/probe.md")" "disallowedTools: a body line stays"
+assert_eq "disallowedTools key not in the antigravity copy" "$(grep -c '^disallowedTools: Agent' "$AI_KNOWLEDGE_RENDER/antigravity/rules/probe.md")" 0
+assert_eq "disallowedTools key not in the codex copy" "$(grep -c '^disallowedTools: Agent' "$AI_KNOWLEDGE_RENDER/codex/agents/probe.toml")" 0
 rm -f "$AI_KNOWLEDGE_ROOT/main/roles/probe.md"
 knowledge render >/dev/null 2>&1
 assert_link "host claude agent symlink" "$HOME/.claude/agents/planner.md" "$AI_KNOWLEDGE_RENDER/claude/agents/planner.md"
@@ -411,16 +425,20 @@ assert_eq "every shared mount is read-only" \
     "$(printf '%s\n' "$compose" | grep -c '/shared/.*:ro"')"
 assert_file "sandbox block written beside the knowledge config" "$AI_KNOWLEDGE_ROOT/sandbox-environment.md"
 assert_contains "render carries the sandbox block" "$(cat "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" "BEGIN dev-tools:ai-sandbox-environment"
-assert_contains "sandbox block tells agents about ~/knowledge" "$(cat "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" "propose-rule"
+assert_file "lead block written beside the all-agents block" "$AI_KNOWLEDGE_ROOT/sandbox-environment-lead.md"
+assert_eq "GLOBAL.md holds the all-agents block once" "$(grep -c '<!-- BEGIN dev-tools:ai-sandbox-environment -->' "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" 1
+assert_eq "GLOBAL.md holds no lead block" "$(grep -c 'ai-sandbox-environment-lead' "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" 0
+assert_contains "lead block tells the lead about ~/knowledge" "$(cat "$AI_KNOWLEDGE_ROOT/sandbox-environment-lead.md")" "propose-rule"
+assert_eq "all-agents block no longer carries the knowledge note" "$(grep -c 'propose-rule' "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" 0
 assert_eq "sandbox block not written into the repository file" \
     "$(grep -c 'ai-sandbox-environment' "$AI_KNOWLEDGE_ROOT/main/rules/global.md")" 0
 assert_eq "host GEMINI.md still the render symlink after create" "$(readlink "$HOME/.gemini/GEMINI.md")" "$AI_KNOWLEDGE_RENDER/GLOBAL.md"
 assert_contains "doctor reports knowledge" "$(cat "$AI_SANDBOX_ROOT/image/build/sandbox-doctor")" 'status "knowledge"'
 assert_contains "doctor lists proposal branches" "$(cat "$AI_SANDBOX_ROOT/image/build/sandbox-doctor")" 'proposal/'
 assert_contains "doctor lists pending reports" "$(cat "$AI_SANDBOX_ROOT/image/build/sandbox-doctor")" 'refs/reports/'
-assert_contains "sandbox block names the report ref and its invariant" "$(tr '\n' ' ' < "$AI_KNOWLEDGE_RENDER/GLOBAL.md" | tr -s ' ')" "refs/reports/<date>-<project>-<hex>, outside main and every branch"
+assert_contains "sandbox block names the report ref and its invariant" "$(tr '\n' ' ' < "$AI_KNOWLEDGE_ROOT/sandbox-environment-lead.md" | tr -s ' ')" "refs/reports/<date>-<project>-<hex>, outside main and every branch"
 assert_eq "sandbox block no longer names a per-sandbox branch" "$(grep -c 'proposals/<project-id>' "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" 0
-assert_contains "sandbox block names the proposal branch pattern" "$(cat "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" "proposal/<date>-<slug>-<hex>"
+assert_contains "lead block names the proposal branch pattern" "$(cat "$AI_KNOWLEDGE_ROOT/sandbox-environment-lead.md")" "proposal/<date>-<slug>-<hex>"
 assert_file "the installed revision holds the seed beside the helper" "$AI_SANDBOX_ROOT/bin/knowledge-seed/skills/propose-rule/SKILL.md"
 assert_contains "summary names the knowledge render" "$(cat "$tmp/create.out")" "Shared knowledge repository"
 
@@ -633,6 +651,13 @@ assert_contains "second integrator host is warned" "$out" "already"
 assert_eq "recorded integrator unchanged" "$(git -C "$remote" show main:README.md | grep -c "ai-knowledge integrator: $(hostname):$integ")" 1
 assert_eq "no second integrator line" "$(git -C "$remote" show main:README.md | grep -c 'ai-knowledge integrator:')" 1
 assert_eq "identical GEMINI.md prints no drift prompt" "$(printf '%s\n' "$out" | grep -c 'File this difference')" 0
+# O16: a GEMINI.md that is main's rules plus both generated blocks is no drift (offer_gemini_drift strips both pairs)
+home3b="$tmp/home3b"; mkdir -p "$home3b/.gemini"
+{ git -C "$AI_KNOWLEDGE_ROOT/main" show origin/main:rules/global.md
+  printf '\n<!-- BEGIN dev-tools:ai-sandbox-environment -->\nsandbox block\n<!-- END dev-tools:ai-sandbox-environment -->\n'
+  printf '\n<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->\nlead block\n<!-- END dev-tools:ai-sandbox-environment-lead -->\n'; } > "$home3b/.gemini/GEMINI.md"
+out=$(kinit "$home3b" --integrator "$other" </dev/null) || true
+assert_eq "GEMINI.md with both blocks prints no drift" "$(printf '%s\n' "$out" | grep -c 'differs from rules/global.md')" 0
 
 # --- init shows GEMINI.md drift and offers to file it as a proposal
 home4="$tmp/home4"; mkdir -p "$home4/.gemini"
