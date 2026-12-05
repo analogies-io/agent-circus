@@ -11,7 +11,7 @@ cat > "$tmp/stubbin/agy" <<'STUB'
 #!/usr/bin/env bash
 if [ "${1:-}" = "models" ]; then
     [ -n "${STUB_SIGNED_OUT:-}" ] && { echo "Error: not signed in" >&2; exit 1; }
-    echo "gemini-3.8-flash-high"; exit 0
+    echo "gemini-4-hydrogen-medium"; exit 0
 fi
 prev="" prompt=""
 for a in "$@"; do
@@ -23,6 +23,7 @@ if [ "$prompt" = "Reply with exactly the word OK and nothing else." ]; then
         hang) sleep 60; exit 0 ;;
         stuck) trap '' TERM; while :; do sleep 1; done ;;
         wrong) echo "Hello"; exit 0 ;;
+        unknown) echo "error: invalid model selection (--model \"gemini-9-x\" --effort \"\"): model gemini-9-x is not recognized as a known model or custom model in settings" >&2; printf 'Available models:\n  Gemini 4 Neon (High)\n  Claude Sonnet 5.5 (High)\n' >&2; exit 1 ;;
         error) echo "Error: model not found: custom-model" >&2; exit 1 ;;
     esac
     echo "OK"; exit 0
@@ -55,7 +56,7 @@ role_line='Your role is given in full above; you do not need to look it up or re
 assert_contains "prompt tells the role is already given" "$prompt" "$role_line"
 case "$prompt" in *'description: x'*) _fail "front matter stripped" "front matter leaked";; *) TESTS_RUN=$((TESTS_RUN+1)); _pass "front matter stripped";; esac
 argv=$(cat "$tmp/argv")
-assert_contains "default model for scout" "$argv" 'gemini-3.8-flash-high'
+assert_contains "default model for scout" "$argv" 'gemini-4-hydrogen-medium'
 assert_contains "argv has --add-dir"      "$argv" '--add-dir'
 assert_contains "add-dir is the git top"  "$argv" "$(git rev-parse --show-toplevel)"
 assert_contains "argv has json output"    "$argv" '--output-format'
@@ -71,7 +72,7 @@ assert_contains ".ai-delegate/ excluded"  "$(cat "$tmp/repo/.git/info/exclude")"
 assert_eq       "exclude entry not duplicated" "$(grep -c '^\.ai-delegate/$' "$tmp/repo/.git/info/exclude")" '1'
 
 "$DELEGATE" second-reviewer "$tmp/task.md" >/dev/null 2>&1
-assert_contains "second-reviewer default model" "$(cat "$tmp/argv")" 'gemini-3.8-flash-high'
+assert_contains "second-reviewer default model" "$(cat "$tmp/argv")" 'gemini-4-neon-high'
 "$DELEGATE" scout "$tmp/task.md" --model custom-model >/dev/null 2>&1
 assert_contains "--model overrides"       "$(cat "$tmp/argv")" 'custom-model'
 
@@ -117,6 +118,12 @@ STUB_PREFLIGHT=error "$DELEGATE" scout "$tmp/task.md" --model custom-model >"$tm
 assert_eq       "failed preflight exits 3" "$rc" '3'
 assert_contains "failed preflight quotes agy" "$(cat "$tmp/e")" 'agy failed the preflight (exit 1): Error: model not found: custom-model; use the Claude subagent'
 case "$(cat "$tmp/e")" in *'within 30 seconds'*) _fail "failed preflight is not called a timeout" "timeout message";; *) TESTS_RUN=$((TESTS_RUN+1)); _pass "failed preflight is not called a timeout";; esac
+STUB_PREFLIGHT=unknown "$DELEGATE" scout "$tmp/task.md" --model gemini-9-x >"$tmp/o" 2>"$tmp/e"; rc=$?
+assert_eq       "unknown model exits 2" "$rc" '2'
+assert_contains "unknown model names the id" "$(cat "$tmp/e")" 'gemini-9-x'
+assert_contains "unknown model points at agy models" "$(cat "$tmp/e")" 'agy models'
+assert_contains "unknown model quotes agy" "$(cat "$tmp/e")" 'is not recognized as a known model'
+case "$(cat "$tmp/e")" in *'not signed in'*) _fail "unknown model is not a sign-in failure" "sign-in message";; *) TESTS_RUN=$((TESTS_RUN+1)); _pass "unknown model is not a sign-in failure";; esac
 
 "$DELEGATE" writer "$tmp/task.md" >/dev/null 2>"$tmp/e"; rc=$?
 assert_eq       "missing role exits 2"    "$rc" '2'
@@ -131,6 +138,8 @@ done
 # The fixed closing sentences about which shell commands are allowed are gone for every role;
 # what stays is each role's report shape.
 printf -- '---\nname: writer\n---\n\nROLE-BODY-WRITER\n' > "$HOME/.gemini/agents/writer.md"
+"$DELEGATE" writer "$tmp/task.md" >/dev/null 2>&1
+assert_contains "writer default model" "$(cat "$tmp/argv")" 'gemini-4-hydrogen-medium'
 "$DELEGATE" writer "$tmp/task.md" >/dev/null 2>&1; rc=$?
 assert_eq       "writer succeeds"         "$rc" '0'
 assert_contains "writer prompt has role body" "$(cat "$tmp/prompt")" 'ROLE-BODY-WRITER'
