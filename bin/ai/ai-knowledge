@@ -62,11 +62,15 @@ ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
 
 KNOWLEDGE_MAIN="$AI_KNOWLEDGE_ROOT/main"
 # create-ai-sandbox.sh writes the generated "AI sandbox environment" block here
-# instead of into GEMINI.md; the render appends it to rules/global.md.
+# instead of into GEMINI.md; the render appends it to rules/global.md. The notes only the lead acts on
+# go to the second file; the render appends those to the rendered skill lead-rules, never to GLOBAL.md.
 KNOWLEDGE_ENV_BLOCK="$AI_KNOWLEDGE_ROOT/sandbox-environment.md"
+KNOWLEDGE_ENV_LEAD_BLOCK="$AI_KNOWLEDGE_ROOT/sandbox-environment-lead.md"
 GIT_TIMEOUT="${AI_KNOWLEDGE_GIT_TIMEOUT:-60}"
 ENV_BEGIN='<!-- BEGIN dev-tools:ai-sandbox-environment -->'
 ENV_END='<!-- END dev-tools:ai-sandbox-environment -->'
+ENV_LEAD_BEGIN='<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->'
+ENV_LEAD_END='<!-- END dev-tools:ai-sandbox-environment-lead -->'
 
 log()  { printf '  %s\n' "$*"; }
 warn() { printf '!! %s\n' "$*" >&2; }
@@ -283,14 +287,15 @@ cmd_init() {
     log "done. Sandboxes pick the knowledge up on their next sync (a re-run of create-ai-sandbox.sh, or 'ai-knowledge sync [--all]'); agents in their next session."
 }
 
-# The host's GEMINI.md without the block create-ai-sandbox.sh generates, which
-# the render appends again from its own file.
+# The host's GEMINI.md without the two blocks create-ai-sandbox.sh generates, which
+# the render appends again from their own files.
 strip_env_block() {   # <src> <dst>
-    SRC="$1" DST="$2" ENV_BEGIN="$ENV_BEGIN" ENV_END="$ENV_END" python3 -I - <<'PYSTRIP'
+    SRC="$1" DST="$2" ENV_BEGIN="$ENV_BEGIN" ENV_END="$ENV_END" ENV_LEAD_BEGIN="$ENV_LEAD_BEGIN" ENV_LEAD_END="$ENV_LEAD_END" python3 -I - <<'PYSTRIP'
 import os, re
 text = open(os.environ["SRC"], encoding="utf-8").read()
-pattern = re.compile(r"\n*" + re.escape(os.environ["ENV_BEGIN"]) + r".*?" + re.escape(os.environ["ENV_END"]) + r"\n*", re.DOTALL)
-text = pattern.sub("\n", text).strip("\n")
+for begin, end in (("ENV_BEGIN", "ENV_END"), ("ENV_LEAD_BEGIN", "ENV_LEAD_END")):
+    pattern = re.compile(r"\n*" + re.escape(os.environ[begin]) + r".*?" + re.escape(os.environ[end]) + r"\n*", re.DOTALL)
+    text = pattern.sub("\n", text).strip("\n")
 open(os.environ["DST"], "w", encoding="utf-8").write(text + "\n")
 PYSTRIP
 }
@@ -501,9 +506,9 @@ cmd_render() {
     mkdir -p "$AI_SANDBOX_ROOT/shared" "$AI_KNOWLEDGE_RENDER" || return 1
     local tmp
     tmp=$(mktemp -d "$AI_SANDBOX_ROOT/shared/.knowledge-render.XXXXXX") || return 1
-    if ! python3 -I - "$KNOWLEDGE_MAIN" "$tmp" "$KNOWLEDGE_ENV_BLOCK" <<'PYEOF'
+    if ! python3 -I - "$KNOWLEDGE_MAIN" "$tmp" "$KNOWLEDGE_ENV_BLOCK" "$KNOWLEDGE_ENV_LEAD_BLOCK" <<'PYEOF'
 import os, re, shutil, stat, sys
-main, out, env_block = sys.argv[1:4]
+main, out, env_block, env_lead_block = sys.argv[1:5]
 
 def refuse(path, why):
     sys.exit("refused: %s %s" % (os.path.relpath(path, main), why))
@@ -603,7 +608,7 @@ if os.path.isdir(roles):
         # as developer_instructions, and nothing else.
         # reads-outside: bin/ai/image/ai-delegate --runtime codex extracts the text between the
         # `developer_instructions = '''` line and the closing `'''` line; keep both on their own lines.
-        not_lead = "You are not the lead; the lead's persona in the global rules does not apply to you.\n\n"
+        not_lead = "You are not the lead; the rules of the skill `lead-rules` do not apply to you.\n\n"
         with open(os.path.join(out, "codex/agents", name + ".toml"), "w", encoding="utf-8") as f:
             f.write("name = %s\ndescription = %s\ndeveloper_instructions = '''\n%s%s'''\n"
                     % (toml_string(name), toml_string(description), not_lead, body.replace("'''", "'' '")))
@@ -614,6 +619,16 @@ if os.path.isdir(skills):
         src = os.path.join(skills, fn)
         if os.path.isdir(src) and os.path.isfile(os.path.join(src, "SKILL.md")):
             shutil.copytree(src, os.path.join(out, "skills", fn))
+
+# The notes only the lead acts on end the lead skill; a main without the skill gets them nowhere.
+if os.path.isfile(env_lead_block):
+    lead_skill = os.path.join(out, "skills", "lead-rules", "SKILL.md")
+    if os.path.isfile(lead_skill):
+        skill_text = read(lead_skill)
+        with open(lead_skill, "w", encoding="utf-8") as f:
+            f.write(skill_text.rstrip("\n") + "\n\n" + read(env_lead_block).rstrip("\n") + "\n")
+    else:
+        sys.stderr.write("!! %s exists but main has no skills/lead-rules/SKILL.md; the lead notes are left out\n" % env_lead_block)
 PYEOF
     then
         rm -rf "$tmp"

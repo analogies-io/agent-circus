@@ -73,4 +73,33 @@ assert_file "O4: its role is rendered" "$AI_KNOWLEDGE_RENDER/claude/agents/good-
 mkmain; rm -f "$main/roles/planner.md"; printf -- '---\nname: %s\ndescription: d\n---\nbody\n' "$(printf 'a%.0s' $(seq 1 64))" > "$main/roles/x.md"
 render; assert_eq "O4: 64 characters render" "$?" 0
 
+
+# --- T06 O14/O17: the lead env block goes to the rendered lead skill only
+envf="$AI_KNOWLEDGE_ROOT/sandbox-environment.md"; leadf="$AI_KNOWLEDGE_ROOT/sandbox-environment-lead.md"
+printf '<!-- BEGIN dev-tools:ai-sandbox-environment -->\nall-agents note\n<!-- END dev-tools:ai-sandbox-environment -->\n' > "$envf"
+printf '<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->\nOnly the lead runs the lead notes.\n<!-- END dev-tools:ai-sandbox-environment-lead -->\n' > "$leadf"
+# O17 runs first: the test rsync stub keeps a skill that main dropped, so no lead skill may have been rendered before it.
+# No skill, a lead file: exit 0, the warning names lead-rules, the block is nowhere
+mkmain
+render; rc=$?
+assert_eq "O17: a main without the lead skill renders with exit 0" "$rc" 0
+assert_contains "O17: the warning names lead-rules" "$(cat "$tmp/render.err")" 'lead-rules'
+assert_eq "O17: the lead block is in no rendered file" "$(grep -rl -F 'Only the lead runs' "$AI_KNOWLEDGE_RENDER" | wc -l | tr -d ' ')" 0
+assert_eq "O17: GLOBAL.md still renders" "$(grep -c 'all-agents note' "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" 1
+mkmain; mkdir -p "$main/skills/lead-rules"
+printf -- '---\nname: lead-rules\ndescription: d\n---\nlead skill body\n' > "$main/skills/lead-rules/SKILL.md"
+render; rc=$?
+assert_eq "O14: a main with the lead skill and a lead env file renders" "$rc" 0
+skill="$AI_KNOWLEDGE_RENDER/skills/lead-rules/SKILL.md"
+assert_eq "O14: the rendered skill ends with the lead block's end marker" "$(tail -n 1 "$skill")" '<!-- END dev-tools:ai-sandbox-environment-lead -->'
+assert_contains "O14: the rendered skill holds the lead block's begin marker" "$(cat "$skill")" '<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->'
+assert_contains "O14: the skill's own text is kept before the block" "$(head -n 5 "$skill" | tr '\n' ' ')" 'lead skill body'
+assert_eq "O14: GLOBAL.md holds the all-agents marker once" "$(grep -c -F '<!-- BEGIN dev-tools:ai-sandbox-environment -->' "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" 1
+assert_eq "O14: GLOBAL.md holds no lead marker" "$(grep -c -F 'environment-lead' "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" 0
+assert_contains "O14: the phrase is in the rendered skill" "$(cat "$skill")" 'Only the lead runs'
+assert_eq "O14: the phrase is in no other rendered file" \
+    "$(grep -rl -F 'Only the lead runs' "$AI_KNOWLEDGE_RENDER" | grep -v -x -F "$skill" | wc -l | tr -d ' ')" 0
+assert_eq "O14: no stderr warning when the skill is there" "$(grep -c 'lead-rules' "$tmp/render.err")" 0
+rm -f "$envf" "$leadf"
+
 finish
