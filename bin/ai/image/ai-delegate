@@ -6,10 +6,14 @@
 # --conversation resumes an earlier conversation of either runtime, e.g. round 2 of a review.
 # Prints "ai-delegate: conversation_id=<id>" on stderr whenever agy or codex reports one.
 # On a failed run it adds "ai-delegate: last tool call: <name> <args>" from agy's transcript, when readable.
-# Exit: 0 answer printed, 1 agy or codex did not succeed, 2 bad usage or missing role,
+# Exit: 0 answer printed, 1 agy or codex did not succeed, 2 bad usage, missing role or a model agy does not know,
 # 3 agy not signed in or silent on the preflight, or codex missing or not signed in
 # (use the Claude subagent instead).
 set -euo pipefail
+
+# agy's default --model per role: the Sonnet-tier Gemini for scout and writer, the Opus-tier one for second-reviewer.
+agy_default_model="gemini-4-hydrogen-medium"
+agy_default_model_second_reviewer="gemini-4-neon-high"
 
 # "Approve for me": codex's automatic review judges each request to go beyond its own sandbox. Given as -c keys, not --approve-for-me,
 # because `codex exec resume` has no such flag; the values are the ones the create seed writes
@@ -29,7 +33,7 @@ timeout of at least 600000 ms or run it in the background.
 
 --runtime agy    The default. Gemini through a headless agy. Needs agy signed in
                  (\`agy models\`) and ~/.gemini/agents/<role>.md. --model defaults to
-                 gemini-3.8-flash-high.
+                 $agy_default_model (second-reviewer: $agy_default_model_second_reviewer).
 --runtime codex  Codex through \`codex exec\`. Needs codex signed in
                  (\`codex login status\`) and ~/.codex/agents/<role>.toml. Codex
                  judges each request to go beyond its own sandbox ("approve for
@@ -42,7 +46,8 @@ timeout of at least 600000 ms or run it in the background.
 The runtime is your choice per task; a failed run of one never starts the other.
 
 Exit: 0 answer printed; 1 the model's run failed or its answer was empty; 2 bad
-usage, or a missing role, task file or repository; 3 the runtime is missing or not
+usage, or a missing role, task file or repository, or a --model agy does not know
+(pick one from \`agy models\`); 3 the runtime is missing or not
 signed in, or, for agy, failed or did not answer the 30-second preflight (use the
 Claude subagent; none exists for second-reviewer, so ask the user to sign in).
 HELP
@@ -135,7 +140,7 @@ role_file="$HOME/.gemini/agents/$role.md"
 top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "ai-delegate: not inside a git repository" >&2; exit 2; }
 
 if [ -z "$model" ]; then
-    if [ "$role" = "second-reviewer" ]; then model="gemini-3.8-flash-high"; else model="gemini-3.8-flash-high"; fi
+    if [ "$role" = "second-reviewer" ]; then model="$agy_default_model_second_reviewer"; else model="$agy_default_model"; fi
 fi
 
 if ! models_out=$(agy models 2>&1) || printf '%s' "$models_out" | grep -qi 'not signed in'; then
@@ -151,6 +156,10 @@ preflight_out=$(timeout -k 5s 31s agy -p "Reply with exactly the word OK and not
 if [ "$preflight_rc" -eq 124 ] || [ "$preflight_rc" -eq 137 ]; then
     echo "agy did not answer the preflight within 30 seconds; use the Claude subagent" >&2
     exit 3
+elif printf '%s' "$preflight_out" | grep -q 'not recognized as a known model'; then
+    known=$(printf '%s\n' "$preflight_out" | grep -m1 'not recognized as a known model')
+    echo "ai-delegate: agy does not know the model \"$model\": $known; pick one from \`agy models\` and pass it with --model" >&2
+    exit 2
 elif [ "$preflight_rc" -ne 0 ] || ! printf '%s' "$preflight_out" | grep -qw 'OK'; then
     last=$(printf '%s\n' "$preflight_out" | awk 'NF {l=$0} END {print l}')
     echo "agy failed the preflight (exit $preflight_rc)${last:+: $last}; use the Claude subagent" >&2
