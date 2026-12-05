@@ -364,7 +364,8 @@ knowledge note with where its clone is and how to propose a rule) to
 rendered lead layer, `skills/lead-rules/SKILL.md`, and never to `GLOBAL.md`; a main with
 no such skill gets a warning and the lead notes are left out. Without a knowledge
 repository both blocks go to `GEMINI.md`, the lead block after the other. `ai-knowledge
-check-sizes` compares the rendered texts with the per-tool size limits.
+check-sizes` measures the source files (`rules/global.md`, `skills/lead-rules/SKILL.md`,
+`roles/*.md`) against the per-tool size limits, with the environment-block sizes reserved.
 
 `ai-sync` skips `GEMINI.md` in both directions once the config file exists. Git is
 the transport for the rules now.
