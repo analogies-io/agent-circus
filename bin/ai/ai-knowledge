@@ -1008,7 +1008,7 @@ def drop_claude_keys(text):
     m = re.match(r"^(---\n)(.*?)(\n---\n?.*)$", text, re.DOTALL)
     if not m:
         return text
-    kept = [l for l in m.group(2).split("\n") if not re.match(r"(tools|model|effort|disallowedTools)\s*:", l)]
+    kept = [l for l in m.group(2).split("\n") if not re.match(r"(tools|model|effort|disallowedTools|on-demand-skills)\s*:", l)]
     return m.group(1) + "\n".join(kept) + m.group(3)
 
 def toml_string(s):
@@ -1036,6 +1036,9 @@ if os.path.isdir(roles):
         text = read_main(os.path.join(roles, fn))
         if not text.endswith("\n"):
             text += "\n"
+        # The declaration key is no copy's content: the key line goes, the block of the declared skills comes
+        # after the body (a role with no declaration is rendered as it is).
+        text = skill_render(main, text)
         meta, body = frontmatter(text)
         name = meta.get("name") or fn[:-3]
         if not ROLE_NAME.fullmatch(name):
@@ -1075,14 +1078,19 @@ if os.path.isdir(skills):
         if os.path.isdir(src) and os.path.isfile(os.path.join(src, "SKILL.md")):
             shutil.copytree(src, os.path.join(out, "skills", fn))
 
-# The notes only the lead acts on end the lead skill; a main without the skill gets them nowhere.
-if os.path.isfile(env_lead_block):
-    lead_skill = os.path.join(out, "skills", "lead-rules", "SKILL.md")
-    if os.path.isfile(lead_skill):
-        skill_text = read(lead_skill)
+# The lead skill: its declaration key goes and its block follows the body; the notes only the lead acts on
+# end it, after the block. A main without the skill gets the notes nowhere.
+lead_skill = os.path.join(out, "skills", "lead-rules", "SKILL.md")
+if os.path.isfile(lead_skill):
+    skill_text = read(lead_skill)
+    rendered = skill_render(main, skill_text)
+    if os.path.isfile(env_lead_block):
+        rendered = rendered.rstrip("\n") + "\n\n" + read(env_lead_block).rstrip("\n") + "\n"
+    if rendered != skill_text:
         with open(lead_skill, "w", encoding="utf-8") as f:
-            f.write(skill_text.rstrip("\n") + "\n\n" + read(env_lead_block).rstrip("\n") + "\n")
-    else:
+            f.write(rendered)
+else:
+    if os.path.isfile(env_lead_block):
         sys.stderr.write("!! %s exists but main has no skills/lead-rules/SKILL.md; the lead notes are left out\n" % env_lead_block)
 PYEOF
     then

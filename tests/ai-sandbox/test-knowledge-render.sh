@@ -169,4 +169,47 @@ for bad in 'on-demand-skills: ../a' 'on-demand-skills: A' 'on-demand-skills: a, 
 done
 assert_eq "O05: the implementation is defined once" "$(grep -c '^skill_block_py() {' "$AIK_SRC")" 1
 
+# --- T03: the render drops the key from every copy and appends the block (O02, O03, O06)
+render_fixture() {   # a role and a lead skill that declare skills, a role that declares none
+    mkmain; mkdir -p "$main/skills/lead-rules" "$main/skills/fam"
+    printf -- '---\nname: fam\ndescription: about to X, or Y.\n---\n# Fam\n' > "$main/skills/fam/SKILL.md"
+    printf -- '---\nname: declaring\ndescription: a role\ntools: Read\non-demand-skills: fam, s\n---\nrole body\n' > "$main/roles/declaring.md"
+    printf -- '---\nname: lead-rules\ndescription: lead\non-demand-skills: fam\n---\nlead body\n' > "$main/skills/lead-rules/SKILL.md"
+    printf -- '---\nname: emptykey\ndescription: e\non-demand-skills:\n---\nempty body\n' > "$main/roles/emptykey.md"
+    printf 'ENV-LEAD-NOTES\n' > "$leadf"; printf 'ENV-ALL\n' > "$envf"
+}
+render_fixture; render; rc=$?
+assert_eq "O02: the fixture renders" "$rc" 0
+assert_eq "O02: no rendered file carries the key" "$(grep -rn 'on-demand-skills' "$AI_KNOWLEDGE_RENDER" | wc -l | tr -d ' ')" 0
+for f in claude/agents/declaring.md gemini/agents/declaring.md antigravity/rules/declaring.md codex/agents/declaring.toml skills/lead-rules/SKILL.md claude/agents/emptykey.md; do
+    assert_eq "O02: $f has no key" "$(grep -c 'on-demand-skills' "$AI_KNOWLEDGE_RENDER/$f")" 0
+done
+block_fam_s_head='## Skills you can load'
+for f in claude/agents/declaring.md gemini/agents/declaring.md antigravity/rules/declaring.md codex/agents/declaring.toml; do
+    assert_eq "T03: $f holds the block once" "$(grep -c -x -F "$block_fam_s_head" "$AI_KNOWLEDGE_RENDER/$f")" 1
+done
+src_decl="$main/roles/declaring.md"
+want="$(grep -v '^on-demand-skills:' "$src_decl" | sed '$d' ; printf 'role body\n\n## Skills you can load\n\n%s\n\n- `fam`: about to X, or Y. Path: `~/.agents/skills/fam/SKILL.md`\n- `s`: d Path: `~/.agents/skills/s/SKILL.md`\n' "$HEADING_SENTENCE")"
+assert_eq "O03: the Claude copy of a declaring role is the source minus the key line plus the block" "$(cat "$AI_KNOWLEDGE_RENDER/claude/agents/declaring.md")" "$want"
+assert_eq "O03: its agy copy is the Claude copy minus the pinned keys" "$(cat "$AI_KNOWLEDGE_RENDER/gemini/agents/declaring.md")" "$(grep -v '^tools: Read$' "$AI_KNOWLEDGE_RENDER/claude/agents/declaring.md")"
+assert_contains "T03: the Antigravity rule body ends with the block" "$(tail -n 3 "$AI_KNOWLEDGE_RENDER/antigravity/rules/declaring.md")" '- `s`: d Path:'
+assert_eq "T03: the codex toml body ends with the block's last item, then the closing quotes" "$(tail -n 2 "$AI_KNOWLEDGE_RENDER/codex/agents/declaring.toml" | cut -c1-11 | tr '\n' '|')" "- \`s\`: d Pa|'''|"
+assert_eq "O03: an empty key renders to the source minus the key line, no block" "$(cat "$AI_KNOWLEDGE_RENDER/claude/agents/emptykey.md")" "$(printf -- '---\nname: emptykey\ndescription: e\n---\nempty body')"
+assert_same_bytes() { TESTS_RUN=$((TESTS_RUN + 1)); if cmp -s "$2" "$3"; then _pass "$1"; else _fail "$1" "$2 and $3 differ"; fi; }
+assert_same_bytes "O03: a role with no key is byte-equal to its source" "$main/roles/planner.md" "$AI_KNOWLEDGE_RENDER/claude/agents/planner.md"
+lead="$AI_KNOWLEDGE_RENDER/skills/lead-rules/SKILL.md"
+assert_eq "O06: the lead skill is body, then the block, then the lead env block" "$(grep -n -x -e 'lead body' -e '## Skills you can load' -e 'ENV-LEAD-NOTES' "$lead" | cut -d: -f2 | tr '\n' '|')" 'lead body|## Skills you can load|ENV-LEAD-NOTES|'
+assert_eq "O06: the lead skill's front matter has no key" "$(sed -n '1,5p' "$lead" | tr '\n' '|')" '---|name: lead-rules|description: lead|---|lead body|'
+rm -f "$leadf"; render
+assert_eq "O06: with no lead env file the lead skill still has the block and no key" "$(grep -c 'on-demand-skills' "$lead")/$(grep -c -x '## Skills you can load' "$lead")" '0/1'
+printf -- '---\nname: lead-rules\ndescription: lead\n---\nlead body\n' > "$main/skills/lead-rules/SKILL.md"; render
+assert_same_bytes "O06: a lead skill with no key and no env file is copied as it is" "$main/skills/lead-rules/SKILL.md" "$lead"
+# a failing declaration keeps the previous render
+render_fixture; render; before=$(snap "$AI_KNOWLEDGE_RENDER")
+printf -- '---\nname: declaring\ndescription: a role\non-demand-skills: nosuch\n---\nrole body\n' > "$main/roles/declaring.md"
+render; rc=$?
+assert_eq "T03: a declared skill that is missing refuses the render, exit 1" "$rc" 1
+assert_eq "T03: and the previous render is unchanged" "$(snap "$AI_KNOWLEDGE_RENDER")" "$before"
+rm -f "$envf" "$leadf"
+
 finish
