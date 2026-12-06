@@ -173,7 +173,8 @@ mkref() {   # <planner.md body> <scout.md body> [core body] [lead SKILL.md body]
     printf '%s\n' "${3:-- **Core item.** core text.}" > "$repo/rules/global.md"
     mkdir -p "$repo/skills/lead-rules"; printf '%s\n' "${4:-- **Lead item.** lead text.}" > "$repo/skills/lead-rules/SKILL.md"
 }
-refline() { printf 'breach reference %s names "%s", held by neither the file nor rules/global.md' "$1" "$2"; }
+refline() { printf 'breach reference %s names "%s", held by neither the file, rules/global.md nor a skill it declares' "$1" "$2"; }
+skrefline() { printf 'breach reference %s names "%s", held by neither the file, rules/global.md nor every file that declares it' "$1" "$2"; }
 scout_holds='- **Missing key.** scout text.'
 mkref '- **Own.** see the rule Missing key for more.' "$scout_holds"; run
 assert_eq "P50a: a reference to a key only another file holds is a breach line, exit 1" "$rc/$out" "1/$(refline roles/planner.md 'Missing key')"
@@ -394,6 +395,46 @@ assert_eq "P50i: the previous GLOBAL.md is byte-identical and the render tree un
 
 # P22c: the seed of ai-knowledge init carries no selection file, so a seeded repository is never refused
 assert_eq "P22c: the knowledge seed has no role-selection.md" "$(test -e "$REPO_ROOT/bin/ai/knowledge-seed/$sel" && echo present || echo absent)" absent
+
+# --- T05: the reference check reads declared skills (O08, O24)
+mkskref() {   # roles a, b, c with a selection table; a skill fam; a core; the lead layer: bodies are the arguments
+    mkrepo 1000 0; mkdir -p "$repo/skills/lead-rules" "$repo/skills/fam" "$repo/skills/ghost"
+    printf '%s\n' '| Situation | Role |
+|---|---|
+| a | `a` |
+| b | `b` |
+| c | `c` |' > "$repo/$sel"
+    printf '%s\n' '- **Core item.** core text.' > "$repo/rules/global.md"; printf '%s\n' '- **Lead item.** lead text.' > "$repo/skills/lead-rules/SKILL.md"
+    printf -- '---\nname: a\ndescription: d\n%s\n---\n%s\n' "$1" "$2" > "$repo/roles/a.md"
+    printf -- '---\nname: b\ndescription: d\n%s\n---\n%s\n' "$3" "$4" > "$repo/roles/b.md"
+    printf -- '---\nname: c\ndescription: d\n---\n%s\n' "${6:-- **C item.** c text.}" > "$repo/roles/c.md"
+    printf -- '---\nname: fam\ndescription: about to X.\n---\n# T\n%s\n' "$5" > "$repo/skills/fam/SKILL.md"
+}
+mkskref 'on-demand-skills: fam' '- **Own.** the rule Moved key.' '' '- **B item.** b text.' '- **Moved key.** skill text.'; run
+assert_eq "O08: a role refers to a key only a skill it declares holds: no line" "$rc/$out" "0/"
+mkskref '' '- **A item.** a text.' 'on-demand-skills: fam' '- **B item.** b text.' '- **Moved key.** skill text.'
+printf -- '---\nname: a\ndescription: d\n---\n- **Own.** the rule Moved key.\n' > "$repo/roles/a.md"; run
+assert_eq "O08: a role refers to a key held only by a skill it does not declare, another role does: a line" "$rc/$out" "1/$(refline roles/a.md 'Moved key')"
+mkskref 'on-demand-skills: fam' '- **Shared key.** a text.' 'on-demand-skills: fam' '- **Shared key.** b text.' '- **Skill item.** see the rule Shared key.'; run
+assert_eq "O08: a skill refers to a key that every file declaring it holds: no line" "$rc/$out" "0/"
+mkskref 'on-demand-skills: fam' '- **Shared key.** a text.' 'on-demand-skills: fam' '- **B item.** b text.' '- **Skill item.** see the rule Shared key.'; run
+assert_eq "O08: one of the two declaring files lacks the key: a line, in the skill wording" "$rc/$out" "1/$(skrefline skills/fam/SKILL.md 'Shared key')"
+mkskref 'on-demand-skills: fam' '- **A item.** a text.' 'on-demand-skills: fam' '- **B item.** b text.' '- **Skill item.** see the rule Elsewhere key.' '- **Elsewhere key.** c text.'; run
+assert_eq "O08: a skill refers to a key held only by an undeclared role: a line" "$rc/$out" "1/$(skrefline skills/fam/SKILL.md 'Elsewhere key')"
+mkskref 'on-demand-skills: fam' '- **A item.** a text.' '' '- **B item.** b text.' '- **Skill item.** x.'; printf -- '---\nname: ghost\ndescription: g\n---\n- **Ghost item.** see the rule Elsewhere key and the rule Ghost only.\n' > "$repo/skills/ghost/SKILL.md"; printf -- '---\nname: c\ndescription: d\n---\n- **Elsewhere key.** c.\n' > "$repo/roles/c.md"; run
+assert_eq "O08: an undeclared skill is not read: its dangling reference gives no line" "$rc/$out" "0/"
+mkskref 'on-demand-skills: fam' '- **A item.** a text.' '' '- **B item.** the rule Ghost only.' '- **Skill item.** x.'; printf -- '---\nname: ghost\ndescription: g\n---\n- **Ghost only.** held by an undeclared skill.\n' > "$repo/skills/ghost/SKILL.md"; run
+assert_eq "O08: nor does an undeclared skill's key count as known" "$rc/$out" "0/"
+mkskref 'on-demand-skills: fam' '- **A item.** the rule Skill key; a text.' '' '- **B item.** b text.' '- **Skill key.** skill text.'; printf -- '---\nname: lead-rules\ndescription: l\non-demand-skills: fam\n---\n- **Lead item.** the rule Skill key.\n' > "$repo/skills/lead-rules/SKILL.md"; run
+assert_eq "O08: the lead layer is a referrer that resolves in a skill it declares" "$rc/$out" "0/"
+# O24: trees between steps pass
+mkskref 'on-demand-skills: fam' '- **Held key.** a text.' '' '- **Held key.** b text.' '- **Skill item.** the rule Held key.'; run
+assert_eq "O24: a skill declared by one of two roles that hold its key's body copy: no line" "$rc/$out" "0/"
+mkskref 'on-demand-skills: fam' '- **Held key.** a text.' '' '- **B item.** the rule Held key.
+- **Held key.** b text.' '- **Held key.** skill text.'; run
+assert_eq "O24: a key held by a declared skill and by the bodies of undeclaring roles: no line" "$rc/$out" "0/"
+mkskref 'on-demand-skills: fam' '- **Own.** the rule Held key.' '' '- **Held key.** b text.' '- **Held key.** skill text.'; run
+assert_eq "O24: a role that declares a skill whose key an undeclaring role still holds: no line" "$rc/$out" "0/"
 
 # --- T04: the check measures what the render writes (O05, O06, O07, O24)
 repo="$tmp/repo"   # the earlier section pointed repo at the render's main

@@ -832,8 +832,10 @@ def rendered_size(rel, role):
         text += "\n"
     return skill_size(root, text), skill_names(text)
 role_declared, lead_declared = set(), set()
+declares = {}   # file -> the skills it declares, for the reference check
 lead, lead_names = rendered_size("skills/lead-rules/SKILL.md", False)
 lead_declared.update(lead_names)
+declares["skills/lead-rules/SKILL.md"] = lead_names
 if lead is not None:
     kinds = {"CLAUDE": "Skill body", "CODEX": "skill file read by path", "AGY": "skill file read by path"}
     for harness, key in HARNESSES:
@@ -854,6 +856,7 @@ if os.path.isdir(roles_dir):
         if size is None:
             continue
         role_declared.update(role_names)
+        declares[rel] = role_names
         check("role", rel, size, budget(num("SIZE_L_ROLE_CLAUDE_NATIVE")), "Claude Code", "native agent file")
         check("role", rel, size, budget(num("SIZE_L_ROLE_CODEX_NATIVE")), "codex", "agents/*.toml")
         if name in delegate:
@@ -920,8 +923,15 @@ if os.path.isfile(os.path.join(root, SEL)):
     # the referring file nor the core holds, is a breach unless its clause says "where your role holds it". Keys are
     # read on the raw text (a lead-in may wrap over lines), references on whitespace-collapsed text; the longest key
     # wins and a key counts at a word boundary; the clause runs to the next ";", ". " or ")" after the key.
+    # Skills that a role or the lead layer declares are read too (a skill nothing declares is not): their keys are
+    # known, and each is a referrer. A reference in a role or the lead layer resolves in the file, the core or a
+    # skill it declares; in a skill, in itself, the core or every file that declares it. A skill's reference to a key
+    # held by a file that does not declare it is a breach (no resolution through a skill every declarer also declares).
     # It sees no reference to a key no file holds and no dependency through a defined term.
-    REF_FILES = ["rules/global.md", "skills/lead-rules/SKILL.md"] + ["roles/" + n + ".md" for n in names]
+    skill_files = sorted("skills/%s/SKILL.md" % n for n in role_declared | lead_declared
+                         if os.path.isfile(os.path.join(root, "skills", n, "SKILL.md")))
+    REF_FILES = ["rules/global.md", "skills/lead-rules/SKILL.md"] + ["roles/" + n + ".md" for n in names] + skill_files
+    declarers = {sf: [f for f, ns in declares.items() if sf.split("/")[1] in ns] for sf in skill_files}
     ref_text = {}
     for rel in REF_FILES:
         full = os.path.join(root, rel)
@@ -947,11 +957,17 @@ if os.path.isfile(os.path.join(root, SEL)):
             key = next((k for k in all_keys if rest.startswith(k) and not re.match(r"\w", rest[len(k):len(k) + 1])), None)
             if key is None or key in held[rel] or key in core_keys:
                 continue
+            if rel in declarers:
+                if declarers[rel] and all(key in held.get(d, set()) for d in declarers[rel]):
+                    continue
+            elif any(key in held.get(sf, set()) for sf in ["skills/%s/SKILL.md" % n for n in declares.get(rel, [])]):
+                continue
             clause = re.split(r";|\. |\)", rest[len(key):], 1)[0]
             if "where your role holds it" not in clause:
                 dangling.add(key)
         for key in sorted(dangling):
-            breaches.append('breach reference %s names "%s", held by neither the file nor rules/global.md' % (rel, key)); status.append(1)
+            breaches.append('breach reference %s names "%s", held by neither the file, rules/global.md nor %s'
+                            % (rel, key, "every file that declares it" if rel in declarers else "a skill it declares")); status.append(1)
 print("\n".join(breaches))
 sys.exit(1 if status else 0)
 PYEOF
