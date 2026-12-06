@@ -816,7 +816,24 @@ if core is not None:
                   budget(num("SIZE_L_GLOBAL_AGY")) - E - num("SIZE_P_AGY"), "agy", "head file")
         else:
             check("core", "rules/global.md", int(f[2]), budget(num("SIZE_L_REST_AGY")), "agy", "rest file " + f[1])
-lead = size_of("skills/lead-rules/SKILL.md")
+# What is measured is what the render writes (skill_size, the one implementation the render calls too): the
+# declaration key line gone, the block of the declared skills in, a role ending with the newline the render adds.
+# The lead layer is measured as the render writes it before the lead env block, which E_LEAD stands for.
+def rendered_size(rel, role):
+    full = os.path.join(root, rel)
+    if not os.path.isfile(full):
+        return None, []
+    raw = open(full, "rb").read()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return len(raw) + (0 if raw.endswith(b"\n") or not role else 1), []   # the render refuses it; the size stays a size
+    if role and not text.endswith("\n"):
+        text += "\n"
+    return skill_size(root, text), skill_names(text)
+role_declared, lead_declared = set(), set()
+lead, lead_names = rendered_size("skills/lead-rules/SKILL.md", False)
+lead_declared.update(lead_names)
 if lead is not None:
     kinds = {"CLAUDE": "Skill body", "CODEX": "skill file read by path", "AGY": "skill file read by path"}
     for harness, key in HARNESSES:
@@ -833,9 +850,10 @@ if os.path.isdir(roles_dir):
         if not fn.endswith(".md") or fn.lower() == "readme.md":
             continue
         rel, name = "roles/" + fn, fn[:-3]
-        size = size_of(rel)
+        size, role_names = rendered_size(rel, True)
         if size is None:
             continue
+        role_declared.update(role_names)
         check("role", rel, size, budget(num("SIZE_L_ROLE_CLAUDE_NATIVE")), "Claude Code", "native agent file")
         check("role", rel, size, budget(num("SIZE_L_ROLE_CODEX_NATIVE")), "codex", "agents/*.toml")
         if name in delegate:
@@ -848,12 +866,28 @@ if os.path.isdir(roles_dir):
         if name in delegate:
             check("role", rel, size, budget(num("SIZE_L_ROLE_AGY_PASTE")), "agy", "role pasted, ai-delegate")
 
+# Skills a holder declares are read by path by the harness that loads them. A skill a role declares must fit
+# agy's by-path budget (a rest file's); one only the lead declares must fit codex's lead budget (a breach) and
+# warns above agy's. An undeclared skill is not read. A repository without the selection table has not been
+# through the layering: its skill lines are warnings, as its other layers' are not refused by the render.
+SEL = "skills/lead-rules/role-selection.md"
+skill_verdict = "breach" if os.path.isfile(os.path.join(root, SEL)) else "warn"
+for name in sorted(role_declared | lead_declared):
+    rel = "skills/%s/SKILL.md" % name
+    size = size_of(rel)
+    if size is None:
+        continue   # a declared skill with no file is out of scope (the spec's decision 4)
+    if name in role_declared:
+        check("skill", rel, size, budget(num("SIZE_L_REST_AGY")), "agy", "skill file read by path", skill_verdict)
+    else:
+        check("skill", rel, size, budget(num("SIZE_L_LEAD_CODEX")), "codex", "skill file read by path", skill_verdict)
+        check("skill", rel, size, budget(num("SIZE_L_REST_AGY")), "agy", "skill file read by path", "warn")
+
 # reads-outside: skills/lead-rules/role-selection.md, rendered to ~/.agents/skills/lead-rules/role-selection.md and read by path
 # by the lead session to choose a role (PROJECT_MAP.md coupling register, "role-selection.md").
 # The role-selection table (skills/lead-rules/role-selection.md), read where it exists: rows are the lines
 # starting "|" below a header line holding "Situation"; the role is the last cell without spaces and
 # backticks. A "|" line above the first header, or a list line of the index of kinds, is no row.
-SEL = "skills/lead-rules/role-selection.md"
 sel_text = None
 if os.path.isfile(os.path.join(root, SEL)):
     sel_text = open(os.path.join(root, SEL), encoding="utf-8").read()

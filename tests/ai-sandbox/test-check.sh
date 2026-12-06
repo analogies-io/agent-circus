@@ -24,7 +24,7 @@ mkrepo() {   # <core bytes> <lead bytes, 0 = no lead skill> <role file> <role by
     rm -rf "$repo"; mkdir -p "$repo/rules" "$repo/roles"
     cbytes "$1" > "$repo/rules/global.md"
     if [ "$2" -gt 0 ]; then mkdir -p "$repo/skills/lead-rules"; bytes "$2" > "$repo/skills/lead-rules/SKILL.md"; fi
-    if [ -n "${3:-}" ]; then bytes "$4" > "$repo/roles/$3.md"; fi
+    if [ -n "${3:-}" ]; then cbytes "$4" > "$repo/roles/$3.md"; fi   # a role ends with a newline, as the render writes it
 }
 run() {   # [AIK override]: sets rc, out, err
     out=$(bash "${1:-$AIK}" check --repo "$repo" 2>"$tmp/err"); rc=$?; err=$(cat "$tmp/err")
@@ -365,7 +365,7 @@ assert_eq "P23: claude, codex and antigravity files are shipped" "$(ls "$AI_KNOW
 assert_eq "P23: the agy agent file is omitted" "$(test -e "$AI_KNOWLEDGE_RENDER/gemini/agents/bigworker.md" && echo present || echo omitted)" omitted
 assert_eq "P23: a small role and a delegate role are shipped for agy" "$(test -e "$AI_KNOWLEDGE_RENDER/gemini/agents/planner.md" && test -e "$AI_KNOWLEDGE_RENDER/gemini/agents/scout.md" && echo yes)" yes
 # (the test rsync stub keeps files of an earlier render, so this case uses a role name no render had)
-mkmain 1000; printf -- '---\nname: edge\ndescription: d\n---\n' > "$main/roles/edge.md"; bytes $((agy_role - $(wc -c < "$main/roles/edge.md"))) >> "$main/roles/edge.md"; render
+mkmain 1000; printf -- '---\nname: edge\ndescription: d\n---\n' > "$main/roles/edge.md"; bytes $((agy_role - 1 - $(wc -c < "$main/roles/edge.md"))) >> "$main/roles/edge.md"; echo >> "$main/roles/edge.md"; render
 assert_eq "P23: a role of exactly agy's budget is shipped on agy" "$(wc -c < "$main/roles/edge.md" | tr -d ' ')/$(test -e "$AI_KNOWLEDGE_RENDER/gemini/agents/edge.md" && echo present || echo omitted)" "$agy_role/present"
 printf -- '---\nname: edge2\ndescription: d\n---\n' > "$main/roles/edge2.md"; bytes $((agy_role + 1 - $(wc -c < "$main/roles/edge2.md"))) >> "$main/roles/edge2.md"; render
 assert_eq "P23: one byte over is omitted on agy" "$(wc -c < "$main/roles/edge2.md" | tr -d ' ')/$(test -e "$AI_KNOWLEDGE_RENDER/gemini/agents/edge2.md" && echo present || echo omitted)" "$((agy_role + 1))/omitted"
@@ -394,6 +394,78 @@ assert_eq "P50i: the previous GLOBAL.md is byte-identical and the render tree un
 
 # P22c: the seed of ai-knowledge init carries no selection file, so a seeded repository is never refused
 assert_eq "P22c: the knowledge seed has no role-selection.md" "$(test -e "$REPO_ROOT/bin/ai/knowledge-seed/$sel" && echo present || echo absent)" absent
+
+# --- T04: the check measures what the render writes (O05, O06, O07, O24)
+repo="$tmp/repo"   # the earlier section pointed repo at the render's main
+skill_role_max=$(( $(const SIZE_L_REST_AGY) * 9 / 10 )); skill_lead_max=$(( $(const SIZE_L_LEAD_CODEX) * 9 / 10 ))
+mkrepo 1000 0 planner $((agy_role + 1)); bytes $((agy_role + 1)) | head -c $((agy_role)) > "$repo/roles/planner.md"   # agy_role bytes, no final newline
+run
+assert_eq "O05: a role file with no final newline is measured as the render writes it, one byte more" "$rc/$out" "0/unavailable role roles/planner.md $((agy_role + 1)) > $agy_role bytes (agy, agent file, --agent)"
+write_skill() {   # <name> <total bytes>: front matter, then padding to exactly that size
+    mkdir -p "$repo/skills/$1"; printf -- '---\nname: %s\ndescription: about to X, or Y.\n---\n# T\n' "$1" > "$repo/skills/$1/SKILL.md"
+    local have; have=$(wc -c < "$repo/skills/$1/SKILL.md"); head -c $(( $2 - have )) /dev/zero | tr '\0' 'a' >> "$repo/skills/$1/SKILL.md"
+}
+rendered_size() {   # <repo> <relative file in the render>: the render's own bytes of that file
+    rm -rf "$main"; mkdir -p "$(dirname "$main")"; cp -r "$1" "$main"; render >/dev/null 2>&1; wc -c < "$AI_KNOWLEDGE_RENDER/$2" | tr -d ' '
+}
+mkdecl() {   # <pad>: role r declaring fam, padded by <pad> bytes of body
+    mkrepo 1000 0; write_skill fam 200
+    { printf -- '---\nname: r\ndescription: d\non-demand-skills: fam\n---\n'; bytes "$1"; printf '\n'; } > "$repo/roles/r.md"
+}
+mkdecl 1; s1=$(rendered_size "$repo" claude/agents/r.md)
+mkdecl $((agy_role - s1 + 1)); run
+assert_eq "O05: a declaring role whose rendered size is exactly its budget passes, though the source is smaller" "$rc/$out/$(rendered_size "$repo" claude/agents/r.md)/$([ "$(wc -c < "$repo/roles/r.md")" -lt "$agy_role" ] && echo under)" "0//$agy_role/under"
+mkdecl $((agy_role - s1 + 2)); run
+assert_eq "O05: one byte more is reported at the size the render writes (wc -c of the Claude Code agent file)" "$out" "unavailable role roles/r.md $((agy_role + 1)) > $agy_role bytes (agy, agent file, --agent)"
+assert_eq "O05: and that size is the rendered file's" "$(rendered_size "$repo" claude/agents/r.md)" "$((agy_role + 1))"
+# the lead layer: rendered size (key gone, block in) plus E_LEAD
+mkdecl_lead() {   # <pad>
+    mkrepo 1000 0; write_skill fam 200; mkdir -p "$repo/skills/lead-rules"
+    { printf -- '---\nname: lead-rules\ndescription: l\non-demand-skills: fam\n---\n'; bytes "$1"; printf '\n'; } > "$repo/skills/lead-rules/SKILL.md"
+}
+mkdecl_lead 1; l1=$(rendered_size "$repo" skills/lead-rules/SKILL.md)
+mkdecl_lead $((cx_lead - l1 + 1)); run
+assert_eq "O06: a lead layer whose rendered size is exactly codex's budget less E_LEAD: no breach, agy warns" "$rc/$(printf '%s' "$out" | grep -c '^warn lead')/$(printf '%s' "$out" | grep -c '^breach')/$(rendered_size "$repo" skills/lead-rules/SKILL.md)" "0/1/0/$cx_lead"
+mkdecl_lead $((cx_lead - l1 + 2)); run
+assert_eq "O06: one byte more: a breach for codex at the rendered size, Claude Code clean" "$rc/$(printf '%s' "$out" | grep -c "^breach lead skills/lead-rules/SKILL.md $((cx_lead + 1)) > $cx_lead bytes (codex,")/$(printf '%s' "$out" | grep -c 'Claude Code')" "1/1/0"
+assert_eq "O06: the source alone was under the budget" "$([ "$(wc -c < "$repo/skills/lead-rules/SKILL.md")" -lt "$cx_lead" ] && echo under)" under
+# skill budgets
+seltable='| Situation | Role |
+|---|---|
+| any | `r` |'
+mkskills() {   # <role skill bytes> <lead skill bytes> <undeclared skill bytes> [yes: with the selection table]
+    mkrepo 1000 0; mkdir -p "$repo/skills/lead-rules"
+    write_skill rs "$1"; write_skill ls "$2"; write_skill un "$3"
+    printf -- '---\nname: r\ndescription: d\non-demand-skills: rs\n---\nbody\n' > "$repo/roles/r.md"
+    printf -- '---\nname: lead-rules\ndescription: l\non-demand-skills: ls\n---\nbody\n' > "$repo/skills/lead-rules/SKILL.md"
+    if [ "${4:-}" = yes ]; then printf '%s\n' "$seltable" > "$repo/$sel"; fi
+}
+mkskills $skill_role_max $skill_role_max 60000 yes; run
+assert_eq "O07: a skill a role declares is clean at floor(0.9 x SIZE_L_REST_AGY); the lead's skill too; an undeclared one of any size gives no line" "$rc/$out" "0/"
+mkskills $((skill_role_max + 1)) 100 60000 yes; run
+assert_eq "O07: a role-declared skill one byte over breaches, exit 1" "$rc/$out" "1/breach skill skills/rs/SKILL.md $((skill_role_max + 1)) > $skill_role_max bytes (agy, skill file read by path)"
+mkskills $((skill_role_max + 1)) 100 60000; run
+assert_eq "O07: in a seeded repository (no role-selection.md) the same is a warning, exit 0" "$rc/$out" "0/warn skill skills/rs/SKILL.md $((skill_role_max + 1)) > $skill_role_max bytes (agy, skill file read by path)"
+mkskills 100 $((skill_role_max + 1)) 100 yes; run
+assert_eq "O07: a lead-only skill above 14,400 warns for agy, exit 0" "$rc/$out" "0/warn skill skills/ls/SKILL.md $((skill_role_max + 1)) > $skill_role_max bytes (agy, skill file read by path)"
+mkskills 100 $skill_lead_max 100 yes; run
+assert_eq "O07: a lead-only skill at 36,000 is a warning only" "$rc/$(lines)" "0/1"
+mkskills 100 $((skill_lead_max + 1)) 100 yes; run
+assert_eq "O07: a lead-only skill at 36,001 breaches (codex) and warns (agy)" "$rc/$(printf '%s' "$out" | grep -c "^breach skill skills/ls/SKILL.md $((skill_lead_max + 1)) > $skill_lead_max bytes (codex, skill file read by path)")/$(printf '%s' "$out" | grep -c '^warn skill skills/ls')" "1/1/1"
+mkskills 100 $((skill_lead_max + 1)) 100; run
+assert_eq "O07: in a seeded repository the 36,001 breach is a warning too, exit 0" "$rc/$(printf '%s' "$out" | grep -c '^breach')" "0/0"
+# a skill both a role and the lead declare takes the role's limit
+mkskills 100 100 100 yes; printf -- '---\nname: lead-rules\ndescription: l\non-demand-skills: ls, rs\n---\nbody\n' > "$repo/skills/lead-rules/SKILL.md"; write_skill rs $((skill_role_max + 1)); run
+assert_eq "O07: a skill declared by a role and by the lead is held to the role's limit" "$rc/$(printf '%s' "$out" | grep -c '^breach skill skills/rs')" "1/1"
+# O24: a tree between steps
+mkrepo 1000 0; write_skill fam 300; mkdir -p "$repo/skills/lead-rules"; printf '%s\n' '| Situation | Role |
+|---|---|
+| a | `a` |
+| b | `b` |' > "$repo/$sel"
+printf -- '---\nname: a\ndescription: d\non-demand-skills: fam\n---\n- **Held key.** text\n' > "$repo/roles/a.md"
+printf -- '---\nname: b\ndescription: d\n---\n- **Held key.** text\n- **Other.** see the rule Held key.\n' > "$repo/roles/b.md"
+printf -- '---\nname: fam\ndescription: x\n---\n# T\n- **Held key.** text\n' > "$repo/skills/fam/SKILL.md"; run
+assert_eq "O24: a key held by a declared skill and by an undeclaring role's body, one of two roles declaring: no line" "$rc/$out" "0/"
 
 rm -rf "$tmp"
 finish
