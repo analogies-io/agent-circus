@@ -239,6 +239,9 @@ cat <<COMPOSE_KNOWLEDGE
       - "${SHARED_DIR}/knowledge/claude/agents:${CONTAINER_HOME}/.claude/agents:ro"
       - "${SHARED_DIR}/knowledge/gemini/agents:${CONTAINER_HOME}/.gemini/agents:ro"
       - "${SHARED_DIR}/knowledge/codex/agents:${CONTAINER_HOME}/.codex/agents:ro"
+      # agy's skills: the render's own copy, which only the host's render writes. It hides whatever the
+      # sandbox keeps at that path while it stands (warned about below); prepare_targets made the target.
+      - "${SHARED_DIR}/knowledge/skills:${CONTAINER_HOME}/.gemini/config/skills:ro"
       # This sandbox's own clone of the knowledge repository, read-write, on its
       # proposals branch (main for the integrator). It holds no credentials: it
       # fetches only from the read-only origin below (sandbox-knowledge-sync) and
@@ -248,6 +251,16 @@ cat <<COMPOSE_KNOWLEDGE
       # The origin that clone fetches from: bare, written by the host only.
       - "$(ai_sandbox_origin_dir "$SANDBOX_DIR"):${AI_SANDBOX_ORIGIN_MOUNT}:ro"
 COMPOSE_KNOWLEDGE
+# The mount above hides this sandbox's own skill directories at that path; nothing is deleted.
+_hidden=""
+for _d in "$SANDBOX_DIR"/.gemini/config/skills/*/; do
+    [ -d "$_d" ] && [ ! -L "${_d%/}" ] || continue
+    _hidden="$_hidden ${_d%/}"
+done
+if [ -n "$_hidden" ]; then
+    warn "The knowledge skills mount (read-only, ${CONTAINER_HOME}/.gemini/config/skills) hides this sandbox's own skill directories while it stands; they are hidden, not deleted:$_hidden"
+fi
+unset _d _hidden
 else
 cat <<COMPOSE_BRAIN
       # The shared brain: one file, read by Antigravity as GEMINI.md and by
@@ -261,7 +274,8 @@ cat <<COMPOSE_VOLS
       # Antigravity's brain and conversations are this sandbox's own (I1: no sandbox reads another
       # project's conversations). ~/.gemini/config is deliberately NOT bound either: it holds
       # mcp_config.json and plugins/, which the host's Antigravity executes, so it is seeded per
-      # sandbox instead.
+      # sandbox instead. The one exception is the read-only skills mount at config/skills (shared rules only)
+      # above: no sandbox-writable path under it, so nothing the host executes can be planted.
       - "${SANDBOX_DIR}/antigravity-brain:${CONTAINER_HOME}/.gemini/antigravity/brain"
       - "${SANDBOX_DIR}/antigravity-conversations:${CONTAINER_HOME}/.gemini/antigravity/conversations"
       - "${SANDBOX_DIR}/antigravity-ide-brain:${CONTAINER_HOME}/.gemini/antigravity-ide/brain"

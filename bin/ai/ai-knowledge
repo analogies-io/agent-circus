@@ -1220,6 +1220,52 @@ wire_host() {
         rsync -a --delete "$f" "$AI_SANDBOX_ROOT/shared/agent-skills/skills/$name/"
     done
     link_skills_into "$HOME"
+    place_agy_skills "$render"
+}
+
+# agy reads skills from ~/.gemini/config/skills, as real directories (how it treats a linked one is not known).
+# The names this function placed are in one host file, outside the render (whose rsync --delete would remove it)
+# and outside what ai-sync mirrors. Only a recorded name is ever replaced or removed; a directory the record
+# does not name is the user's, left alone and named in a warning. A name outside the pattern is never acted on:
+# the record is a plain file anyone may edit, and its names feed a recursive removal.
+# C-AGYSKILLS: read outside the repository by agy (the host's Antigravity) at ~/.gemini/config/skills, and by
+# the next render through $AI_KNOWLEDGE_ROOT/agy-config-skills.placed (one skill name per line).
+AGY_SKILL_NAME_RE='^[a-z0-9][a-z0-9-]{0,63}$'
+place_agy_skills() {   # <render dir>
+    local render=$1 dest="$HOME/.gemini/config/skills" rec="$AI_KNOWLEDGE_ROOT/agy-config-skills.placed"
+    local f name line ok=1 d
+    local -A old=() new=() have=()
+    if [ -f "$rec" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            if [[ $line =~ $AGY_SKILL_NAME_RE ]]; then old[$line]=1
+            else [ -z "$line" ] || warn "agy skills: ignored the record line '${line:0:70}' in $rec (not a skill name)"; fi
+        done < "$rec"
+    fi
+    mkdir -p "$dest" || { warn "agy skills: cannot create $dest; nothing placed"; return 0; }
+    for f in "$render"/skills/*/; do
+        [ -d "$f" ] || continue
+        name=$(basename "$f")
+        [[ $name =~ $AGY_SKILL_NAME_RE ]] || { warn "agy skills: $name is not a valid skill directory name; not placed for agy"; continue; }
+        have[$name]=1; d="$dest/$name"
+        if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+            if rsync -a "$f" "$d/"; then new[$name]=1; else ok=0; warn "agy skills: copying $name to $d failed"; fi
+        elif [ -n "${old[$name]:-}" ] && [ -d "$d" ] && [ ! -L "$d" ]; then
+            if rsync -a --delete "$f" "$d/"; then new[$name]=1; else ok=0; warn "agy skills: updating $d failed"; fi
+        else
+            warn "agy skills: $d exists and is not recorded as placed by the render; left as it is (remove it once to hand it back to the render)"
+        fi
+    done
+    for name in "${!old[@]}"; do
+        [ -z "${have[$name]:-}" ] || continue
+        d="$dest/$name"
+        if [ -L "$d" ]; then rm -f -- "$d"; elif [ -d "$d" ]; then rm -rf -- "$d"; fi
+    done
+    if [ "$ok" -eq 1 ]; then
+        { for name in "${!new[@]}"; do printf '%s\n' "$name"; done | LC_ALL=C sort; } > "$rec.tmp" && mv -f "$rec.tmp" "$rec" \
+            || warn "agy skills: cannot write $rec"
+    else
+        warn "agy skills: a copy failed; the record $rec is as it was"
+    fi
 }
 
 # Relative symlinks from each tool's skills directory into ~/.agents/skills,
@@ -1261,6 +1307,8 @@ prepare_targets() {
         root="$(readlink -f "$sb")/$d"
         ai_sandbox_nofollow mkdir "$root" agents || true
     done
+    # agy's skills mount (compose.sh) hides what the sandbox keeps at .gemini/config/skills, so the target is made here
+    ai_sandbox_nofollow mkdir "$(readlink -f "$sb")/.gemini" config/skills || true
     for f in .gemini/GEMINI.md .claude/CLAUDE.md .codex/AGENTS.md; do
         d=${f%%/*}; root="$(readlink -f "$sb")/$d"
         if [ -L "$sb/$f" ]; then warn "$sb/$f is a link; left as it is, not written through"
