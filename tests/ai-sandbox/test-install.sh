@@ -497,6 +497,20 @@ before=$(sha256sum "$(SETTINGS)")
 rc=$(set_install)
 assert_eq "same command elsewhere in the list: file untouched" "$(sha256sum "$(SETTINGS)")" "$before"
 assert_eq "same command elsewhere in the list: no backup" "$(nbak)" 0
+# the user's own spelling of the same program (absolute path, $HOME) counts as present
+for spelling in "/home/u/.ai-sandbox/bin/lead-rules-hook" '$HOME/.ai-sandbox/bin/lead-rules-hook'; do
+    new_home; mkdir -p "$HOME/.claude"
+    printf '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "%s"}]}]}, "statusLine": %s}' "$spelling" "$STATUS_JSON" > "$(SETTINGS)"
+    before=$(sha256sum "$(SETTINGS)")
+    rc=$(set_install)
+    assert_eq "own spelling $spelling: file untouched" "$(sha256sum "$(SETTINGS)")" "$before"
+    assert_eq "own spelling $spelling: no backup" "$(nbak)" 0
+done
+# a different program with a similar name is not ours
+new_home; mkdir -p "$HOME/.claude"
+printf '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/x/.ai-sandbox/bin/lead-rules-hook-other"}]}]}}' > "$(SETTINGS)"
+rc=$(set_install)
+assert_eq "a similarly named command is not ours: entry appended" "$(pj 'len(d["hooks"]["SessionStart"])')" 2
 
 # invalid JSON: left byte for byte, clear error, the install itself still succeeds
 new_home; mkdir -p "$HOME/.claude"

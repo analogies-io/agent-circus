@@ -668,10 +668,11 @@ exits 0 and carries no text of the layer.
 - On the host there are no managed settings, so `ai-sandbox-install` adds the entry to
   `~/.claude/settings.json` (and the `statusLine` entry, `~/.ai-sandbox/bin/context-statusline`
   with `refreshInterval` 10) when it is absent, and prints what it changed. It appends the hook
-  to an existing `SessionStart` list unless an entry with the same command is already there,
+  to an existing `SessionStart` list unless an entry whose command ends in `/.ai-sandbox/bin/lead-rules-hook` (any spelling of the
+  path) is already there,
   keeps a different `statusLine` with a warning, leaves every other key as it was, and writes
   `settings.json.bak-<time>` before a change. A file that is not valid JSON is left untouched
-  with an error; the revision is still installed. The entry it adds, with no `matcher` so the
+  with a warning; the revision is still installed. The entry it adds, with no `matcher` so the
   hook runs after `/clear` and compaction too:
 
   ```json

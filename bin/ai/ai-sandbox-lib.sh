@@ -929,6 +929,8 @@ import json, os, shutil, sys, tempfile, time
 path = os.path.realpath(sys.argv[1])
 STATUS = {"type": "command", "command": "~/.ai-sandbox/bin/context-statusline", "refreshInterval": 10}
 HOOK_CMD = "~/.ai-sandbox/bin/lead-rules-hook"
+# the user may spell the path absolute or with $HOME; the same program, so not added twice
+HOOK_SUFFIX = "/.ai-sandbox/bin/lead-rules-hook"
 HOOK = {"hooks": [{"type": "command", "command": HOOK_CMD}]}
 say = lambda m: print("ai-sandbox-install: " + m)
 warn = lambda m: print("ai-sandbox-install: warning: " + m, file=sys.stderr)
@@ -962,7 +964,7 @@ else:
         warn("%s: hooks.SessionStart is not a list; kept, the SessionStart entry was not added" % path)
     else:
         present = any(isinstance(e, dict) and isinstance(e.get("hooks"), list)
-                      and any(isinstance(h, dict) and h.get("command") == HOOK_CMD for h in e["hooks"])
+                      and any(isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"].endswith(HOOK_SUFFIX) for h in e["hooks"])
                       for e in lst)
         if not present:
             hooks["SessionStart"] = lst + [HOOK]
