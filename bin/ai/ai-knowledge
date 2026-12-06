@@ -774,6 +774,8 @@ if os.path.isdir(roles_dir):
         if name in delegate:
             check("role", rel, size, budget(num("SIZE_L_ROLE_AGY_PASTE")), "agy", "role pasted, ai-delegate")
 
+# reads-outside: skills/lead-rules/role-selection.md, rendered to ~/.agents/skills/lead-rules/role-selection.md and read by path
+# by the lead session to choose a role (PROJECT_MAP.md coupling register, "role-selection.md").
 # The role-selection table (skills/lead-rules/role-selection.md), read where it exists: rows are the lines
 # starting "|" below a header line holding "Situation"; the role is the last cell without spaces and
 # backticks. A "|" line above the first header, or a list line of the index of kinds, is no row.

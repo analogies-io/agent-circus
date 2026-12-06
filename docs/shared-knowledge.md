@@ -372,8 +372,14 @@ knowledge note with where its clone is and how to propose a rule) to
 rendered lead layer, `skills/lead-rules/SKILL.md`, and never to `GLOBAL.md`; a main with
 no such skill gets a warning and the lead notes are left out. Without a knowledge
 repository both blocks go to `GEMINI.md`, the lead block after the other. `ai-knowledge
-check-sizes` measures the source files (`rules/global.md`, `skills/lead-rules/SKILL.md`,
-`roles/*.md`) against the per-tool size limits, with the environment-block sizes reserved.
+check` measures the source files (`rules/global.md`, `skills/lead-rules/SKILL.md`,
+`roles/*.md`) against the per-tool size limits, with the environment-block sizes reserved, and
+reads the role-selection table `skills/lead-rules/role-selection.md` (every role file in a row,
+every row a role file, within its budget). It prints `breach`, `warn` (the lead layer against agy)
+and `unavailable` (a role over agy's budget only, which the render leaves out of agy's agent files)
+lines and exits 1 on a breach. The render prints the same lines; where `role-selection.md` exists
+it refuses a main with a breach and keeps the previous render, and a repository seeded by
+`ai-knowledge init` (no such file) is only warned.
 
 `ai-sync` skips `GEMINI.md` in both directions once the config file exists. Git is
 the transport for the rules now.

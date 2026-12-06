@@ -166,6 +166,33 @@ assert_eq "P21: a table of exactly B_sel bytes exits 0" "$rc/$out" "0/"
 printf " " >> "$repo/$sel"; run
 assert_eq "P21: one byte over B_sel is a breach naming size, budget and agy" "$rc/$out" "1/breach selection $sel $((sel_budget + 1)) > $sel_budget bytes (agy, file read by path)"
 
+# P25: the integrator's step 3 commands, taken from the skill's own text and run on fixtures
+SKILL="$REPO_ROOT/.agents/skills/knowledge-integrate/SKILL.md"
+keycmd=$(grep -F -- "grep -rlF -- '**<key>**'" "$SKILL" | head -1 | sed 's/^ *//')
+sizecmd=$(grep -F 'bin/ai/ai-knowledge check --repo "$draft"' "$SKILL" | head -1 | sed 's/^ *//')
+assert_ne "P25: the skill holds the key-search command" "$keycmd" ""
+assert_ne "P25: the skill holds the check command" "$sizecmd" ""
+kdir="$tmp/kclone"; rm -rf "$kdir"; mkdir -p "$kdir/rules" "$kdir/roles" "$kdir/skills"
+printf -- '- **Key one.** text\n' > "$kdir/rules/global.md"; printf -- '- **Key one.** text\n' > "$kdir/roles/w.md"; printf -- '- **Other.** x\n' > "$kdir/roles/v.md"
+kc=${keycmd//\~\/knowledge/$kdir}; kc=${kc//<key>/Key one.}
+assert_eq "P25: the key search of the skill lists every holder of the key and no other file" "$(bash -c "$kc" | sort | tr '\n' ' ')" "roles/w.md rules/global.md "
+sc=${sizecmd//bin\/ai\/ai-knowledge/$AIK}
+draft="$tmp/draft"; mkrepo 1000 0 planner 1000; rm -rf "$draft"; cp -r "$repo" "$draft"
+out=$(draft="$draft" bash -c "$sc" 2>&1); rc=$?
+assert_eq "P25: the skill's check command on a clean drafted tree prints nothing and exits 0" "$rc/$out" "0/"
+cbytes 20000 > "$draft/rules/global.md"
+out=$(draft="$draft" bash -c "$sc" 2>&1); rc=$?
+assert_eq "P25: and on a tree with a known breach prints the breach line and exits 1" "$rc/$out" "1/breach core rules/global.md 20000 > 9100 bytes (agy, head file)"
+skill_text=$(cat "$SKILL")
+assert_contains "P25: step 3 records the copies and the size check in the table" "$skill_text" "two checks whose results go into the table"
+assert_contains "P25: step 3 says a breach means the render refuses, a seeded repository excepted" "$skill_text" "refuses such a \`main\`"
+assert_contains "P25: step 4's task file asks for a check of every copy" "$skill_text" "asks it to check every copy"
+
+# P26 / P30: the documents name `check`, the handover mark's trigger and the selection file's consumer
+assert_eq "P26: no file names the old command" "$(cd "$REPO_ROOT" && grep -rln --binary-files=text -e "check-""sizes" bin tools tests .agents .claude docs/shared-knowledge.md PROJECT_MAP.md | wc -l | tr -d ' ')" 0
+assert_eq "P26: the handover mark's row names the end of a work block and no idle timer" "$(grep 'handover-ready` after\|written by the lead through `bin/ai/handover-ready`' "$REPO_ROOT/PROJECT_MAP.md" | grep -c -e 'end of a work block')/$(grep -c -i 'idle timer' "$REPO_ROOT/PROJECT_MAP.md")" "1/0"
+assert_eq "P26: the register names role-selection.md and its consumer" "$(grep -c 'skills/lead-rules/role-selection.md. of the knowledge repository' "$REPO_ROOT/PROJECT_MAP.md")" 1
+assert_eq "P26: statusline code unchanged against the phase base" "$(git -C "$REPO_ROOT" diff --stat 390eaa8 -- bin/ai/handover-ready tools/context_statusline | wc -l | tr -d ' ')" 0
 # exit 2
 rm -rf "$tmp/none"; mkdir "$tmp/empty"
 out=$(bash "$AIK" check --repo "$tmp/none" 2>&1); rc=$?
