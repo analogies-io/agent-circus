@@ -520,5 +520,20 @@ assert_eq "SessionStart not a list: kept" "$(pj 'd["hooks"]["SessionStart"]')" '
 assert_contains "SessionStart not a list: warned" "$(cat "$T/err")" 'SessionStart'
 assert_eq "SessionStart not a list: statusLine still added" "$(pj 'd["statusLine"]["refreshInterval"]')" 10
 
+# a symlinked settings file stays a link; the target is changed and keeps its mode
+new_home; mkdir -p "$HOME/.claude" "$T/linktarget"
+printf '{"model": "opus"}\n' > "$T/linktarget/s.json"; chmod 640 "$T/linktarget/s.json"
+ln -s "$T/linktarget/s.json" "$(SETTINGS)"
+rc=$(set_install)
+assert_eq "symlinked settings: still a link" "$([ -L "$(SETTINGS)" ] && echo link)" link
+assert_eq "symlinked settings: the target got the entry" "$(pj 'd["statusLine"]["refreshInterval"]')" 10
+assert_eq "symlinked settings: the target keeps its mode" "$(stat -c %a "$T/linktarget/s.json")" 640
+# a directory it cannot write: no traceback, file untouched, install exit 0
+new_home; mkdir -p "$HOME/.claude"; printf '{"model": "opus"}\n' > "$(SETTINGS)"
+before=$(sha256sum "$(SETTINGS)"); chmod 555 "$HOME/.claude"
+rc=$(set_install); chmod 755 "$HOME/.claude"
+assert_eq "unwritable settings dir: install exit 0, file untouched" "$(sha256sum "$(SETTINGS)")/$rc" "$before/0"
+assert_eq "unwritable settings dir: no traceback" "$(grep -c Traceback "$T/err")" 0
+
 rm -rf "$T"
 finish

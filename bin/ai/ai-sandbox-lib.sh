@@ -973,14 +973,15 @@ else:
 if not changes:
     sys.exit(0)
 backup = ""
-if exists:
-    backup = path + ".bak-" + time.strftime("%Y%m%d%H%M%S")
-    n = 0
-    while os.path.exists(backup):
-        n += 1; backup = "%s.bak-%s-%d" % (path, time.strftime("%Y%m%d%H%M%S"), n)
-    shutil.copy2(path, backup)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings.json.")
+tmp = ""
 try:
+    if exists:
+        backup = path + ".bak-" + time.strftime("%Y%m%d%H%M%S")
+        n = 0
+        while os.path.exists(backup):
+            n += 1; backup = "%s.bak-%s-%d" % (path, time.strftime("%Y%m%d%H%M%S"), n)
+        shutil.copy2(path, backup)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings.json.")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False); f.write("\n")
     if json.load(open(tmp, encoding="utf-8")) != data:
@@ -989,7 +990,7 @@ try:
         shutil.copymode(path, tmp)
     os.replace(tmp, path)
 except Exception as e:
-    if os.path.exists(tmp):
+    if tmp and os.path.exists(tmp):
         os.unlink(tmp)
     warn("%s was not changed: %s" % (path, e))
     sys.exit(1)
