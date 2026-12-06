@@ -260,7 +260,7 @@ for needle in '`headroom`' '`sg` (ast-grep) and `comby`' 'corepack' '`gitleaks`'
               'Networking is bridged' "The sandbox uses the host's timezone" 'Only explicitly passed-through serial ports' 'Double-check what you are doing'; do
     assert_contains "knowledge repository: the all-agents file keeps: $needle" "$kall" "$needle"
 done
-# O20: with every feature on (docker, audio, an IDEA directory, SDKMAN, knowledge configured, a ten-character language tag) the two generated blocks stay
+# O20: with every feature on (docker, audio, an IDEA directory, SDKMAN, knowledge configured, a 35-character language tag) the two generated blocks stay
 # within the pinned SIZE_E and SIZE_E_LEAD of bin/ai/ai-knowledge, the reserves its size budgets subtract.
 mkdir -p "$tmp/idea"
 # the display notes differ in length (rules.sh DISPLAY_NOTE: xpra is the longest, then wayland, none the shortest): measure
@@ -271,7 +271,7 @@ size_e=$(sed -n 's/^SIZE_E=//p' "$REPO_ROOT/bin/ai/ai-knowledge"); size_el=$(sed
 all_bytes=0; lead_bytes=0; modes_run=""
 for mode in none wayland xpra; do
     rm -f "$kroot/sandbox-environment.md" "$kroot/sandbox-environment-lead.md"
-    PATH="$tmp/xstub:$PATH" XDG_RUNTIME_DIR="$tmp/xdg" WAYLAND_DISPLAY=wl-o20 IDEA_HOST_DIR="$tmp/idea" bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=$mode --with-docker --audio --memory=16 --language=zh-Hant-TW --no-start "$proj" >"$tmp/out.full.$mode" 2>&1 || true
+    PATH="$tmp/xstub:$PATH" XDG_RUNTIME_DIR="$tmp/xdg" WAYLAND_DISPLAY=wl-o20 IDEA_HOST_DIR="$tmp/idea" bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=$mode --with-docker --audio --memory=16 --language=aaaaaaaaaabbbbbbbbbbccccccccccddddd --no-start "$proj" >"$tmp/out.full.$mode" 2>&1 || true
     [ -f "$kroot/sandbox-environment.md" ] || continue
     modes_run="$modes_run $mode"
     a=$(wc -c < "$kroot/sandbox-environment.md" | tr -d ' '); l=$(wc -c < "$kroot/sandbox-environment-lead.md" | tr -d ' ')
@@ -279,7 +279,7 @@ for mode in none wayland xpra; do
     [ "$l" -le "$lead_bytes" ] || lead_bytes=$l
 done
 assert_eq "O20: all three display modes produced the blocks" "$modes_run" " none wayland xpra"
-assert_contains "O20: the full-feature run wrote the language line" "$(cat "$kroot/sandbox-environment.md")" "The user's language is zh-Hant-TW (from the host locale or create-ai-sandbox.sh --language)."
+assert_contains "O20: the full-feature run wrote the language line" "$(cat "$kroot/sandbox-environment.md")" "The user's language is aaaaaaaaaabbbbbbbbbbccccccccccddddd (from the host locale or create-ai-sandbox.sh --language)."
 assert_contains "O20: the full-feature run wrote the docker note" "$(cat "$kroot/sandbox-environment.md")" 'Docker'
 assert_eq "O20: the all-agents block is at most SIZE_E ($all_bytes of $size_e)" "$([ "$all_bytes" -le "$size_e" ] && echo yes)" yes
 assert_eq "O20: the lead block is at most SIZE_E_LEAD ($lead_bytes of $size_el)" "$([ "$lead_bytes" -le "$size_el" ] && echo yes)" yes

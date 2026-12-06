@@ -261,13 +261,19 @@ if [ "$MEMORY_GB_EXPLICIT" = "yes" ] && ! ai_sandbox_whole_gb "$MEMORY_GB"; then
 fi
 }
 
+# The one rule for a language tag: letters, digits, _ and -, at most 35 characters (RFC 5646
+# suggests it). A tag ends up in .env, in the compose env_file and in the agents' rules.
+# Prints nothing; the return status says whether it is valid, the reason goes to LANGUAGE_WHY.
+options_language_valid() {   # <tag>
+case "$1" in
+    *[!A-Za-z0-9_-]*) LANGUAGE_WHY="letters, digits, _ and - only"; return 1 ;;
+esac
+if [ "${#1}" -gt 35 ]; then LANGUAGE_WHY="at most 35 characters"; return 1; fi
+}
+
 options_check_language() {
-# A tag ends up in .env, in the compose env_file and in the agents' rules, so only the
-# characters a locale tag has are accepted.
-if [ "$USER_LANGUAGE_EXPLICIT" = "yes" ]; then
-    case "$USER_LANGUAGE" in
-        *[!A-Za-z0-9_-]*) echo "Invalid --language=$USER_LANGUAGE: letters, digits, _ and - only" >&2; exit 2 ;;
-    esac
+if [ "$USER_LANGUAGE_EXPLICIT" = "yes" ] && ! options_language_valid "$USER_LANGUAGE"; then
+    echo "Invalid --language=$USER_LANGUAGE: $LANGUAGE_WHY" >&2; exit 2
 fi
 }
 
@@ -332,14 +338,29 @@ options_remembered_language() {
 # USER_LANGUAGE ends up a tag or empty; C, POSIX and "none" mean no language.
 # ---------------------------------------------------------------------------
 if [ "$USER_LANGUAGE_EXPLICIT" = "no" ]; then
-    USER_LANGUAGE=""
+    USER_LANGUAGE=""; language_from=""
     if [ -f "$ENV_FILE" ] && grep -q "^${LANGUAGE_VAR}=" "$ENV_FILE"; then
-        USER_LANGUAGE=$(ai_sandbox_env_value "$SANDBOX_DIR" "$LANGUAGE_VAR")
+        USER_LANGUAGE=$(ai_sandbox_env_value "$SANDBOX_DIR" "$LANGUAGE_VAR"); language_from="remembered"
     else
         # Locale precedence is POSIX's: the first non-empty of the three names the locale.
         USER_LANGUAGE="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
         USER_LANGUAGE="${USER_LANGUAGE%%.*}"; USER_LANGUAGE="${USER_LANGUAGE%%@*}"
+        language_from="host locale"
     fi
+    # A value from outside the command line gets the same check as the option; a failure is no language.
+    if ! options_language_valid "$USER_LANGUAGE"; then
+        warn "the $language_from language '$(printf '%s' "$USER_LANGUAGE" | head -n 1 | tr -cd 'A-Za-z0-9_./ -' | cut -c1-60)' is not a valid tag ($LANGUAGE_WHY): no language"
+        USER_LANGUAGE=""; language_from=""
+    fi
+    case "$USER_LANGUAGE" in C|POSIX|none) USER_LANGUAGE="" ;; esac
+    if [ "$language_from" = "remembered" ]; then
+        if [ -n "$USER_LANGUAGE" ]; then
+            log "keeping language $USER_LANGUAGE (pass --language=... to change it)"
+        else
+            log "keeping no language (pass --language=... to change it)"
+        fi
+    fi
+    unset language_from
 fi
 case "$USER_LANGUAGE" in C|POSIX|none) USER_LANGUAGE="" ;; esac
 }

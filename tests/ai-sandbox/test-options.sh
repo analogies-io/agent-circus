@@ -83,6 +83,27 @@ lang_run "$p" '' '' pl_PL.UTF-8 --language=POSIX
 assert_eq "--language=POSIX turns it off" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
 lang_run "$p" '' '' pl_PL.UTF-8
 assert_eq "off is remembered too, the host locale does not return" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+# the final value is checked, whatever its source: a bad locale or remembered value is no language, with a warning
+l35=$(printf 'a%.0s' $(seq 1 35)); l36=${l35}a
+p=$(lang_proj l9); lang_run "$p" '' '' '/opt/my locale'
+assert_eq "a locale with a space is no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+assert_contains "and the warning names it" "$(cat "$tmp/out")" "/opt/my locale"
+p=$(lang_proj l10); lang_run "$p" '' '' "$(printf 'pl_PL\nSANDBOX_MEMORY_GB=64')"
+assert_eq "a newline in the locale never reaches .env" "$(lang_env "$p" | grep -c 'SANDBOX_MEMORY_GB=64')" '0'
+assert_eq "and is no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+p=$(lang_proj l11); lang_run "$p" '' '' "$l36"
+assert_eq "a derived value over 35 characters is no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+p=$(lang_proj l12); lang_run "$p" '' '' pl_PL.UTF-8 --language="$l35"
+assert_contains "35 characters are accepted" "$(lang_env "$p")" "SANDBOX_LANGUAGE=$l35"
+sed -i 's/^SANDBOX_LANGUAGE=.*/SANDBOX_LANGUAGE=bad value/' "$AI_SANDBOX_ROOT/$(ai_sandbox_project_id "$p")-agent/.env"
+lang_run "$p" '' '' pl_PL.UTF-8
+assert_eq "a bad remembered value is no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start --language="$l36" "$proj" >"$tmp/bad" 2>&1 && rc=0 || rc=$?
+assert_eq       "--language over 35 characters exits 2" "$rc" '2'
+assert_contains "and is explained" "$(cat "$tmp/bad")" "Invalid --language=$l36: at most 35 characters"
+p=$(lang_proj l13); lang_run "$p" '' '' pl_PL.UTF-8
+lang_run "$p" '' '' en_US.UTF-8
+assert_contains "a bare re-run says what it kept" "$(cat "$tmp/out")" 'keeping language pl_PL (pass --language=... to change it)'
 for bad in 'pl.UTF-8' 'pl PL' 'pl/PL' 'pl;x' 'pl@euro'; do
     LANG=pl_PL.UTF-8 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start --language="$bad" "$proj" \
         >"$tmp/bad" 2>&1 && rc=0 || rc=$?
