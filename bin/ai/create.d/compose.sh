@@ -255,9 +255,10 @@ cat <<COMPOSE_KNOWLEDGE
 COMPOSE_KNOWLEDGE
 # The mount above hides this sandbox's own skill directories at that path; nothing is deleted.
 _hidden=""
-for _d in "$SANDBOX_DIR"/.gemini/config/skills/*/; do
-    [ -d "$_d" ] && [ ! -L "${_d%/}" ] || continue
-    _hidden="$_hidden ${_d%/}"
+for _d in "$SANDBOX_DIR"/.gemini/config/skills/*; do
+    # a linked skill directory (a dangling link too) is hidden as well
+    [ -d "$_d" ] || [ -L "$_d" ] || continue
+    _hidden="$_hidden $_d"
 done
 if [ -n "$_hidden" ]; then
     warn "The knowledge skills mount (read-only, ${CONTAINER_HOME}/.gemini/config/skills) hides this sandbox's own skill directories while it stands; they are hidden, not deleted:$_hidden"

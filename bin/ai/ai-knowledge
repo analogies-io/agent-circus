@@ -1268,6 +1268,9 @@ place_agy_skills() {   # <render dir>
         elif [ -n "${old[$name]:-}" ] && [ -d "$d" ] && [ ! -L "$d" ]; then
             new[$name]=1
             rsync -a --delete "$f" "$d/" || warn "agy skills: updating $d failed; the next render replaces it"
+        elif [ -n "${old[$name]:-}" ]; then
+            # recorded, but the path is a link or a file now: the user's, left as it is and dropped from the record
+            warn "agy skills: $d is recorded as placed by the render but is now a $([ -L "$d" ] && echo link || echo file); left as it is and dropped from the record (remove it once to hand it back to the render)"
         else
             warn "agy skills: $d exists and is not recorded as placed by the render; left as it is (remove it once to hand it back to the render)"
         fi

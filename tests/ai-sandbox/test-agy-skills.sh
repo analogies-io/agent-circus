@@ -106,6 +106,19 @@ rerender
 assert_contains "O11 the next render replaces that directory" "$(cat "$agyd/delta/SKILL.md" 2>&1)" "delta one"
 assert_eq "O11 ... and both stay recorded" "$(recnames)" "alpha delta "
 
+# M3: a recorded name whose path is now a link or a file is the user's now: left alone, and the warning says that
+mkdir -p "$tmp/elsewhere2/target"; echo t > "$tmp/elsewhere2/target/f"
+rm -rf "$agyd/delta"; ln -s "$tmp/elsewhere2/target" "$agyd/delta"
+rerender
+assert_contains "M3 a recorded name that is now a link: the warning says it is recorded and now a link" "$(grep "$agyd/delta" "$tmp/render.err")" "is recorded as placed by the render but is now a link"
+assert_eq "M3 ... the link and its target are untouched" "$(readlink "$agyd/delta")/$(cat "$tmp/elsewhere2/target/f")" "$tmp/elsewhere2/target/t"
+assert_eq "M3 ... and the name is dropped from the record" "$(recnames)" "alpha "
+rm -f "$agyd/delta"; echo file > "$agyd/delta"; printf 'alpha\ndelta\n' > "$rec"
+rerender
+assert_contains "M3 a recorded name that is now a file: the warning says so" "$(grep "$agyd/delta" "$tmp/render.err")" "is recorded as placed by the render but is now a file"
+assert_eq "M3 ... the file is untouched" "$(cat "$agyd/delta")" file
+rm -f "$agyd/delta"
+
 # ---------------------------------------------------------------- O09/O10: the sandbox side
 # the mount, with its target prepared by the sync and the host's own directory never mounted
 cproj="$tmp/work/c"; mkdir -p "$cproj"; git -C "$cproj" init -q
@@ -132,6 +145,13 @@ assert_contains "O09 the warning names the second directory" "$w" "own-two"
 assert_contains "O09 the warning says hidden" "$w" "hidden"
 assert_contains "O09 the warning says not deleted" "$w" "not deleted"
 assert_contains "O09 the warning names the directory path" "$w" "$cdir/.gemini/config/skills"
+# M2: a linked skill directory (also a dangling link) is hidden by the mount too, and is named
+mkdir -p "$tmp/elsewhere/real"; ln -s "$tmp/elsewhere/real" "$cdir/.gemini/config/skills/own-link"; ln -s "$tmp/elsewhere/gone" "$cdir/.gemini/config/skills/own-dangling"
+bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start "$cproj" >"$tmp/create3.out" 2>&1 || cat "$tmp/create3.out"
+assert_contains "M2 the warning names a linked skill directory" "$(cat "$tmp/create3.out")" "own-link"
+assert_contains "M2 the warning names a dangling link" "$(cat "$tmp/create3.out")" "own-dangling"
+assert_eq "M2 the links are left as they are" "$(readlink "$cdir/.gemini/config/skills/own-link")" "$tmp/elsewhere/real"
+rm -f "$cdir/.gemini/config/skills/own-link" "$cdir/.gemini/config/skills/own-dangling"
 assert_eq "O09 nothing is lost" "$(cat "$cdir/.gemini/config/skills/own-one/SKILL.md")$(cat "$cdir/.gemini/config/skills/own-two/SKILL.md")" 12
 
 # a link planted at config or at skills is left as it is, and named
