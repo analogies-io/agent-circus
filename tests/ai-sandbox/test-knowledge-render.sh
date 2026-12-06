@@ -102,4 +102,71 @@ assert_eq "O14: the phrase is in no other rendered file" \
 assert_eq "O14: no stderr warning when the skill is there" "$(grep -c 'lead-rules' "$tmp/render.err")" 0
 rm -f "$envf" "$leadf"
 
+# --- O01 (T02): the skill block implementation, one Python source held by bin/ai/ai-knowledge as the bash
+# function skill_block_py. Driven here by taking that function out of the script, so the test runs the very
+# source the render and the check load. The block's text is the contract's, typed out below.
+AIK_SRC="$REPO_ROOT/bin/ai/ai-knowledge"
+skill_py() { eval "$(sed -n '/^skill_block_py() {/,/^}/p' "$AIK_SRC")"; skill_block_py; }
+SKILL_PY="$(skill_py)"
+skill_run() {   # <checkout> <role file> <function>: prints function(root, text) for the file
+    SKILL_BLOCK_PY="$SKILL_PY" python3 -I - "$1" "$2" "$3" <<'PYEOF'
+import os, sys
+exec(os.environ["SKILL_BLOCK_PY"])
+root, path, fn = sys.argv[1:4]
+text = open(path, encoding="utf-8").read()
+try:
+    r = globals()[fn](root, text)
+except ValueError as e:
+    print("ValueError: %s" % e); sys.exit(0)
+sys.stdout.write(r if isinstance(r, str) else str(r))
+PYEOF
+}
+HEADING_SENTENCE='Each skill below holds rules you apply only at the moment its description names. When that moment comes, load the skill before you act: through your tool'"'"'s skill mechanism where it lists the skill, otherwise by reading the file at its path.'
+skill_item() { printf -- '- `%s`: %s Path: `~/.agents/skills/%s/SKILL.md`\n' "$1" "$2" "$1"; }
+skill_expect() {   # <item lines...>: the whole block
+    printf '## Skills you can load\n\n%s\n\n' "$HEADING_SENTENCE"; printf '%s\n' "$@"
+}
+sk="$tmp/skillfix"; rm -rf "$sk"; mkdir -p "$sk/skills/a" "$sk/skills/b-2" "$sk/skills/q" "$sk/skills/dq" "$sk/skills/colon" "$sk/roles"
+printf -- '---\nname: a\ndescription: Moment one, or moment two.\n---\n# A\n' > "$sk/skills/a/SKILL.md"
+printf -- '---\nname: b-2\ndescription: Moment three.\n---\n# B\n' > "$sk/skills/b-2/SKILL.md"
+printf -- "---\nname: q\ndescription: 'about to X: or Y'\n---\n# Q\n" > "$sk/skills/q/SKILL.md"
+printf -- '---\nname: dq\ndescription: "it'"'"'s a \\"quoted\\" one"\n---\n# D\n' > "$sk/skills/dq/SKILL.md"
+printf -- '---\nname: colon\ndescription: about to run: a, b, or c\n---\n# C\n' > "$sk/skills/colon/SKILL.md"
+role() {   # <declaration line or empty> -> the file path
+    { printf -- '---\nname: r\ndescription: d\n'; [ -z "$1" ] || printf '%s\n' "$1"; printf -- 'tools: Read\n---\nbody line\n'; } > "$sk/roles/r.md"; printf '%s' "$sk/roles/r.md"
+}
+r=$(role 'on-demand-skills: a')
+assert_eq "O01: one name: the block is the contract text" "$(skill_run "$sk" "$r" skill_block)" "$(skill_expect "$(skill_item a 'Moment one, or moment two.')")"
+r=$(role 'on-demand-skills: b-2,a')
+assert_eq "O01: two names, with and without a space: declaration order kept" "$(skill_run "$sk" "$r" skill_block)" "$(skill_expect "$(skill_item b-2 'Moment three.')" "$(skill_item a 'Moment one, or moment two.')")"
+r=$(role 'on-demand-skills: q, dq')
+assert_eq "O01: one pair of quotes removed (single, double), nothing else interpreted" "$(skill_run "$sk" "$r" skill_block)" "$(skill_expect "$(skill_item q 'about to X: or Y')" "$(skill_item dq 'it'"'"'s a \"quoted\" one')")"
+r=$(role 'on-demand-skills: colon')
+assert_eq "O01: a description holding a colon and commas is kept whole" "$(skill_run "$sk" "$r" skill_block)" "$(skill_expect "$(skill_item colon 'about to run: a, b, or c')")"
+r=$(role 'on-demand-skills:')
+assert_eq "O01: an empty value gives no block and no heading" "$(skill_run "$sk" "$r" skill_block | wc -c | tr -d ' ')" 0
+r=$(role '')
+assert_eq "O01: no key gives no block and no heading" "$(skill_run "$sk" "$r" skill_block | wc -c | tr -d ' ')" 0
+# O03 (T02 part): the rendered text is the source minus the key line plus the block; no key: the source itself
+r=$(role 'on-demand-skills: a, b-2')
+want="$(printf -- '---\nname: r\ndescription: d\ntools: Read\n---\nbody line\n\n'; skill_expect "$(skill_item a 'Moment one, or moment two.')" "$(skill_item b-2 'Moment three.')")"
+assert_eq "O03: a declaring role renders to the source minus the key line plus the block after one blank line" "$(skill_run "$sk" "$r" skill_render)" "$want"
+r=$(role 'on-demand-skills:')
+assert_eq "O03: an empty value renders to the source minus the key line, no block" "$(skill_run "$sk" "$r" skill_render)" "$(printf -- '---\nname: r\ndescription: d\ntools: Read\n---\nbody line')"
+r=$(role '')
+assert_eq "O03: a role with no key renders byte-equal to its source" "$(skill_run "$sk" "$r" skill_render | md5sum)" "$(md5sum < "$r")"
+r=$(role 'on-demand-skills: a')
+assert_eq "O05: the size is the byte length of the rendered text" "$(skill_run "$sk" "$r" skill_size)" "$(skill_run "$sk" "$r" skill_render | wc -c | tr -d ' ')"
+assert_eq "O05: the size counts bytes, not characters" "$(printf -- '---\nname: a\ndescription: Zażółć gęślą.\n---\n# A\n' > "$sk/skills/a/SKILL.md"; skill_run "$sk" "$r" skill_size)" "$(skill_run "$sk" "$r" skill_render | wc -c | tr -d ' ')"
+printf -- '---\nname: a\ndescription: Moment one, or moment two.\n---\n# A\n' > "$sk/skills/a/SKILL.md"
+# a front-matter key of the same text in the body is no declaration
+printf -- '---\nname: r\ndescription: d\n---\non-demand-skills: a\n' > "$sk/roles/r.md"
+assert_eq "O01: the key in a body is no declaration" "$(skill_run "$sk" "$sk/roles/r.md" skill_block | wc -c | tr -d ' ')/$(skill_run "$sk" "$sk/roles/r.md" skill_render | md5sum)" "0/$(md5sum < "$sk/roles/r.md")"
+# names outside the alphabet and a name twice are refused (the render keeps its previous output)
+for bad in 'on-demand-skills: ../a' 'on-demand-skills: A' 'on-demand-skills: a, a' 'on-demand-skills: a,,b-2'; do
+    r=$(role "$bad")
+    assert_contains "O01: '$bad' is refused" "$(skill_run "$sk" "$r" skill_block)" "ValueError"
+done
+assert_eq "O05: the implementation is defined once" "$(grep -c '^skill_block_py() {' "$AIK_SRC")" 1
+
 finish

@@ -680,6 +680,77 @@ if out_dir:
 PYEOF
 }
 
+# The skill block: one Python source, printed here once and loaded by the render's and the check's
+# heredocs through the environment (SKILL_BLOCK_PY), so what the check measures is what the render writes.
+# Offers skill_block(root, text), skill_render(root, text) and skill_size(root, text): the declaration
+# `on-demand-skills: <name>[, <name>]...` of a role file or the lead layer, the block built from each
+# declared skill's description, the text with the key line removed and the block appended, and its bytes.
+# A ValueError (bad name, a name twice, no description) and a missing skill file fail the caller.
+# reads-outside: the block text is read by every harness's agents (roles/README.md of the knowledge
+# repository, PROJECT_MAP.md coupling register); its wording is the skills-layer spec's contract.
+skill_block_py() {
+    cat <<'PYSRC'
+import os, re
+SKILL_KEY = re.compile(r"^on-demand-skills[ \t]*:(.*)$")
+SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+SKILL_FM = re.compile(r"^(---\n)(.*?)(\n---\n?.*)$", re.DOTALL)
+SKILL_INTRO = ("Each skill below holds rules you apply only at the moment its description names. When that "
+               "moment comes, load the skill before you act: through your tool's skill mechanism where it "
+               "lists the skill, otherwise by reading the file at its path.")
+
+def skill_names(text):
+    m = SKILL_FM.match(text)
+    if not m:
+        return []
+    for line in m.group(2).split("\n"):
+        k = SKILL_KEY.match(line)
+        if k:
+            value = k.group(1).strip()
+            names = [n.strip() for n in value.split(",")] if value else []
+            for n in names:
+                if not SKILL_NAME.fullmatch(n):
+                    raise ValueError("on-demand-skills names %r, outside [a-z0-9][a-z0-9-]{0,63}" % n)
+            if len(set(names)) != len(names):
+                raise ValueError("on-demand-skills names a skill twice")
+            return names
+    return []
+
+def skill_description(root, name):
+    fd = os.open(os.path.join(root, "skills", name, "SKILL.md"), os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, encoding="utf-8") as f:
+        m = SKILL_FM.match(f.read())
+    for line in (m.group(2).split("\n") if m else []):
+        d = re.match(r"^description[ \t]*:(.*)$", line)
+        if d:
+            v = d.group(1).strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                v = v[1:-1]
+            return v
+    raise ValueError("skill %s has no description" % name)
+
+def skill_block(root, text):
+    names = skill_names(text)
+    if not names:
+        return ""
+    items = "".join("- `%s`: %s Path: `~/.agents/skills/%s/SKILL.md`\n" % (n, skill_description(root, n), n) for n in names)
+    return "## Skills you can load\n\n" + SKILL_INTRO + "\n\n" + items
+
+def skill_render(root, text):
+    m = SKILL_FM.match(text)
+    if not m:
+        return text
+    lines = m.group(2).split("\n")
+    if not any(SKILL_KEY.match(l) for l in lines):
+        return text
+    block = skill_block(root, text)
+    text = m.group(1) + "\n".join(l for l in lines if not SKILL_KEY.match(l)) + m.group(3)
+    return text.rstrip("\n") + "\n\n" + block if block else text
+
+def skill_size(root, text):
+    return len(skill_render(root, text).encode("utf-8"))
+PYSRC
+}
+
 # Where the rest files of agy's core live on the host and, by the shared agent-skills store mounted at
 # ~/.agents (container and host homes are equal), in every sandbox: no extra mount, so a sandbox created
 # before this change is unaffected.
@@ -699,11 +770,13 @@ size_breaches() {   # <knowledge checkout>
     SIZE_L_ROLE_CODEX_PASTE="$SIZE_L_ROLE_CODEX_PASTE" SIZE_L_ROLE_AGY_NATIVE="$SIZE_L_ROLE_AGY_NATIVE" \
     SIZE_L_ROLE_AGY_PASTE="$SIZE_L_ROLE_AGY_PASTE" SIZE_AGY_NATIVE_ROLES="$SIZE_AGY_NATIVE_ROLES" \
     SIZE_DELEGATE_ROLES="$SIZE_DELEGATE_ROLES" SIZE_L_REST_AGY="$SIZE_L_REST_AGY" \
+    SKILL_BLOCK_PY="$(skill_block_py)" \
     CORE_SPLIT="$(core_split "$1/rules/global.md" "$(agy_rest_dir)" 2>&1; echo "rc=$?")" \
     python3 -I - "$1" <<'PYEOF'
 import os, re, sys
 root = sys.argv[1]
 env = lambda k: os.environ[k]
+exec(env("SKILL_BLOCK_PY"))
 num = lambda k: int(env(k))
 budget = lambda limit: limit * 9 // 10          # floor(0.9 x L)
 E, E_LEAD = num("SIZE_E"), num("SIZE_E_LEAD")
@@ -884,8 +957,9 @@ cmd_render() {
     # Roles over agy's budget only are not shipped to agy (the check's "unavailable" lines)
     unavailable=$(printf '%s\n' "$verdict" | sed -n 's|^unavailable role roles/\([^ ]*\)\.md .*|\1|p' | tr '\n' ' ')
     tmp=$(mktemp -d "$AI_SANDBOX_ROOT/shared/.knowledge-render.XXXXXX") || return 1
-    if ! python3 -I - "$KNOWLEDGE_MAIN" "$tmp" "$KNOWLEDGE_ENV_BLOCK" "$KNOWLEDGE_ENV_LEAD_BLOCK" "$unavailable" <<'PYEOF'
+    if ! SKILL_BLOCK_PY="$(skill_block_py)" python3 -I - "$KNOWLEDGE_MAIN" "$tmp" "$KNOWLEDGE_ENV_BLOCK" "$KNOWLEDGE_ENV_LEAD_BLOCK" "$unavailable" <<'PYEOF'
 import os, re, shutil, stat, sys
+exec(os.environ["SKILL_BLOCK_PY"])
 main, out, env_block, env_lead_block, unavailable_agy = sys.argv[1:6]
 unavailable_agy = unavailable_agy.split()
 

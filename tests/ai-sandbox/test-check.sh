@@ -319,6 +319,7 @@ assert_eq "P41: GLOBAL.md still holds the whole core and the env block" "$(squee
 mkmain 1000; printf '# Rules\n\n- one\n- two\n' > "$main/rules/global.md"; rm -rf "$AI_KNOWLEDGE_RENDER/agy"; render
 assert_eq "P41e: a core that fits whole renders a head equal to GLOBAL.md and no rest file" "$(cmp -s "$agyhead" "$AI_KNOWLEDGE_RENDER/GLOBAL.md" && echo same)/$(ls "$AI_KNOWLEDGE_RENDER/agy/rest" 2>/dev/null | wc -l | tr -d ' ')/$(grep -c 'Rules continue' "$agyhead")" "same/0/0"
 assert_eq "P41f: one function splits and the check and the render are its two callers" "$(grep -c '^core_split() {' "$AIK")/$(grep -c -E '(\$\(|if ! )core_split "' "$AIK")" "1/2"
+assert_eq "O05: one source holds the skill block and the check and the render are its two callers" "$(grep -c '^skill_block_py() {' "$AIK")/$(grep -c -E 'SKILL_BLOCK_PY="\$\(skill_block_py\)"' "$AIK")" "1/2"
 # P43b/c: the host links
 mkmain 1000; mkcorefile "$main/rules/global.md" 300 150 190; mkdir -p "$HOME/.claude"; ln -sfn "$HOME/.gemini/GEMINI.md" "$HOME/.claude/CLAUDE.md"; render
 assert_eq "P43b: the host's GEMINI.md is the rendered head file" "$(readlink "$HOME/.gemini/GEMINI.md")" "$agyhead"
