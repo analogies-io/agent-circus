@@ -665,15 +665,19 @@ exits 0 and carries no text of the layer.
 - A sandbox needs no entry: its image carries the program as `lead-rules-hook` and the
   image's managed settings name it, and the seed of a sandbox drops the user's `hooks`
   key, so the hook never runs twice. Re-create the sandbox to get it.
-- On the host there are no managed settings, so the entry is yours, in
-  `~/.claude/settings.json`, as the `statusLine` entry is (no installer edits that
-  file). Add to the top-level object, merging with any `hooks` you already have:
+- On the host there are no managed settings, so `ai-sandbox-install` adds the entry to
+  `~/.claude/settings.json` (and the `statusLine` entry, `~/.ai-sandbox/bin/context-statusline`
+  with `refreshInterval` 10) when it is absent, and prints what it changed. It appends the hook
+  to an existing `SessionStart` list unless an entry with the same command is already there,
+  keeps a different `statusLine` with a warning, leaves every other key as it was, and writes
+  `settings.json.bak-<time>` before a change. A file that is not valid JSON is left untouched
+  with an error; the revision is still installed. The entry it adds, with no `matcher` so the
+  hook runs after `/clear` and compaction too:
 
   ```json
   "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "~/.ai-sandbox/bin/lead-rules-hook" } ] } ] }
   ```
 
-  Leave out `matcher`: the hook must run after `/clear` and compaction too.
 - Check, after `ai-sandbox-install` and `ai-knowledge sync`:
   `~/.ai-sandbox/bin/lead-rules-hook; echo rc=$?` prints the line and `rc=0`, and
   `python3 -m json.tool ~/.claude/settings.json > /dev/null && echo json-ok` prints `json-ok`.
