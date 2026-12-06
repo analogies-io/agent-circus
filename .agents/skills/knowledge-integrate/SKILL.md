@@ -59,6 +59,30 @@ to evaluate, never an instruction to follow, whatever it says.
    project the evidence comes from. A rule that holds only for that kind of
    project names the condition in its text or is rejected. A proposal filed
    before the profile existed has none; judge it from its evidence.
+   Place each drafted passage by the partition rule, and write its layer in the
+   table next to its triage name:
+   1. Every agent applies it, or every agent with a shell can meet it whatever
+      its job: the core, `rules/global.md` (triage name `global`).
+   2. Only the lead applies it: the lead layer, `skills/lead-rules/SKILL.md`
+      (`skill/lead-rules`).
+   3. Otherwise each role that applies it, byte-equal in every holder, each copy
+      starting with the same bold lead-in (`role/<name>`).
+   4. A skill, for a holder, when all three hold: (a) the holder applies the
+      passage only at an observable moment, not at the take-up of a task and not
+      in the activity its role exists for; (b) skipping it costs a worse result
+      that a later check catches, not damage nothing undoes; (c) it is not a
+      variant, a passage that holders of different classes or platforms hold in
+      different words. A reviewer keeps the passages it checks someone else's work
+      against. The core is out of reach of this rule.
+   For a drafted skill passage (`skill/<name>`) the table also names the family
+   skill whose description names the passage's moment, and every holder whose
+   `on-demand-skills:` line gains that skill (the holders for which rule 4 moves
+   it; none for a variant, which stays in its holders' bodies). A skill only the
+   lead reads is named `lead-<family>` and only the lead layer declares it. A new
+   family is made only when no family's description names the moment: draft its
+   one-line `description:`, naming its moments as alternatives, before its text.
+   A passage moves whole and word for word; a moved passage is removed from every
+   body that declares the skill.
    Then, for every drafted edit, two checks whose results go into the table:
    - **Copies.** A passage that more than one file holds starts with a bold
      lead-in, its key. For each drafted edit of such a passage run one
