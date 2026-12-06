@@ -804,6 +804,46 @@ if os.path.isfile(os.path.join(root, SEL)):
     for row in sorted(rows):
         if row not in names:
             breaches.append("breach selection %s row names no role file: %s" % (SEL, row)); status.append(1)
+    # reads-outside: the knowledge repository's file structure (rules/global.md, skills/lead-rules/SKILL.md,
+    # roles/*.md) and the rule texts' wording "the rule|rules|item|items <key>"; read by knowledge-integrate step 3
+    # through this check and by the render's refusal (PROJECT_MAP.md coupling register, "reference check").
+    # The reference check, in the same repositories as the selection check: a reference to a key (a top-level item's
+    # bold lead-in without its final full stop, or a ## / ### heading) that one of the files holds, and that neither
+    # the referring file nor the core holds, is a breach unless its clause says "where your role holds it". Keys are
+    # read on the raw text (a lead-in may wrap over lines), references on whitespace-collapsed text; the longest key
+    # wins and a key counts at a word boundary; the clause runs to the next ";", ". " or ")" after the key.
+    # It sees no reference to a key no file holds and no dependency through a defined term.
+    REF_FILES = ["rules/global.md", "skills/lead-rules/SKILL.md"] + ["roles/" + n + ".md" for n in names]
+    ref_text = {}
+    for rel in REF_FILES:
+        full = os.path.join(root, rel)
+        if os.path.isfile(full):
+            ref_text[rel] = open(full, encoding="utf-8", errors="replace").read()
+    def keys_of(text):
+        found = set()
+        for m in re.finditer(r"^- \*\*((?:(?!\n\n).)+?)\*\*", text, re.M | re.S):
+            found.add(re.sub(r"\s+", " ", m.group(1)).strip().rstrip("."))
+        for m in re.finditer(r"^#{2,3} +(.+?) *$", text, re.M):
+            found.add(re.sub(r"\s+", " ", m.group(1)).strip())
+        found.discard("")
+        return found
+    held = {rel: keys_of(t) for rel, t in ref_text.items()}
+    all_keys = sorted(set().union(*held.values()) if held else set(), key=len, reverse=True)
+    core_keys = held.get("rules/global.md", set())
+    ref_start = re.compile(r"\bthe (?:rules?|items?) ")
+    for rel in sorted(ref_text):
+        flat = re.sub(r"\s+", " ", ref_text[rel])
+        dangling = set()
+        for m in ref_start.finditer(flat):
+            rest = flat[m.end():]
+            key = next((k for k in all_keys if rest.startswith(k) and not re.match(r"\w", rest[len(k):len(k) + 1])), None)
+            if key is None or key in held[rel] or key in core_keys:
+                continue
+            clause = re.split(r";|\. |\)", rest[len(key):], 1)[0]
+            if "where your role holds it" not in clause:
+                dangling.add(key)
+        for key in sorted(dangling):
+            breaches.append('breach reference %s names "%s", held by neither the file nor rules/global.md' % (rel, key)); status.append(1)
 print("\n".join(breaches))
 sys.exit(1 if status else 0)
 PYEOF

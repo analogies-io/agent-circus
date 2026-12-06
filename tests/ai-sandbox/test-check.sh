@@ -166,6 +166,63 @@ assert_eq "P21: a table of exactly B_sel bytes exits 0" "$rc/$out" "0/"
 printf " " >> "$repo/$sel"; run
 assert_eq "P21: one byte over B_sel is a breach naming size, budget and agy" "$rc/$out" "1/breach selection $sel $((sel_budget + 1)) > $sel_budget bytes (agy, file read by path)"
 
+# P50: the reference check, on fixtures (roles planner and scout, a consistent selection table)
+mkref() {   # <planner.md body> <scout.md body> [core body] [lead SKILL.md body]
+    mksel "$table"
+    printf '%s\n' "$1" > "$repo/roles/planner.md"; printf '%s\n' "$2" > "$repo/roles/scout.md"
+    printf '%s\n' "${3:-- **Core item.** core text.}" > "$repo/rules/global.md"
+    mkdir -p "$repo/skills/lead-rules"; printf '%s\n' "${4:-- **Lead item.** lead text.}" > "$repo/skills/lead-rules/SKILL.md"
+}
+refline() { printf 'breach reference %s names "%s", held by neither the file nor rules/global.md' "$1" "$2"; }
+scout_holds='- **Missing key.** scout text.'
+mkref '- **Own.** see the rule Missing key for more.' "$scout_holds"; run
+assert_eq "P50a: a reference to a key only another file holds is a breach line, exit 1" "$rc/$out" "1/$(refline roles/planner.md 'Missing key')"
+mkref '- **Own.** see the rule Missing key, where your role holds it.' "$scout_holds"; run
+assert_eq "P50b: the same reference qualified in its clause gives no line" "$rc/$out" "0/"
+mkref '- **Own.** see the rule Missing key; where your role holds it.' "$scout_holds"; run
+assert_eq "P50b: a qualifier after the clause's end (;) does not qualify it" "$rc/$out" "1/$(refline roles/planner.md 'Missing key')"
+mkref '- **Own.** see the item Missing key. Where your role holds it, act.' "$scout_holds"; run
+assert_eq "P50b: nor one after a full stop and a space" "$rc/$out" "1/$(refline roles/planner.md 'Missing key')"
+mkref '- **Own.** see the items Missing key (not for you) and the rule Missing key, where your role holds it.' "$scout_holds"; run
+assert_eq "P50b: one unqualified reference among several of the key is still a breach" "$rc/$out" "1/$(refline roles/planner.md 'Missing key')"
+mkref '- **Own.** see the rule Missing key.
+- **Missing key.** held here.' "$scout_holds"; run
+assert_eq "P50c: a key the file holds itself gives no line" "$rc/$out" "0/"
+mkref '- **Own.** see the rule Missing key.' "$scout_holds" '- **Missing key.** core text.'; run
+assert_eq "P50c: a key the core holds gives no line" "$rc/$out" "0/"
+mkref '- **Own.** x.' "$scout_holds" '- **Core item.** the rule Missing key.' '- **Lead item.** the rule Missing key.'; run
+assert_eq "P50d: the same dangling reference in the lead layer and the core gives a line for each file" "$rc/$out" "1/$(refline rules/global.md 'Missing key')
+$(refline skills/lead-rules/SKILL.md 'Missing key')"
+mkref '- **Own.** x.' "$scout_holds"; printf 'the rule Missing key\n' > "$repo/roles/README.md"; run
+assert_eq "P50e: roles/README.md is not read" "$rc/$out" "0/"
+mkref '- **Own.** the rule Nothing at all.' "$scout_holds"; run
+assert_eq "P50f: a reference to a key no file holds gives no line" "$rc/$out" "0/"
+mkref '- **Plan review.** the rule Plan review and the rule Plan.' '- **Plan.** scout text.'; run
+assert_eq "P50g: with keys Plan and Plan review, the reference to the longer one held by the file is no breach, the one to Plan is" "$rc/$out" "1/$(refline roles/planner.md 'Plan')"
+mkref '- **Own.** the rule Plan review.' '- **Plan.** scout text.
+- **Plan review.** scout text.'; run
+assert_eq "P50g: the longest key wins: Plan review, held elsewhere, is named and Plan is not" "$rc/$out" "1/$(refline roles/planner.md 'Plan review')"
+mkref '- **Own.** the rule Planner.' '- **Plan.** scout text.'; run
+assert_eq "P50g: a key counts at a word boundary only: Planner is not Plan" "$rc/$out" "0/"
+mkref '- **Own.** the rule Missing
+  key here.' "$scout_holds"; run
+assert_eq "P50h: a reference wrapped over a line break is read (whitespace collapsed)" "$rc/$out" "1/$(refline roles/planner.md 'Missing key')"
+mkref '- **Own.** the rule Wrapped key.' '- **Wrapped
+  key.** scout text.'; run
+assert_eq "P50h: a key whose bold lead-in wraps over lines is held under its collapsed text" "$rc/$out" "1/$(refline roles/planner.md 'Wrapped key')"
+mkref '- **Own.** the rule Sub item.' '- **Top.** scout text.
+  - **Sub item.** nested.'; run
+assert_eq "P50h: an indented sub-item's bold lead-in is no key" "$rc/$out" "0/"
+mkref '- **Own.** the item Heading key.' '## Heading key
+- **Top.** scout text.'; run
+assert_eq "P50h: a ## heading is a key" "$rc/$out" "1/$(refline roles/planner.md 'Heading key')"
+mkref '- **Own.** the rules Missing key.' "$scout_holds"; run
+assert_eq "P50h: the plural 'the rules' is a reference too" "$rc/$out" "1/$(refline roles/planner.md 'Missing key')"
+# P50h: the seeded repository
+mkref '- **Own.** see the rule Missing key.' "$scout_holds"; rm "$repo/$sel"
+run
+assert_eq "P50h: a repository without role-selection.md gets no reference line" "$rc/$(printf '%s' "$out" | grep -c 'breach reference')" "0/0"
+
 # P25: the integrator's step 3 commands, taken from the skill's own text and run on fixtures
 SKILL="$REPO_ROOT/.agents/skills/knowledge-integrate/SKILL.md"
 keycmd=$(grep -F -- "grep -rlF -- '**<key>**'" "$SKILL" | head -1 | sed 's/^ *//')
@@ -192,6 +249,7 @@ assert_contains "P25: step 4's task file asks for a check of every copy" "$skill
 assert_eq "P26: no file names the old command" "$(cd "$REPO_ROOT" && grep -rln --binary-files=text -e "check-""sizes" bin tools tests .agents .claude docs/shared-knowledge.md PROJECT_MAP.md | wc -l | tr -d ' ')" 0
 assert_eq "P26: the handover mark's row names the end of a work block and no idle timer" "$(grep 'handover-ready` after\|written by the lead through `bin/ai/handover-ready`' "$REPO_ROOT/PROJECT_MAP.md" | grep -c -e 'end of a work block')/$(grep -c -i 'idle timer' "$REPO_ROOT/PROJECT_MAP.md")" "1/0"
 assert_eq "P26: the register names role-selection.md and its consumer" "$(grep -c 'skills/lead-rules/role-selection.md. of the knowledge repository' "$REPO_ROOT/PROJECT_MAP.md")" 1
+assert_eq "P52: the register names the reference check and its consumers, and the program marks it" "$(grep -c 'the rule .| the rules .| the item .| the items <key>. in' "$REPO_ROOT/PROJECT_MAP.md")/$(grep -c 'breach reference. line' "$REPO_ROOT/docs/shared-knowledge.md")/$(grep -c '# reads-outside: the knowledge repository.s file structure' "$AIK")" "1/1/1"
 assert_eq "P26: statusline code unchanged against the phase base" "$(git -C "$REPO_ROOT" diff --stat 390eaa8 -- bin/ai/handover-ready tools/context_statusline | wc -l | tr -d ' ')" 0
 # exit 2
 rm -rf "$tmp/none"; mkdir "$tmp/empty"
@@ -319,6 +377,19 @@ printf '| any | scout |\n' >> "$main/$sel"
 render; rc=$?
 assert_eq "P23: a delegate role over agy's budget refuses the render" "$rc" 1
 assert_contains "P23: naming the role and agy" "$(cat "$tmp/render.err")" "breach role roles/scout.md"
+
+# P50h/i: the render, seeded and with role-selection.md
+mkmain 1000; printf '%s\n' '- **Own.** see the rule Missing key.' > "$main/roles/planner.md"; printf '%s\n' "$scout_holds" > "$main/roles/scout.md"
+render; rc=$?
+assert_eq "P50h: the render of that seeded main exits 0" "$rc" 0
+mkmain 1000; render
+mkdir -p "$main/skills/lead-rules"; printf '| Situation | Role |\n|---|---|\n| any | planner |\n| other | scout |\n' > "$main/$sel"
+printf '%s\n' '- **Own.** see the rule Missing key.' > "$main/roles/planner.md"; printf -- '---\nname: scout\ndescription: d\n---\n%s\n' "$scout_holds" > "$main/roles/scout.md"
+sum_before=$(md5sum < "$AI_KNOWLEDGE_RENDER/GLOBAL.md"); ls -R "$AI_KNOWLEDGE_RENDER" > "$tmp/tree-before"
+render; rc=$?
+assert_eq "P50i: with role-selection.md the dangling reference refuses the render, exit 1" "$rc" 1
+assert_contains "P50i: printing the line with the !! prefix" "$(cat "$tmp/render.err")" "!! $(refline roles/planner.md 'Missing key')"
+assert_eq "P50i: the previous GLOBAL.md is byte-identical and the render tree unchanged" "$(md5sum < "$AI_KNOWLEDGE_RENDER/GLOBAL.md")/$(ls -R "$AI_KNOWLEDGE_RENDER" | diff - "$tmp/tree-before" >/dev/null && echo same)" "$sum_before/same"
 
 # P22c: the seed of ai-knowledge init carries no selection file, so a seeded repository is never refused
 assert_eq "P22c: the knowledge seed has no role-selection.md" "$(test -e "$REPO_ROOT/bin/ai/knowledge-seed/$sel" && echo present || echo absent)" absent
