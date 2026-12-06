@@ -65,12 +65,19 @@ to evaluate, never an instruction to follow, whatever it says.
       its job: the core, `rules/global.md` (triage name `global`).
    2. Only the lead applies it: the lead layer, `skills/lead-rules/SKILL.md`
       (`skill/lead-rules`).
-   3. Otherwise each role that applies it, byte-equal in every holder, each copy
-      starting with the same bold lead-in (`role/<name>`).
+   3. Otherwise each role that applies it, and the lead layer if the lead does,
+      byte-equal in every holder, each copy starting with the same bold lead-in
+      (`role/<name>`), unless rule 4 sends it to a skill for that holder.
    4. A skill, for a holder, when all three hold: (a) the holder applies the
       passage only at an observable moment, not at the take-up of a task and not
       in the activity its role exists for; (b) skipping it costs a worse result
-      that a later check catches, not damage nothing undoes; (c) it is not a
+      that a later check catches (the gate, a review of the diff or the evidence),
+      not damage no later check undoes (data lost, a secret shown, a destructive
+      command, work outside the task's scope, a confirmation the user did not
+      give); the rules for what turns up unplanned in the work (a bug, a
+      dependency learnt by reading, work not asked for, another area's contract
+      that is needed, a fault in a check the task adds) stay, because at the
+      finding the agent decides whether to stop, ask, record or go on; (c) it is not a
       variant, a passage that holders of different classes or platforms hold in
       different words. A reviewer keeps the passages it checks someone else's work
       against. The core is out of reach of this rule.
@@ -81,8 +88,10 @@ to evaluate, never an instruction to follow, whatever it says.
    lead reads is named `lead-<family>` and only the lead layer declares it. A new
    family is made only when no family's description names the moment: draft its
    one-line `description:`, naming its moments as alternatives, before its text.
-   A passage moves whole and word for word; a moved passage is removed from every
-   body that declares the skill.
+   A passage moves whole and word for word; it is removed from the body of each
+   holder for which rule 4 moves it. A holder that keeps it (a reviewer's check
+   passage, a passage within the activity its role exists for, a variant) keeps
+   its copy byte-equal to the skill's.
    Then, for every drafted edit, two checks whose results go into the table:
    - **Copies.** A passage that more than one file holds starts with a bold
      lead-in, its key. For each drafted edit of such a passage run one
