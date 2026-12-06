@@ -523,5 +523,13 @@ done
 mkskref '' '- **A item.** a text.' '' '- **B item.** b text.' '- **Skill item.** x.'; printf -- '---\nname: lead-rules\ndescription: l\non-demand-skills: lead-ghost\n---\nbody\n' > "$repo/skills/lead-rules/SKILL.md"; run
 assert_eq "M1 the lead layer's declaration of a missing skill: a line naming it" "$rc/$(printf '%s\n' "$out" | grep -c '^breach declaration skills/lead-rules/SKILL.md: .*lead-ghost')" "1/1"
 
+# L4 (phase review): a seeded repository (no role-selection.md) skips the check's refusal, so the render's own
+# ValueError branches are the only guard against a traceback
+mkskref "on-demand-skills: ghostskill" '- **A item.** a text.' '' '- **B item.** b text.' '- **Skill item.** x.'; rm -f "$repo/$sel"
+rm -rf "$main"; mkdir -p "$(dirname "$main")"; cp -r "$repo" "$main"; render; rrc=$?
+assert_eq "L4 seeded: a role declaring a missing skill: the render exits 1" "$rrc" 1
+assert_contains "L4 seeded: the refusal names the role and the skill" "$(cat "$tmp/render.err")" "refused: roles/a.md declares a skill wrongly"
+assert_eq "L4 seeded: no traceback on standard error" "$(grep -c Traceback "$tmp/render.err")" 0
+
 rm -rf "$tmp"
 finish
