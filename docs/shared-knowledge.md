@@ -616,6 +616,34 @@ prints.
 | Integrator sandbox | read-only | commit on `main`; close proposals with an ours-merge, reports with a tombstone | none |
 | Host | writes the render, the origin and the status file | fetch, fast-forward, read the clone through a confined container, scope check, push (`main` only after the user's yes at a terminal), archive of a closed report, leased deletion of closed branches and reports; never git in the clone | all |
 
+## The session-start hook for the lead layer
+
+The lead layer is the skill `lead-rules` (`~/.agents/skills/lead-rules/`, written by the
+render). A Claude Code lead session is told to load it by a `SessionStart` hook, which
+fires at every start source (`startup`, `resume`, `clear`, `compact`, `fork`). The program
+is `bin/ai/lead-rules-hook`: when `~/.agents/skills/lead-rules/SKILL.md` is a readable
+file it prints one line telling the session to load the skill by name, otherwise nothing
+(a host with no knowledge repository is not sent after a skill that does not exist); it
+exits 0 and carries no text of the layer.
+
+- A sandbox needs no entry: its image carries the program as `lead-rules-hook` and the
+  image's managed settings name it, and the seed of a sandbox drops the user's `hooks`
+  key, so the hook never runs twice. Re-create the sandbox to get it.
+- On the host there are no managed settings, so the entry is yours, in
+  `~/.claude/settings.json`, as the `statusLine` entry is (no installer edits that
+  file). Add to the top-level object, merging with any `hooks` you already have:
+
+  ```json
+  "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "~/.ai-sandbox/bin/lead-rules-hook" } ] } ] }
+  ```
+
+  Leave out `matcher`: the hook must run after `/clear` and compaction too.
+- Check, after `ai-sandbox-install` and `ai-knowledge sync`:
+  `~/.ai-sandbox/bin/lead-rules-hook; echo rc=$?` prints the line and `rc=0`, and
+  `python3 -m json.tool ~/.claude/settings.json > /dev/null && echo json-ok` prints `json-ok`.
+  In a session, after `/clear`, ask it to quote the session-start instruction that names
+  `lead-rules`: it quotes the hook's line.
+
 ## Known limits
 
 - Codex and Gemini CLI are not installed on the host, so their role renders follow

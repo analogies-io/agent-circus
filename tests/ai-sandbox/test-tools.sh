@@ -96,6 +96,13 @@ assert_eq "managed settings run context-statusline as the status line" \
     'context-statusline'
 assert_contains "context-statusline is installed in the image" "$df" 'COPY context-statusline /usr/local/bin/context-statusline'
 assert_file     "context-statusline is in the build context"   "$build/context-statusline"
+# The lead hook (P27): one SessionStart entry, no matcher, beside the status line.
+assert_eq "managed settings run lead-rules-hook at session start, with no matcher" \
+    "$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["hooks"]["SessionStart"]; h=e[0]["hooks"][0]; print(len(e), len(e[0]["hooks"]), "matcher" in e[0], "matcher" in h, h["type"], h["command"])' "$build/claude-managed-settings.json" 2>&1)" \
+    '1 1 False False command lead-rules-hook'
+assert_contains "lead-rules-hook is installed in the image" "$df" 'COPY lead-rules-hook /usr/local/bin/lead-rules-hook'
+assert_contains "lead-rules-hook is made executable (in the chmod list)" "$df" '                /usr/local/bin/lead-rules-hook \'
+assert_file     "lead-rules-hook is in the build context"   "$build/lead-rules-hook"
 assert_contains "corepack shims are enabled"             "$df" 'corepack enable'
 assert_contains "pnpm and yarn are pre-warmed"           "$df" 'corepack prepare pnpm@latest yarn@stable --activate'
 assert_contains "corepack cache is shared, not root's"   "$df" 'COREPACK_HOME=/usr/local/share/corepack'

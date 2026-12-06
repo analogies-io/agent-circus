@@ -71,6 +71,11 @@ mkdir -p "$t/ctx"; cp "$REPO_ROOT/bin/ai/context-statusline" "$t/ctx/"
 printf '%s\n' "$t" > "$stamped/.ai-sandbox/x-agent/project-path"
 rc=$(cd "$t/ctx" && env -u AI_SANDBOX_ROOT HOME="$stamped" bash "$t/ctx/context-statusline" </dev/null >/dev/null 2>&1; echo $?)
 assert_ne "context-statusline with no lib beside it does not refuse" "$rc" 3
+# The same for the hook: the image's copy prints its line under a stamped HOME that holds the skill.
+cp "$REPO_ROOT/bin/ai/lead-rules-hook" "$t/ctx/"; mkdir -p "$stamped/.agents/skills/lead-rules"; : > "$stamped/.agents/skills/lead-rules/SKILL.md"
+out=$(cd "$t/ctx" && env -u AI_SANDBOX_ROOT HOME="$stamped" bash "$t/ctx/lead-rules-hook" </dev/null 2>/dev/null; echo "rc=$?")
+assert_contains "lead-rules-hook with no lib beside it does not refuse and prints its line" "$out" "lead-rules"
+assert_contains "and exits 0" "$out" "rc=0"
 
 # update-antigravity-ide.sh through sudo: HOME is root's, SUDO_USER names the invoking user,
 # whose home the user lookup gives. A stub getent on PATH serves the lookup.

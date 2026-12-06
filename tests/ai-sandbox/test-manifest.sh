@@ -132,6 +132,7 @@ bin/ai/ai-sandbox-stop
 bin/ai/ai-knowledge
 bin/ai/context-statusline
 bin/ai/handover-ready
+bin/ai/lead-rules-hook
 bin/ai/update-antigravity-ide.sh
 tests/ai-sandbox/run-tests.sh
 verify-ai-sandbox-on-host.sh'

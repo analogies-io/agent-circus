@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Claude Code SessionStart hook (no matcher: every start source, /clear and compaction
+# included): when the lead layer's skill is installed, one line telling the session to
+# load it; otherwise nothing, so a host without a knowledge repository is told to load a
+# skill that does not exist. The one definition of the line; carries no text of the layer.
+# The session JSON on stdin is not read. Exit: 0 always; 3 only the refusal below.
+set -uo pipefail
+
+self=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+# The refusal needs the lib beside this script; the image's copy has none.
+if [ -f "$self/ai-sandbox-lib.sh" ]; then
+    . "$self/ai-sandbox-lib.sh"
+    ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
+fi
+
+# reads-outside: the skill file the render's wire_host (bin/ai/ai-knowledge) writes to ~/.agents/skills/lead-rules/
+skill="${HOME:-/nonexistent}/.agents/skills/lead-rules/SKILL.md"
+if [ -f "$skill" ] && [ -r "$skill" ]; then
+    # reads-outside: Claude Code's SessionStart reader adds this stdout to the session's context; at most 400 bytes
+    echo "Session start: before your first action, load the skill lead-rules by name; it holds the lead session's rules (invoke the skill, do not rely on memory)."
+fi
+exit 0
