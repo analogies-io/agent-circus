@@ -610,9 +610,18 @@ passages = merged
 # with that heading, joined to its first item): in the core that is the permissions, secrets and
 # destructive-git rules, which must not land only in a rest file. If it does not fit, the head is over
 # budget and the check says so. A core with no "##" heading must hold its first passage.
+# The section's heading is among the passage's leading heading lines: a title with no text of its own is
+# joined in front of it.
+def opens_section(p):
+    for l in p.splitlines():
+        if l.startswith("## "):
+            return True
+        if l.strip() and not HEADING.match(l):
+            return False
+    return False
 required = 1
 for k, p in enumerate(passages):
-    if p.startswith("## "):
+    if opens_section(p):
         required = k + 1
         break
 

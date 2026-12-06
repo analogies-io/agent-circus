@@ -105,6 +105,10 @@ mkrepo 1000 0 planner 1000
 assert_eq "P28a: a preamble that fits but not with the first item of section 1 is a head-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md [0-9]+ > 9100 bytes \(agy, head file\)$')" "1/1/1"
 { printf '# Rules\n\n'; bytes 7000; printf '\n\n## 1. Permissions\n\n- **first.** '; bytes 1000; printf '\n'; for i in 1 2 3 4 5; do printf -- '- **later %s.** ' "$i"; bytes 500; printf '\n'; done; } > "$repo/rules/global.md"; run
 assert_eq "P28a: the same core with a smaller preamble passes, section 1's first item in the head" "$rc/$out" "0/"
+# a title with no preamble text joins section 1's heading: the forced part ends at section 1's first item, not section 2's
+{ printf '# Rules\n\n## 1. Permissions\n\n- **first.** '; bytes 100; printf '\n'; for i in 1 2 3 4 5 6 7 8; do printf -- '- **later %s.** ' "$i"; bytes 1000; printf '\n'; done
+  printf '\n## 2. Next\n\n- **big.** '; bytes 9000; printf '\n'; } > "$repo/rules/global.md"; run
+assert_eq "P28a: with no preamble text, section 2's first item is not forced into the head" "$rc/$out" "0/"
 # M1: a core that cannot be split is reported, not passed
 mkrepo 1000 0 planner 1000; { bytes 20000; printf '\377\n'; } > "$repo/rules/global.md"; run
 assert_eq "P28: a core that is no UTF-8 is a breach naming that it cannot be split for agy" "$rc/$(printf '%s' "$out" | grep -c '^breach core rules/global.md cannot be split for agy')" "1/1"
