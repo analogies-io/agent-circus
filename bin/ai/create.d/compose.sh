@@ -41,6 +41,8 @@ DISPLAY_NUM="$NESTED_DISPLAY_NUM" \
 CPUSET="$CPUSET" \
 MEM_GB="$MEMORY_GB" \
 LOGINS_MODE="$LOGINS_MODE" \
+LANGUAGE_KEY="$LANGUAGE_VAR" \
+USER_LANGUAGE="$USER_LANGUAGE" \
 KNOWLEDGE_STAMP="$AI_SANDBOX_KNOWLEDGE_STAMP" \
 python3 -I - "$ENV_FILE" <<'PYEOF'
 import os, sys
@@ -73,6 +75,8 @@ managed = {
     # stamp and every caches function is a no-op for it (I8).
     "SANDBOX_BUILD_CACHES": "1",
 }
+# The language is the one managed key written even when empty: the empty value is the remembered "no language".
+managed[os.environ["LANGUAGE_KEY"]] = os.environ.get("USER_LANGUAGE", "")
 MARKER = "# Managed by create-ai-sandbox.sh"
 kept = [
     line for line in open(path, encoding="utf-8").read().splitlines()
@@ -81,7 +85,7 @@ kept = [
 while kept and not kept[-1].strip():
     kept.pop()
 lines = kept + ["", MARKER] + [
-    f"{k}={v}" for k, v in managed.items() if v != ""
+    f"{k}={v}" for k, v in managed.items() if v != "" or k == os.environ["LANGUAGE_KEY"]
 ]
 open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PYEOF
@@ -218,15 +222,28 @@ cat <<COMPOSE_STATUS
 COMPOSE_STATUS
 
 if [ "$KNOWLEDGE" = "yes" ]; then
+# agy loads the render's head file (the core cut to its budget, the rest read by path from ~/.agents/knowledge-core,
+# which the agent-skills mount below already carries); a render from before the head file existed has none, and
+# Docker would create a directory in its place, so that render falls back to today's delivery of GLOBAL.md.
+AGY_HEAD="${SHARED_DIR}/knowledge/agy/GEMINI.md"
+if [ ! -f "$AGY_HEAD" ]; then
+    AGY_HEAD="${SHARED_DIR}/knowledge/GLOBAL.md"
+    warn "The knowledge render has no agy head file yet: agy in this sandbox loads the whole core until it is re-created after 'ai-knowledge render'."
+fi
+# reads-outside: agy in the sandbox reads its skills at ~/.gemini/config/skills, the read-only mount below
+# (PROJECT_MAP.md coupling register, "agy's skills").
 cat <<COMPOSE_KNOWLEDGE
       # Shared knowledge: the rendered main branch of the knowledge repository,
       # read-only, at every path the tools read global rules and roles from.
-      - "${SHARED_DIR}/knowledge/GLOBAL.md:${CONTAINER_HOME}/.gemini/GEMINI.md:ro"
+      - "${AGY_HEAD}:${CONTAINER_HOME}/.gemini/GEMINI.md:ro"
       - "${SHARED_DIR}/knowledge/GLOBAL.md:${CONTAINER_HOME}/.claude/CLAUDE.md:ro"
       - "${SHARED_DIR}/knowledge/GLOBAL.md:${CONTAINER_HOME}/.codex/AGENTS.md:ro"
       - "${SHARED_DIR}/knowledge/claude/agents:${CONTAINER_HOME}/.claude/agents:ro"
       - "${SHARED_DIR}/knowledge/gemini/agents:${CONTAINER_HOME}/.gemini/agents:ro"
       - "${SHARED_DIR}/knowledge/codex/agents:${CONTAINER_HOME}/.codex/agents:ro"
+      # agy's skills: the render's own copy, which only the host's render writes. It hides whatever the
+      # sandbox keeps at that path while it stands (warned about below); prepare_targets made the target.
+      - "${SHARED_DIR}/knowledge/skills:${CONTAINER_HOME}/.gemini/config/skills:ro"
       # This sandbox's own clone of the knowledge repository, read-write, on its
       # proposals branch (main for the integrator). It holds no credentials: it
       # fetches only from the read-only origin below (sandbox-knowledge-sync) and
@@ -236,6 +253,17 @@ cat <<COMPOSE_KNOWLEDGE
       # The origin that clone fetches from: bare, written by the host only.
       - "$(ai_sandbox_origin_dir "$SANDBOX_DIR"):${AI_SANDBOX_ORIGIN_MOUNT}:ro"
 COMPOSE_KNOWLEDGE
+# The mount above hides this sandbox's own skill directories at that path; nothing is deleted.
+_hidden=""
+for _d in "$SANDBOX_DIR"/.gemini/config/skills/*; do
+    # a linked skill directory (a dangling link too) is hidden as well
+    [ -d "$_d" ] || [ -L "$_d" ] || continue
+    _hidden="$_hidden $_d"
+done
+if [ -n "$_hidden" ]; then
+    warn "The knowledge skills mount (read-only, ${CONTAINER_HOME}/.gemini/config/skills) hides this sandbox's own skill directories while it stands; they are hidden, not deleted:$_hidden"
+fi
+unset _d _hidden
 else
 cat <<COMPOSE_BRAIN
       # The shared brain: one file, read by Antigravity as GEMINI.md and by
@@ -249,7 +277,8 @@ cat <<COMPOSE_VOLS
       # Antigravity's brain and conversations are this sandbox's own (I1: no sandbox reads another
       # project's conversations). ~/.gemini/config is deliberately NOT bound either: it holds
       # mcp_config.json and plugins/, which the host's Antigravity executes, so it is seeded per
-      # sandbox instead.
+      # sandbox instead. The one exception is the read-only skills mount at config/skills (shared rules only)
+      # above: no sandbox-writable path under it, so nothing the host executes can be planted.
       - "${SANDBOX_DIR}/antigravity-brain:${CONTAINER_HOME}/.gemini/antigravity/brain"
       - "${SANDBOX_DIR}/antigravity-conversations:${CONTAINER_HOME}/.gemini/antigravity/conversations"
       - "${SANDBOX_DIR}/antigravity-ide-brain:${CONTAINER_HOME}/.gemini/antigravity-ide/brain"

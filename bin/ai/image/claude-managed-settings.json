@@ -1,6 +1,7 @@
 {
   "permissions": { "allow": ["Bash(agy -p *)", "Bash(agy models)", "Bash(ai-delegate *)"] },
   "statusLine": { "type": "command", "command": "context-statusline", "refreshInterval": 10 },
+  "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "lead-rules-hook" } ] } ] },
   "autoMode": {
     "allow": [
       "$defaults",

@@ -398,5 +398,27 @@ assert_contains "--help names the codex mode keys"   "$help_out" 'approval_polic
 assert_eq       "-h is --help"               "$("$DELEGATE" -h 2>&1)" "$help_out"
 assert_eq       "a bad call prints the usage line naming --runtime agy|codex" "$("$DELEGATE" --bogus 2>&1 >/dev/null | grep -c -- '--runtime agy|codex')" '1'
 
+# --- O04: a role rendered by the real render, declaring a skill, reaches both runtimes with the block
+# and without the key; ai-delegate itself is unchanged. The render runs under its own HOME so that the
+# links it makes on a host do not touch this test's fake home.
+rh="$tmp/renderhome"; rmain="$rh/.ai-sandbox/knowledge/main"; mkdir -p "$rmain/rules" "$rmain/roles" "$rmain/skills/fam"
+printf '# Rules\n' > "$rmain/rules/global.md"
+printf -- '---\nname: scout\ndescription: x\non-demand-skills: fam\n---\nDECLARING-ROLE-BODY\n' > "$rmain/roles/scout.md"
+printf -- '---\nname: fam\ndescription: about to X, or Y.\n---\n# Fam\n' > "$rmain/skills/fam/SKILL.md"
+( HOME="$rh" AI_SANDBOX_ROOT="$rh/.ai-sandbox" bash "$REPO_ROOT/bin/ai/ai-knowledge" render >"$tmp/render-out" 2>&1 ); rc=$?
+assert_eq       "O04: the fixture renders" "$rc" '0'
+rr="$rh/.ai-sandbox/shared/knowledge"
+cp "$rr/gemini/agents/scout.md" "$HOME/.gemini/agents/scout.md"; cp "$rr/codex/agents/scout.toml" "$HOME/.codex/agents/scout.toml"
+"$DELEGATE" scout "$tmp/task.md" >"$tmp/o" 2>"$tmp/e"; rc=$?
+assert_eq       "O04: agy run with the declaring role exits 0" "$rc" '0'
+assert_contains "O04: the agy prompt carries the block" "$(cat "$tmp/prompt")" '## Skills you can load'
+assert_contains "O04: the agy prompt names the skill path" "$(cat "$tmp/prompt")" 'Path: `~/.agents/skills/fam/SKILL.md`'
+assert_eq       "O04: the agy prompt has no declaration key" "$(grep -c 'on-demand-skills' "$tmp/prompt")" '0'
+"$DELEGATE" scout "$tmp/task.md" --runtime codex >"$tmp/o" 2>"$tmp/e"; rc=$?
+assert_eq       "O04: codex run with the declaring role exits 0" "$rc" '0'
+di=$(argv_get '[x for x in a if x.startswith("developer_instructions=")][0]')
+assert_contains "O04: codex developer_instructions carries the block" "$di" '## Skills you can load'
+assert_eq       "O04: codex developer_instructions has no declaration key" "$(printf '%s' "$di" | grep -c 'on-demand-skills')" '0'
+
 cd /; rm -rf "$tmp"
 finish

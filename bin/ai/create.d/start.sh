@@ -54,7 +54,7 @@ docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d
 exec {CACHES_LOCK_FD}>&-
 
 if [ "$KNOWLEDGE" = "yes" ]; then
-    BRAIN_SUMMARY="$AI_KNOWLEDGE_RENDER/GLOBAL.md  (rendered from the knowledge repository; ~/knowledge is this sandbox's clone)"
+    BRAIN_SUMMARY="$AI_KNOWLEDGE_RENDER/GLOBAL.md  (Claude Code, codex; agy: $AI_KNOWLEDGE_RENDER/agy/GEMINI.md, the head, with the rest read by path; rendered from the knowledge repository; ~/knowledge is this sandbox's clone)"
 else
     BRAIN_SUMMARY="~/.gemini/GEMINI.md  (~/.claude/CLAUDE.md is a symlink to it)"
 fi

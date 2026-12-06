@@ -178,6 +178,12 @@ integrator sandbox receives it.
 "
 fi
 
+LANGUAGE_NOTE=""
+if [ -n "$USER_LANGUAGE" ]; then
+    LANGUAGE_NOTE="- The user's language is ${USER_LANGUAGE} (from the host locale or create-ai-sandbox.sh --language).
+"
+fi
+
 LEAD_TTL_NOTE="- The subagent prompt-cache TTL is already one hour here, set by the
   environment variable CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL, which overrides
   settings.json. Do not set it again.
@@ -225,7 +231,7 @@ Environment notes:
   exception: writes to them are discarded at every start.
 - Only explicitly passed-through serial ports are visible under /dev. No other
   host USB device is reachable: /dev/bus/usb is not mounted.
-
+${LANGUAGE_NOTE}
 Double-check what you are doing, and whether it addresses the request, before acting.
 ${MARKER_END}"
 

@@ -116,6 +116,10 @@ HOST_USER="${USER:-$(id -un)}"
 HOST_NAME_VAR=AI_SANDBOX_HOST_NAME
 HOST_NAME_VALUE=$( { hostname 2>/dev/null || cat "${HOST_ETC_DIR:-/etc}/hostname" 2>/dev/null || true; } | head -n 1 | tr -cd 'A-Za-z0-9._-')
 [ -n "$HOST_NAME_VALUE" ] || HOST_NAME_VALUE=unknown
+# The user's language is remembered per sandbox under this key of .env, which the compose file
+# passes whole to the container (env_file); the agents read it in the environment block, not by name.
+# An empty value is the remembered choice of no language.
+LANGUAGE_VAR=SANDBOX_LANGUAGE
 # Matching the host home keeps absolute paths valid on both sides of the
 # mount, which is what makes logs and path-keyed tool state line up.
 CONTAINER_HOME="$HOME"

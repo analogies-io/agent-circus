@@ -47,6 +47,70 @@ for bad in 0 '' 6g; do
     assert_contains "--memory=$bad is explained" "$(cat "$tmp/bad")" "Invalid --memory=$bad: a whole number of GB"
 done
 
+# The user's language: the host's locale unless --language says otherwise, remembered per sandbox.
+# SANDBOX_LANGUAGE is recorded in .env (an empty value is the remembered "no language"); the three
+# locale variables are set explicitly so the test does not depend on the machine's own.
+lang_proj() { local d="$tmp/work/$1"; mkdir -p "$d"; printf '%s' "$d"; }
+lang_env() { cat "$AI_SANDBOX_ROOT/$(ai_sandbox_project_id "$1")-agent/.env"; }
+lang_run() {   # <project> <LC_ALL> <LC_MESSAGES> <LANG> [create options]
+    local p="$1" a="$2" m="$3" l="$4"; shift 4
+    LC_ALL="$a" LC_MESSAGES="$m" LANG="$l" bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start "$@" "$p" >"$tmp/out" 2>&1 || true
+}
+p=$(lang_proj l1); lang_run "$p" de_DE.UTF-8 '' pl_PL.UTF-8
+assert_contains "LC_ALL beats LANG, the encoding is stripped" "$(lang_env "$p")" 'SANDBOX_LANGUAGE=de_DE'
+p=$(lang_proj l2); lang_run "$p" '' '' en_US.UTF-8@euro
+assert_contains "LANG alone, encoding and modifier stripped" "$(lang_env "$p")" 'SANDBOX_LANGUAGE=en_US'
+p=$(lang_proj l3); lang_run "$p" '' fr_FR.UTF-8 pl_PL.UTF-8
+assert_contains "LC_MESSAGES beats LANG" "$(lang_env "$p")" 'SANDBOX_LANGUAGE=fr_FR'
+p=$(lang_proj l4); lang_run "$p" C '' pl_PL.UTF-8
+assert_eq "LC_ALL=C gives no language, LANG is not consulted" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=.\+')/$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '0/1'
+p=$(lang_proj l5); lang_run "$p" '' '' POSIX
+assert_eq "LANG=POSIX gives no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+p=$(lang_proj l6); lang_run "$p" '' '' C.UTF-8
+assert_eq "LANG=C.UTF-8 gives no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+p=$(lang_proj l7); lang_run "$p" '' '' ''
+assert_eq "no locale variable gives no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+# remembered: the host's locale at first creation stays, until an option changes it
+p=$(lang_proj l8); lang_run "$p" '' '' pl_PL.UTF-8
+lang_run "$p" '' '' en_US.UTF-8
+assert_contains "the first derived value is remembered" "$(lang_env "$p")" 'SANDBOX_LANGUAGE=pl_PL'
+lang_run "$p" '' '' en_US.UTF-8 --language=de-DE
+assert_contains "--language overrides the remembered value" "$(lang_env "$p")" 'SANDBOX_LANGUAGE=de-DE'
+lang_run "$p" '' '' pl_PL.UTF-8
+assert_contains "the option's value is remembered from then on" "$(lang_env "$p")" 'SANDBOX_LANGUAGE=de-DE'
+assert_eq "and the key is written once" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=')" '1'
+lang_run "$p" '' '' pl_PL.UTF-8 --language=POSIX
+assert_eq "--language=POSIX turns it off" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+lang_run "$p" '' '' pl_PL.UTF-8
+assert_eq "off is remembered too, the host locale does not return" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+# the final value is checked, whatever its source: a bad locale or remembered value is no language, with a warning
+l35=$(printf 'a%.0s' $(seq 1 35)); l36=${l35}a
+p=$(lang_proj l9); lang_run "$p" '' '' '/opt/my locale'
+assert_eq "a locale with a space is no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+assert_contains "and the warning names it" "$(cat "$tmp/out")" "/opt/my locale"
+p=$(lang_proj l10); lang_run "$p" '' '' "$(printf 'pl_PL\nSANDBOX_MEMORY_GB=64')"
+assert_eq "a newline in the locale never reaches .env" "$(lang_env "$p" | grep -c 'SANDBOX_MEMORY_GB=64')" '0'
+assert_eq "and is no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+p=$(lang_proj l11); lang_run "$p" '' '' "$l36"
+assert_eq "a derived value over 35 characters is no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+p=$(lang_proj l12); lang_run "$p" '' '' pl_PL.UTF-8 --language="$l35"
+assert_contains "35 characters are accepted" "$(lang_env "$p")" "SANDBOX_LANGUAGE=$l35"
+sed -i 's/^SANDBOX_LANGUAGE=.*/SANDBOX_LANGUAGE=bad value/' "$AI_SANDBOX_ROOT/$(ai_sandbox_project_id "$p")-agent/.env"
+lang_run "$p" '' '' pl_PL.UTF-8
+assert_eq "a bad remembered value is no language" "$(lang_env "$p" | grep -c '^SANDBOX_LANGUAGE=$')" '1'
+bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start --language="$l36" "$proj" >"$tmp/bad" 2>&1 && rc=0 || rc=$?
+assert_eq       "--language over 35 characters exits 2" "$rc" '2'
+assert_contains "and is explained" "$(cat "$tmp/bad")" "Invalid --language=$l36: at most 35 characters"
+p=$(lang_proj l13); lang_run "$p" '' '' pl_PL.UTF-8
+lang_run "$p" '' '' en_US.UTF-8
+assert_contains "a bare re-run says what it kept" "$(cat "$tmp/out")" 'keeping language pl_PL (pass --language=... to change it)'
+for bad in 'pl.UTF-8' 'pl PL' 'pl/PL' 'pl;x' 'pl@euro'; do
+    LANG=pl_PL.UTF-8 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start --language="$bad" "$proj" \
+        >"$tmp/bad" 2>&1 && rc=0 || rc=$?
+    assert_eq       "--language=$bad exits 2"      "$rc" '2'
+    assert_contains "--language=$bad is explained" "$(cat "$tmp/bad")" "Invalid --language=$bad: letters, digits, _ and - only"
+done
+
 # Contradictory flags are a usage error, not last-one-wins.
 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --with-docker --no-docker "$proj" \
     >"$tmp/both" 2>&1 && rc=0 || rc=$?
@@ -64,6 +128,7 @@ assert_contains "help explains the layout"      "$help" '~/.ai-sandbox'
 assert_contains "help notes stickiness"         "$help" 'Remembered'
 assert_contains "help documents --memory"       "$help" '--memory=GB'
 assert_contains "help names the budget key"     "$help" 'AI_SANDBOX_MEMORY_BUDGET_GB'
+assert_contains "help documents --language"     "$help" '--language=TAG'
 
 # The Dockerfile must not append a subuid range unconditionally: useradd on
 # Ubuntu 22.04 already allocates one, leaving a duplicate line in each file.
