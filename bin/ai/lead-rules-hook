@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Claude Code SessionStart hook (no matcher: every start source, /clear and compaction
 # included): when the lead layer's skill is installed, one line telling the session to
-# load it; otherwise nothing, so a host without a knowledge repository is told to load a
-# skill that does not exist. The one definition of the line; carries no text of the layer.
+# load it; otherwise nothing, so a host without a knowledge repository is never told to
+# load a skill that does not exist. The one definition of the line; carries no text of the layer.
 # The session JSON on stdin is not read. Exit: 0 always; 3 only the refusal below.
 set -uo pipefail
 
