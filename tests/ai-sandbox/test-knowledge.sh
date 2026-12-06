@@ -410,7 +410,7 @@ assert_eq "propose --push reaches the remote" "$(git -C "$remote" rev-parse "$pb
 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start "$proj" >"$tmp/create.out" 2>&1 || cat "$tmp/create.out"
 compose=$(cat "$pdir/docker-compose.yml")
 assert_contains "agy head file at GEMINI.md, read-only" "$compose" "shared/knowledge/agy/GEMINI.md:$HOME/.gemini/GEMINI.md:ro\""
-assert_eq "P43a: GLOBAL.md is not bound at GEMINI.md" "$(printf '%s' "$compose" | grep -c "GLOBAL.md:$HOME/.gemini/GEMINI.md")" 0
+assert_eq "P43a: GLOBAL.md is not bound at GEMINI.md" "$(g=GLOBAL.md; printf '%s' "$compose" | grep -c "$g:$HOME/.gemini/GEMINI.md")" 0
 assert_contains "P43a: the shared agent-skills store, which carries agy's rest files at ~/.agents/knowledge-core, is mounted" "$compose" "shared/agent-skills:$HOME/.agents"
 assert_contains "GLOBAL.md at CLAUDE.md, read-only" "$compose" "shared/knowledge/GLOBAL.md:$HOME/.claude/CLAUDE.md:ro\""
 assert_contains "GLOBAL.md at codex AGENTS.md, read-only" "$compose" "shared/knowledge/GLOBAL.md:$HOME/.codex/AGENTS.md:ro\""
@@ -690,6 +690,15 @@ out=$(HOME="$home7" AI_SANDBOX_ROOT="$home7/.ai-sandbox" bash "$REPO_ROOT/bin/ai
 assert_eq "second host does not re-seed" "$(printf '%s\n' "$out" | grep -c 'seeding')" 0
 assert_eq "second host's checkout is on main" "$(git -C "$home7/.ai-sandbox/knowledge/main" branch --show-current)" main
 assert_contains "second host sees its drift" "$out" "+- seven only"
+# --- init on a wired host seeds from the whole core, not from agy's head file (the host link resolves to the head)
+homew="$tmp/homew"; rw="$homew/.ai-sandbox/shared/knowledge"; mkdir -p "$rw/agy" "$homew/.gemini"
+printf '# Rules\n\n- head rule\n- tail rule only in the whole core\n' > "$rw/GLOBAL.md"
+printf '# Rules\n\nRules continue in the files below.\n\n- head rule\n' > "$rw/agy/GEMINI.md"
+ln -s "$rw/agy/GEMINI.md" "$homew/.gemini/GEMINI.md"
+remotew="$tmp/remotew.git"; git init -q --bare "$remotew"
+HOME="$homew" AI_SANDBOX_ROOT="$homew/.ai-sandbox" bash "$REPO_ROOT/bin/ai/ai-knowledge" init "file://$remotew" >/dev/null 2>&1 </dev/null || true
+assert_contains "init on a wired host seeds rules/global.md from GLOBAL.md, tail included" "$(git -C "$remotew" show main:rules/global.md 2>&1)" "- tail rule only in the whole core"
+assert_eq "and not the generated read-the-rest lines" "$(git -C "$remotew" show main:rules/global.md 2>&1 | grep -c 'Rules continue')" 0
 # --- ssh remotes: a refused key is loaded into an agent, started when needed
 export SSH_STUB_LOADED="$tmp/ssh-loaded" SSH_STUB_AGENT="$tmp/ssh-agent.sock" SSH_STUB_LOG="$tmp/ssh.log" SSH_STUB_KEY="$tmp/id_test"
 : > "$SSH_STUB_KEY"; : > "$SSH_STUB_LOG"; rm -f "$SSH_STUB_LOADED" "$SSH_STUB_AGENT"

@@ -99,10 +99,21 @@ mkcorefile "$repo/rules/global.md" 9200 5 100; run
 assert_eq "P28a: a first passage over the head budget is a head-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md [0-9]+ > 9100 bytes \(agy, head file\)$')" "1/1/1"
 mkcorefile "$repo/rules/global.md" 100 3 20; { printf -- '- **big.** '; bytes 14500; printf '\n'; } >> "$repo/rules/global.md"; run
 assert_eq "P28b: one passage over 14,400 past the head is a rest-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md 145[0-9]{2} > 14400 bytes \(agy, rest file 1\)$')" "1/1/1"
+# I1: the head must hold the whole first item of section 1; a preamble that fits alone is not enough
+mkrepo 1000 0 planner 1000
+{ printf '# Rules\n\n'; bytes 8500; printf '\n\n## 1. Permissions\n\n- **first.** '; bytes 1000; printf '\n'; for i in 1 2 3 4 5; do printf -- '- **later %s.** ' "$i"; bytes 500; printf '\n'; done; } > "$repo/rules/global.md"; run
+assert_eq "P28a: a preamble that fits but not with the first item of section 1 is a head-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md [0-9]+ > 9100 bytes \(agy, head file\)$')" "1/1/1"
+{ printf '# Rules\n\n'; bytes 7000; printf '\n\n## 1. Permissions\n\n- **first.** '; bytes 1000; printf '\n'; for i in 1 2 3 4 5; do printf -- '- **later %s.** ' "$i"; bytes 500; printf '\n'; done; } > "$repo/rules/global.md"; run
+assert_eq "P28a: the same core with a smaller preamble passes, section 1's first item in the head" "$rc/$out" "0/"
+# M1: a core that cannot be split is reported, not passed
+mkrepo 1000 0 planner 1000; { bytes 20000; printf '\377\n'; } > "$repo/rules/global.md"; run
+assert_eq "P28: a core that is no UTF-8 is a breach naming that it cannot be split for agy" "$rc/$(printf '%s' "$out" | grep -c '^breach core rules/global.md cannot be split for agy')" "1/1"
+mkrepo 1000 0 planner 1000; bytes 100 > "$tmp/target.md"; rm "$repo/rules/global.md"; ln -s "$tmp/target.md" "$repo/rules/global.md"; run
+assert_eq "P28: a core that is a link is a breach too" "$rc/$(printf '%s' "$out" | grep -c '^breach core rules/global.md cannot be split for agy')" "1/1"
 # a core over Claude Code's and codex's budgets is still measured whole against them
 mkrepo 1000 0 planner 1000; mkcorefile "$repo/rules/global.md" 100 $((cx_core / 200 + 100)) 190; run
 assert_eq "P28c: the same shape over codex's budget prints the codex and Claude Code global-file lines and no agy line" "$(printf '%s\n' "$out" | sed 's/.*(\([^,]*\), .*/\1/' | tr '\n' ',')" "Claude Code,codex,"
-assert_eq "P28d: no line of check names (agy, global file)" "$(printf '%s' "$out" | grep -c 'agy, global file')" 0
+assert_eq "P28d: no line of check names (agy, global file)" "$(printf '%s' "$out" | grep -c 'agy, global')" 0
 
 # the delegate roles agree with ai-delegate's case line
 dl=$(sed -n 's/^case "\$role" in \(.*\)) ;; \*) usage ;; esac$/\1/p' "$REPO_ROOT/bin/ai/image/ai-delegate" | tr '|' '\n' | sort | tr '\n' ' ')

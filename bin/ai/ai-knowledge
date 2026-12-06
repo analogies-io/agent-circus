@@ -463,7 +463,11 @@ seed_main() {
     find "$KNOWLEDGE_MAIN" -path "$KNOWLEDGE_MAIN/.git" -prune -o -exec chmod u+w {} +
     mkdir -p "$KNOWLEDGE_MAIN/rules"
     src="$HOME/.gemini/GEMINI.md"
-    [ -L "$src" ] && src=$(readlink -f "$src")
+    # A wired host's link resolves to agy's head file, which lacks the tail of the core: seed from the whole one.
+    if [ -L "$src" ]; then
+        src=$(readlink -f "$src")
+        [ "$src" != "$(readlink -f "$AI_KNOWLEDGE_RENDER/agy/GEMINI.md" 2>/dev/null)" ] || src="$AI_KNOWLEDGE_RENDER/GLOBAL.md"
+    fi
     if [ -s "$src" ]; then
         strip_env_block "$src" "$KNOWLEDGE_MAIN/rules/global.md"
         log "rules/global.md taken from ~/.gemini/GEMINI.md"
@@ -602,6 +606,15 @@ for p in passages:
 if carry:
     merged.append(carry)
 passages = merged
+# The head must hold everything through the first item of the first "##" section (the passage that opens
+# with that heading, joined to its first item): in the core that is the permissions, secrets and
+# destructive-git rules, which must not land only in a rest file. If it does not fit, the head is over
+# budget and the check says so. A core with no "##" heading must hold its first passage.
+required = 1
+for k, p in enumerate(passages):
+    if p.startswith("## "):
+        required = k + 1
+        break
 
 size = lambda text: len(text.encode("utf-8"))
 tidy = lambda text: text.rstrip("\n") + "\n"
@@ -615,7 +628,7 @@ def layout(n):
     block = read_block(n)
     head, i = [], 0
     while i < len(passages):
-        if head and size(tidy(block + "".join(head) + passages[i])) > head_budget:
+        if len(head) >= required and size(tidy(block + "".join(head) + passages[i])) > head_budget:
             break
         head.append(passages[i]); i += 1
     rests, cur = [], []
@@ -676,7 +689,7 @@ size_breaches() {   # <knowledge checkout>
     SIZE_L_ROLE_CODEX_PASTE="$SIZE_L_ROLE_CODEX_PASTE" SIZE_L_ROLE_AGY_NATIVE="$SIZE_L_ROLE_AGY_NATIVE" \
     SIZE_L_ROLE_AGY_PASTE="$SIZE_L_ROLE_AGY_PASTE" SIZE_AGY_NATIVE_ROLES="$SIZE_AGY_NATIVE_ROLES" \
     SIZE_DELEGATE_ROLES="$SIZE_DELEGATE_ROLES" SIZE_L_REST_AGY="$SIZE_L_REST_AGY" \
-    CORE_SPLIT="$(core_split "$1/rules/global.md" "$(agy_rest_dir)" 2>/dev/null)" \
+    CORE_SPLIT="$(core_split "$1/rules/global.md" "$(agy_rest_dir)" 2>&1; echo "rc=$?")" \
     python3 -I - "$1" <<'PYEOF'
 import os, re, sys
 root = sys.argv[1]
@@ -706,7 +719,14 @@ if core is not None:
             continue   # agy gets a head file and rest files, measured below from core_split's lines
         check("core", "rules/global.md", core,
               budget(num("SIZE_L_GLOBAL_" + key)) - E - num("SIZE_P_" + key), harness, "global file")
-    for line in env("CORE_SPLIT").splitlines():
+    split_lines = env("CORE_SPLIT").splitlines()
+    split_rc = split_lines.pop().split("=")[1]
+    if split_rc != "0":
+        # unreadable (a link, bytes that are no UTF-8): agy's budget cannot be judged, which is itself a breach
+        reason = split_lines[-1] if split_lines else "core_split failed"
+        breaches.append("breach core rules/global.md cannot be split for agy (%s)" % reason); status.append(1)
+        split_lines = []
+    for line in split_lines:
         f = line.split()
         if f[0] == "head":
             check("core", "rules/global.md", int(f[1]),

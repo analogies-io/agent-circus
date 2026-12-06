@@ -222,7 +222,10 @@ if [ "$KNOWLEDGE" = "yes" ]; then
 # which the agent-skills mount below already carries); a render from before the head file existed has none, and
 # Docker would create a directory in its place, so that render falls back to today's delivery of GLOBAL.md.
 AGY_HEAD="${SHARED_DIR}/knowledge/agy/GEMINI.md"
-[ -f "$AGY_HEAD" ] || AGY_HEAD="${SHARED_DIR}/knowledge/GLOBAL.md"
+if [ ! -f "$AGY_HEAD" ]; then
+    AGY_HEAD="${SHARED_DIR}/knowledge/GLOBAL.md"
+    warn "The knowledge render has no agy head file yet: agy in this sandbox loads the whole core until it is re-created after 'ai-knowledge render'."
+fi
 cat <<COMPOSE_KNOWLEDGE
       # Shared knowledge: the rendered main branch of the knowledge repository,
       # read-only, at every path the tools read global rules and roles from.
