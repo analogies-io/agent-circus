@@ -94,16 +94,17 @@ rm -rf "$agyd/alpha"; rerender
 assert_eq "O11 after the user removes it once, the render copies and records it" "$(recnames)" "alpha "
 rm -rf "$agyd/stale2"
 
-# the record is written after the copies: a copy that fails leaves the old record
+# the record names every directory the render owns: one it created this run counts even if its copy failed
 mkdir -p "$tmp/stub"
 printf '#!/bin/sh\nfor a in "$@"; do case $a in *config/skills/delta/) echo "stub rsync refuses $a" >&2; exit 23 ;; esac; done\nexec %s "$@"\n' "$(command -v rsync)" > "$tmp/stub/rsync"; chmod +x "$tmp/stub/rsync"
 upstream delta "delta one"
 rm -rf "$agyd/delta"; printf 'alpha\npropose-rule\n' > "$rec"
 PATH="$tmp/stub:$PATH" kn render >"$tmp/render.out" 2>"$tmp/render.err" </dev/null
-assert_eq "O11 a copy that fails leaves the old record" "$(recnames)" "alpha "
+assert_eq "O11 a copy that fails: the record names the directory this run created, with the recorded ones" "$(recnames)" "alpha delta "
 assert_contains "O11 ... and says so" "$(cat "$tmp/render.err")" "delta"
 rerender
-assert_eq "O11 the next render without the failure records both" "$(recnames)" "alpha delta "
+assert_contains "O11 the next render replaces that directory" "$(cat "$agyd/delta/SKILL.md" 2>&1)" "delta one"
+assert_eq "O11 ... and both stay recorded" "$(recnames)" "alpha delta "
 
 # ---------------------------------------------------------------- O09/O10: the sandbox side
 # the mount, with its target prepared by the sync and the host's own directory never mounted
