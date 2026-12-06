@@ -762,7 +762,8 @@ agy_rest_dir() { printf '%s\n' "$HOME/.agents/knowledge-core"; }
 
 # One line per layer over a harness's budget, on stdout; exit 1 if any, 2 if DIR is no knowledge
 # checkout. check and cmd_render both call it, so the render's verdict is the command's. Kinds of line:
-# breach (a layer over a budget it must fit, a selection-table fault), warn (the lead layer against agy,
+# breach (a layer over a budget it must fit, a selection-table fault, a reference no file resolves, a bad skill
+# declaration), warn (the lead layer against agy,
 # Q3 re-asked after phase 2), unavailable (a role over agy's native budget only: not shipped there).
 size_breaches() {   # <knowledge checkout>
     [ -d "$1" ] && [ -r "$1" ] && { [ -d "$1/rules" ] || [ -d "$1/roles" ] || [ -d "$1/skills" ]; } || return 2
@@ -1008,7 +1009,7 @@ cmd_render() {
     verdict=$(size_breaches "$KNOWLEDGE_MAIN" 2>/dev/null) || vrc=$?
     [ -z "$verdict" ] || printf '%s\n' "$verdict" | sed 's/^/!! /' >&2
     if [ "$vrc" -eq 1 ] && [ -f "$KNOWLEDGE_MAIN/skills/lead-rules/role-selection.md" ]; then
-        warn "refused: a layer is over the budget of a harness (lines above); the previous render in $AI_KNOWLEDGE_RENDER is kept"
+        warn "refused: the check found a breach (lines above); the previous render in $AI_KNOWLEDGE_RENDER is kept"
         return 1
     fi
     # Roles over agy's budget only are not shipped to agy (the check's "unavailable" lines)
