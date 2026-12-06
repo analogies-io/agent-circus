@@ -221,7 +221,7 @@ assert_eq "P50h: the plural 'the rules' is a reference too" "$rc/$out" "1/$(refl
 # P50h: the seeded repository
 mkref '- **Own.** see the rule Missing key.' "$scout_holds"; rm "$repo/$sel"
 run
-assert_eq "P50h: a repository without role-selection.md gets no reference line" "$rc/$(printf '%s' "$out" | grep -c 'breach reference')" "0/0"
+assert_eq "P50h: a repository without role-selection.md gets no reference line" "$rc/$out" "0/"
 
 # P25: the integrator's step 3 commands, taken from the skill's own text and run on fixtures
 SKILL="$REPO_ROOT/.agents/skills/knowledge-integrate/SKILL.md"
