@@ -78,8 +78,8 @@ Options:
                    (letters, digits, _ and - only); the agents are told it in
                    the sandbox environment notes. Default: the host's locale
                    (the first non-empty of LC_ALL, LC_MESSAGES, LANG, without
-                   its encoding and modifier). C, POSIX or empty means no
-                   language. Remembered.
+                   its encoding and modifier). C, POSIX, none or empty means
+                   no language. Remembered.
   --rebuild        Force a no-cache rebuild of the image. That image is
                    shared by every project, so other sandboxes pick up the new
                    one on their next start.
