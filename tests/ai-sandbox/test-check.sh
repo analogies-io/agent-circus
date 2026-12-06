@@ -508,5 +508,20 @@ printf -- '---\nname: b\ndescription: d\n---\n- **Held key.** text\n- **Other.**
 printf -- '---\nname: fam\ndescription: x\n---\n# T\n- **Held key.** text\n' > "$repo/skills/fam/SKILL.md"; run
 assert_eq "O24: a key held by a declared skill and by an undeclaring role's body, one of two roles declaring: no line" "$rc/$out" "0/"
 
+# M1 (phase review): a bad declaration or a declared skill with no file is a line naming the role and the skill, not a traceback
+for case in "bad name|Nosuch|nosuch|a skill outside the name pattern" "twice|fam, fam||a name twice" "missing file|ghostskill||a declared skill with no file" "no description|nodesc||a skill with no description"; do
+    IFS='|' read -r label decl _ what <<<"$case"
+    mkskref "on-demand-skills: $decl" '- **A item.** a text.' '' '- **B item.** b text.' '- **Skill item.** x.'
+    mkdir -p "$repo/skills/nodesc"; printf -- '---\nname: nodesc\n---\n# T\n' > "$repo/skills/nodesc/SKILL.md"
+    run
+    assert_eq "M1 $label: check exits 1 with a breach line naming the role" "$rc/$(printf '%s\n' "$out" | grep -c '^breach declaration roles/a.md: ')" "1/1"
+    assert_contains "M1 $label: the line names the skill" "$out" "${decl%%,*}"
+    assert_eq "M1 $label: no traceback on standard error" "$(printf '%s' "$err" | grep -c Traceback)" 0
+    rm -rf "$main"; mkdir -p "$(dirname "$main")"; cp -r "$repo" "$main"; render; rrc=$?
+    assert_eq "M1 $label: the render refuses with the line above its refusal" "$rrc/$(grep -c '^!! breach declaration roles/a.md: ' "$tmp/render.err")" "1/1"
+done
+mkskref '' '- **A item.** a text.' '' '- **B item.** b text.' '- **Skill item.** x.'; printf -- '---\nname: lead-rules\ndescription: l\non-demand-skills: lead-ghost\n---\nbody\n' > "$repo/skills/lead-rules/SKILL.md"; run
+assert_eq "M1 the lead layer's declaration of a missing skill: a line naming it" "$rc/$(printf '%s\n' "$out" | grep -c '^breach declaration skills/lead-rules/SKILL.md: .*lead-ghost')" "1/1"
+
 rm -rf "$tmp"
 finish

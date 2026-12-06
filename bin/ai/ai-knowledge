@@ -710,15 +710,19 @@ def skill_names(text):
             for n in names:
                 if not SKILL_NAME.fullmatch(n):
                     raise ValueError("on-demand-skills names %r, outside [a-z0-9][a-z0-9-]{0,63}" % n)
-            if len(set(names)) != len(names):
-                raise ValueError("on-demand-skills names a skill twice")
+            for n in names:
+                if names.count(n) > 1:
+                    raise ValueError("on-demand-skills names %s twice" % n)
             return names
     return []
 
 def skill_description(root, name):
-    fd = os.open(os.path.join(root, "skills", name, "SKILL.md"), os.O_RDONLY | os.O_NOFOLLOW)
-    with os.fdopen(fd, encoding="utf-8") as f:
-        m = SKILL_FM.match(f.read())
+    try:
+        fd = os.open(os.path.join(root, "skills", name, "SKILL.md"), os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, encoding="utf-8") as f:
+            m = SKILL_FM.match(f.read())
+    except (OSError, UnicodeDecodeError):
+        raise ValueError("skill %s has no readable skills/%s/SKILL.md" % (name, name))
     for line in (m.group(2).split("\n") if m else []):
         d = re.match(r"^description[ \t]*:(.*)$", line)
         if d:
@@ -830,7 +834,12 @@ def rendered_size(rel, role):
         return len(raw) + (0 if raw.endswith(b"\n") or not role else 1), []   # the render refuses it; the size stays a size
     if role and not text.endswith("\n"):
         text += "\n"
-    return skill_size(root, text), skill_names(text)
+    try:
+        return skill_size(root, text), skill_names(text)
+    except ValueError as e:
+        # a typo in a declaration is a breach line naming the file and the skill, not a traceback; the file is then unmeasured
+        breaches.append("breach declaration %s: %s" % (rel, e)); status.append(1)
+        return None, []
 role_declared, lead_declared = set(), set()
 declares = {}   # file -> the skills it declares, for the reference check
 lead, lead_names = rendered_size("skills/lead-rules/SKILL.md", False)
@@ -878,8 +887,6 @@ skill_verdict = "breach" if os.path.isfile(os.path.join(root, SEL)) else "warn"
 for name in sorted(role_declared | lead_declared):
     rel = "skills/%s/SKILL.md" % name
     size = size_of(rel)
-    if size is None:
-        continue   # a declared skill with no file is out of scope (the spec's decision 4)
     if name in role_declared:
         check("skill", rel, size, budget(num("SIZE_L_REST_AGY")), "agy", "skill file read by path", skill_verdict)
     else:
@@ -1088,7 +1095,10 @@ if os.path.isdir(roles):
             text += "\n"
         # The declaration key is no copy's content: the key line goes, the block of the declared skills comes
         # after the body (a role with no declaration is rendered as it is).
-        text = skill_render(main, text)
+        try:
+            text = skill_render(main, text)
+        except ValueError as e:
+            refuse(os.path.join(roles, fn), "declares a skill wrongly: %s" % e)
         meta, body = frontmatter(text)
         name = meta.get("name") or fn[:-3]
         if not ROLE_NAME.fullmatch(name):
@@ -1133,7 +1143,10 @@ if os.path.isdir(skills):
 lead_skill = os.path.join(out, "skills", "lead-rules", "SKILL.md")
 if os.path.isfile(lead_skill):
     skill_text = read(lead_skill)
-    rendered = skill_render(main, skill_text)
+    try:
+        rendered = skill_render(main, skill_text)
+    except ValueError as e:
+        refuse(os.path.join(main, "skills", "lead-rules", "SKILL.md"), "declares a skill wrongly: %s" % e)
     if os.path.isfile(env_lead_block):
         rendered = rendered.rstrip("\n") + "\n\n" + read(env_lead_block).rstrip("\n") + "\n"
     if rendered != skill_text:
