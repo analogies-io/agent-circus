@@ -375,7 +375,7 @@ repository both blocks go to `GEMINI.md`, the lead block after the other. `ai-kn
 check` measures the source files (`rules/global.md`, `skills/lead-rules/SKILL.md`,
 `roles/*.md`) against the per-tool size limits, with the environment-block sizes reserved, and
 reads the role-selection table `skills/lead-rules/role-selection.md` (every role file in a row,
-every row a role file, within its budget) and checks references between the files (a reference "the rule
+every row a role file, within its budget) and, where that table exists, checks references between the files (a reference "the rule
 <key>" or "the item <key>" to a key that neither the referring file nor the core holds is a
 `breach reference` line, unless the clause says "where your role holds it"). It prints `breach`, `warn` (the lead layer against agy)
 and `unavailable` (a role over agy's budget only, which the render leaves out of agy's agent files)
