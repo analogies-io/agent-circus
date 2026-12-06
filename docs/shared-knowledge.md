@@ -238,7 +238,13 @@ no common history with its own `refs/remotes/origin/main`. `main` never carries
                                                 the generated notes only the lead acts on, appended to
                                                 the rendered skills/lead-rules/SKILL.md
 ~/.ai-sandbox/shared/knowledge/                 the render, mounted read-only
-    GLOBAL.md                                   rules/global.md + sandbox-environment.md (no lead-only text)
+    GLOBAL.md                                   rules/global.md + sandbox-environment.md (no lead-only text);
+                                                what Claude Code (CLAUDE.md) and codex (AGENTS.md) load
+    agy/GEMINI.md                               agy's global file: the head of the core cut to agy's budget
+                                                (its first lines name the rest files by path) + the same block
+    agy/rest/rest-<n>.md                        the rest of the core, each file at most agy's by-path budget;
+                                                copied by the render to ~/.agents/knowledge-core/ on the host and
+                                                the shared agent-skills store (mounted at ~/.agents in every sandbox)
     claude/agents/<role>.md                     role file verbatim
     gemini/agents/<role>.md                     role file without the Claude-only keys tools:, model:,
                                                 effort: and disallowedTools:
@@ -337,7 +343,9 @@ The render is rebuilt from `main` into a temporary directory and copied over
 `~/.ai-sandbox/shared/knowledge` in place, so `GLOBAL.md`, which is bind-mounted
 as a file, keeps its inode and running containers see the change.
 
-On the host, `~/.gemini/GEMINI.md` is a symlink to `GLOBAL.md`, and
+On the host, `~/.gemini/GEMINI.md` is a symlink to `agy/GEMINI.md` (agy's head file, not the
+whole core), `~/.claude/CLAUDE.md` a symlink to `GLOBAL.md` (the render repoints a CLAUDE.md that
+still links to GEMINI.md; a CLAUDE.md of any other kind is left), and
 `~/.claude/agents/<role>.md` are symlinks into the render. Own skills are copied
 into `~/.agents/skills/<name>` and into the shared agent-skills store, and linked
 from `.claude/skills`, `.codex/skills` and `.gemini/skills` on the host and in each
@@ -525,7 +533,9 @@ When configured, the two live `GEMINI.md` mounts are replaced by:
 
 | Host path | Container path | Mode |
 |---|---|---|
-| `shared/knowledge/GLOBAL.md` | `~/.gemini/GEMINI.md`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` | ro |
+| `shared/knowledge/agy/GEMINI.md` (`GLOBAL.md` where the render has no head file yet) | `~/.gemini/GEMINI.md` | ro |
+| `shared/knowledge/GLOBAL.md` | `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` | ro |
+| `shared/agent-skills` (already mounted) | `~/.agents`, which carries agy's rest files at `~/.agents/knowledge-core/rest-<n>.md` | ro |
 | `shared/knowledge/claude/agents` | `~/.claude/agents` | ro |
 | `shared/knowledge/gemini/agents` | `~/.gemini/agents` | ro |
 | `shared/knowledge/codex/agents` | `~/.codex/agents` | ro |

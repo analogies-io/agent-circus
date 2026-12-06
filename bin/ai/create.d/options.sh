@@ -149,8 +149,10 @@ writes the defaults again).
 
 Shared knowledge (optional): after 'ai-knowledge init <private-git-url>
 --integrator <dev-tools dir>' the global rules and roles come from that
-repository instead, rendered read-only into every sandbox as GEMINI.md,
-CLAUDE.md, ~/.codex/AGENTS.md and the tools' agents directories. Each sandbox
+repository instead, rendered read-only into every sandbox: CLAUDE.md and
+~/.codex/AGENTS.md hold the whole core, GEMINI.md only its head (agy reads
+the rest by path from ~/.agents/knowledge-core), and the tools' agents
+directories hold the roles. Each sandbox
 gets its own clone at ~/knowledge with main checked out, made and kept current
 inside the sandbox from a read-only origin the host maintains; the
 'propose-rule' skill commits one file on a proposal/<date>-<slug>-<hex>

@@ -218,10 +218,15 @@ cat <<COMPOSE_STATUS
 COMPOSE_STATUS
 
 if [ "$KNOWLEDGE" = "yes" ]; then
+# agy loads the render's head file (the core cut to its budget, the rest read by path from ~/.agents/knowledge-core,
+# which the agent-skills mount below already carries); a render from before the head file existed has none, and
+# Docker would create a directory in its place, so that render falls back to today's delivery of GLOBAL.md.
+AGY_HEAD="${SHARED_DIR}/knowledge/agy/GEMINI.md"
+[ -f "$AGY_HEAD" ] || AGY_HEAD="${SHARED_DIR}/knowledge/GLOBAL.md"
 cat <<COMPOSE_KNOWLEDGE
       # Shared knowledge: the rendered main branch of the knowledge repository,
       # read-only, at every path the tools read global rules and roles from.
-      - "${SHARED_DIR}/knowledge/GLOBAL.md:${CONTAINER_HOME}/.gemini/GEMINI.md:ro"
+      - "${AGY_HEAD}:${CONTAINER_HOME}/.gemini/GEMINI.md:ro"
       - "${SHARED_DIR}/knowledge/GLOBAL.md:${CONTAINER_HOME}/.claude/CLAUDE.md:ro"
       - "${SHARED_DIR}/knowledge/GLOBAL.md:${CONTAINER_HOME}/.codex/AGENTS.md:ro"
       - "${SHARED_DIR}/knowledge/claude/agents:${CONTAINER_HOME}/.claude/agents:ro"

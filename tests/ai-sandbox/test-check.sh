@@ -18,10 +18,11 @@ agy_role=$(( $(const SIZE_L_ROLE_AGY_NATIVE) * 9 / 10 ))
 cx_paste=$(( $(const SIZE_L_ROLE_CODEX_PASTE) * 9 / 10 ))
 
 bytes() { head -c "$1" /dev/zero | tr '\0' 'a'; }
+cbytes() { head -c "$(($1 - 1))" /dev/zero | tr '\0' 'a'; echo; }   # N bytes, one line ending in a newline
 repo="$tmp/repo"
 mkrepo() {   # <core bytes> <lead bytes, 0 = no lead skill> <role file> <role bytes>
     rm -rf "$repo"; mkdir -p "$repo/rules" "$repo/roles"
-    bytes "$1" > "$repo/rules/global.md"
+    cbytes "$1" > "$repo/rules/global.md"
     if [ "$2" -gt 0 ]; then mkdir -p "$repo/skills/lead-rules"; bytes "$2" > "$repo/skills/lead-rules/SKILL.md"; fi
     if [ -n "${3:-}" ]; then bytes "$4" > "$repo/roles/$3.md"; fi
 }
@@ -41,16 +42,16 @@ assert_eq "O21: with no output" "$out" ""
 mkrepo $((agy_core + 1)) 0 planner 1000; run
 assert_eq "O21: one byte more exits 1" "$rc" 1
 assert_eq "O21: with one line" "$(lines)" 1
-assert_eq "O21: naming layer, path, size, budget and agy" "$out" "breach core rules/global.md $((agy_core + 1)) > $agy_core bytes (agy, global file)"
+assert_eq "O21: naming layer, path, size, budget and agy" "$out" "breach core rules/global.md $((agy_core + 1)) > $agy_core bytes (agy, head file)"
 mkrepo $((cc_core > agy_core ? agy_core + 1000 : 0)) 0 planner 1000; run
 assert_eq "O21: a core between agy's budget and the others' names agy only" "$(printf '%s' "$out" | grep -c -e agy)/$(printf '%s' "$out" | grep -c -e 'Claude Code' -e codex)" "1/0"
 mkrepo $((cx_core + 1)) 0 planner 1000; run
 assert_eq "O21: a core over every budget gets one line per harness" "$(lines)" 3
-assert_eq "O21: naming the three harnesses" "$(printf '%s\n' "$out" | sed 's/.*(\(.*\), global file)/\1/' | tr '\n' ',')" "Claude Code,codex,agy,"
+assert_eq "O21: naming the three harnesses" "$(printf '%s\n' "$out" | sed 's/.*(\([^,]*\),.*/\1/' | tr '\n' ',')" "Claude Code,codex,agy,"
 
 # the formula on literals: floor(0.9 x 16,000) = 14,400, less the pinned E of 5,300
 mkrepo 20000 0 planner 1000; run
-assert_eq "O21: known case, agy's core budget in bytes" "$out" "breach core rules/global.md 20000 > 9100 bytes (agy, global file)"
+assert_eq "O21: known case, agy's core budget in bytes" "$out" "breach core rules/global.md 20000 > 9100 bytes (agy, head file)"
 
 # lead
 mkrepo 1000 "$agy_lead" planner 1000; run
@@ -85,6 +86,23 @@ assert_eq "O21: roles/README.md is not a role" "$rc/$out" "0/"
 # antigravity/rules is never checked; a missing lead skill is no breach
 mkrepo 1000 0 planner 1000; mkdir -p "$repo/antigravity/rules"; bytes 2000000 > "$repo/antigravity/rules/planner.md"; run
 assert_eq "O21: antigravity/rules is never checked" "$rc/$out" "0/"
+
+# P28: agy's core is a head file and rest files; the split is core_split's, shared with the render
+mkcorefile() {   # <file> <preamble bytes> <items> <bytes per item>: preamble, a section heading, then top-level items
+    { printf '# Rules\n\n'; bytes "$2"; printf '\n\n## 1. Permissions\n\n'
+      for i in $(seq 1 "$3"); do printf -- '- **item %s.** ' "$i"; bytes "$4"; printf '\n  - a sub-item of %s\n' "$i"; done; } > "$1"
+}
+mkrepo 1000 0 planner 1000
+mkcorefile "$repo/rules/global.md" 100 45 200; run
+assert_eq "P28c: a core of about 10 KB in ordinary passages prints no agy core line and exits 0" "$rc/$out" "0/"
+mkcorefile "$repo/rules/global.md" 9200 5 100; run
+assert_eq "P28a: a first passage over the head budget is a head-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md [0-9]+ > 9100 bytes \(agy, head file\)$')" "1/1/1"
+mkcorefile "$repo/rules/global.md" 100 3 20; { printf -- '- **big.** '; bytes 14500; printf '\n'; } >> "$repo/rules/global.md"; run
+assert_eq "P28b: one passage over 14,400 past the head is a rest-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md 145[0-9]{2} > 14400 bytes \(agy, rest file 1\)$')" "1/1/1"
+# a core over Claude Code's and codex's budgets is still measured whole against them
+mkrepo 1000 0 planner 1000; mkcorefile "$repo/rules/global.md" 100 $((cx_core / 200 + 100)) 190; run
+assert_eq "P28c: the same shape over codex's budget prints the codex and Claude Code global-file lines and no agy line" "$(printf '%s\n' "$out" | sed 's/.*(\([^,]*\), .*/\1/' | tr '\n' ',')" "Claude Code,codex,"
+assert_eq "P28d: no line of check names (agy, global file)" "$(printf '%s' "$out" | grep -c 'agy, global file')" 0
 
 # the delegate roles agree with ai-delegate's case line
 dl=$(sed -n 's/^case "\$role" in \(.*\)) ;; \*) usage ;; esac$/\1/p' "$REPO_ROOT/bin/ai/image/ai-delegate" | tr '|' '\n' | sort | tr '\n' ' ')
@@ -156,18 +174,57 @@ main="$AI_KNOWLEDGE_ROOT/main"
 render() { bash "$AIK" render >"$tmp/render.out" 2>"$tmp/render.err"; }
 mkmain() {   # <core bytes>
     rm -rf "$main"; mkdir -p "$main/rules" "$main/roles"
-    bytes "$1" > "$main/rules/global.md"
+    cbytes "$1" > "$main/rules/global.md"
     printf -- '---\nname: planner\ndescription: d\n---\nbody\n' > "$main/roles/planner.md"
 }
 mkmain $((agy_core + 1)); render; rc=$?
 assert_eq "O22: a main over budget renders with exit 0" "$rc" 0
 assert_eq "O22: GLOBAL.md is written" "$(test -s "$AI_KNOWLEDGE_RENDER/GLOBAL.md" && echo yes)" yes
-assert_contains "O22: stderr holds the breach line" "$(cat "$tmp/render.err")" "breach core rules/global.md $((agy_core + 1)) > $agy_core bytes (agy, global file)"
+assert_contains "O22: stderr holds the breach line" "$(cat "$tmp/render.err")" "breach core rules/global.md $((agy_core + 1)) > $agy_core bytes (agy, head file)"
 repo="$main"; run
 assert_eq "O22: the render's breach lines are check's lines on the same main" "$(grep '^!! breach' "$tmp/render.err" | sed 's/^!! //')" "$out"
 mkmain 1000; render; rc=$?
 assert_eq "O22: a main within budget renders with exit 0" "$rc" 0
 assert_eq "O22: and prints no breach line" "$(grep -c breach "$tmp/render.err")" 0
+
+# P41: the render writes agy's head file and rest files with the split the check measured
+AIK_ENVMARK="ENVBLOCK-MARK"; printf '%s\n' "$AIK_ENVMARK" > "$AI_KNOWLEDGE_ROOT/sandbox-environment.md"
+mkmain 1000; mkcorefile "$main/rules/global.md" 300 150 190; render; rc=$?
+agyhead="$AI_KNOWLEDGE_RENDER/agy/GEMINI.md"; restdir="$HOME/.agents/knowledge-core"
+assert_eq "P41: the render of a 30 KB core exits 0" "$rc" 0
+nrest=$(ls "$AI_KNOWLEDGE_RENDER/agy/rest" | wc -l | tr -d ' ')
+assert_ne "P41: it has rest files" "$nrest" 0
+named=$(sed -n 's/^- \(.*rest-[0-9]*\.md\)$/\1/p' "$agyhead")
+assert_eq "P41a: the head's first lines name every rest file by an absolute path" "$(printf '%s\n' "$named" | sed -n 's/^\(\/.*\)$/x/p' | wc -l | tr -d ' ')" "$nrest"
+assert_eq "P41a: the first line of the head is the read-the-rest text" "$(head -1 "$agyhead" | cut -c1-23)" "Rules continue in the f"
+okpaths=0; for f in $named; do cmp -s "$f" "$AI_KNOWLEDGE_RENDER/agy/rest/$(basename "$f")" && okpaths=$((okpaths + 1)); done
+assert_eq "P41a: each named path exists on the host with the render's bytes" "$okpaths" "$nrest"
+assert_eq "P41a: the named paths are in the shared store every sandbox mounts at ~/.agents" "$(cmp -s "$AI_SANDBOX_ROOT/shared/agent-skills/knowledge-core/rest-1.md" "$restdir/rest-1.md" && echo same)" same
+squeeze() { grep -v '^$'; }
+rebuilt=$({ sed '1,/^$/d' "$agyhead" | grep -v "^$AIK_ENVMARK\$"; for i in $(seq 1 "$nrest"); do cat "$AI_KNOWLEDGE_RENDER/agy/rest/rest-$i.md"; done; } | squeeze | md5sum)
+assert_eq "P41b: every passage occurs once across head and rest files, in file order" "$rebuilt" "$(squeeze < "$main/rules/global.md" | md5sum)"
+bad=0; for f in "$agyhead" "$AI_KNOWLEDGE_RENDER"/agy/rest/rest-*.md; do
+    last=$(grep -v '^$' "$f" | grep -v "^$AIK_ENVMARK\$" | tail -1); case "$last" in '#'*) bad=$((bad + 1)) ;; esac
+done
+for f in "$AI_KNOWLEDGE_RENDER"/agy/rest/rest-*.md; do case "$(head -1 "$f")" in '- '*|'#'*) ;; *) bad=$((bad + 1)) ;; esac; done
+assert_eq "P41c: no file ends on a bare heading and each rest file starts at a passage" "$bad" 0
+# a heading that would end the head alone travels with its first item into the rest file
+mkmain 1000; { printf '# Rules\n\nintro\n\n## A\n\n'; for i in 1 2 3 4 5 6 7 8; do printf -- '- item %s ' "$i"; bytes 990; printf '\n'; done; printf '\n## B\n\n- big item '; bytes 5000; printf '\n'; } > "$main/rules/global.md"; render
+assert_eq "P41c: a heading that fits alone but not with its item starts rest file 1, and the head ends on an item" "$(head -1 "$AI_KNOWLEDGE_RENDER/agy/rest/rest-1.md")/$(grep -v '^$' "$agyhead" | grep -v "^$AIK_ENVMARK\$" | tail -1 | cut -c1-8)" "## B/- item 8"
+mkmain 1000; mkcorefile "$main/rules/global.md" 300 150 190; render
+assert_eq "P41d: the head ends with the env block and no rest file holds it" "$(tail -1 "$agyhead")/$(grep -l "$AIK_ENVMARK" "$AI_KNOWLEDGE_RENDER"/agy/rest/* 2>/dev/null | wc -l | tr -d ' ')" "$AIK_ENVMARK/0"
+hsize=$(grep -v "^$AIK_ENVMARK\$" "$agyhead" | wc -c | tr -d ' ')
+assert_eq "P41: the head's rule text is within agy's budget and each rest file within its own" "$([ "$hsize" -le "$agy_core" ] && echo ok)/$(for f in "$AI_KNOWLEDGE_RENDER"/agy/rest/*; do [ "$(wc -c < "$f")" -le 14400 ] || echo big; done | wc -l | tr -d ' ')" "ok/0"
+assert_eq "P41: GLOBAL.md still holds the whole core and the env block" "$(squeeze < "$AI_KNOWLEDGE_RENDER/GLOBAL.md" | grep -v "^$AIK_ENVMARK\$" | md5sum)" "$(squeeze < "$main/rules/global.md" | md5sum)"
+mkmain 1000; printf '# Rules\n\n- one\n- two\n' > "$main/rules/global.md"; rm -rf "$AI_KNOWLEDGE_RENDER/agy"; render
+assert_eq "P41e: a core that fits whole renders a head equal to GLOBAL.md and no rest file" "$(cmp -s "$agyhead" "$AI_KNOWLEDGE_RENDER/GLOBAL.md" && echo same)/$(ls "$AI_KNOWLEDGE_RENDER/agy/rest" 2>/dev/null | wc -l | tr -d ' ')/$(grep -c 'Rules continue' "$agyhead")" "same/0/0"
+assert_eq "P41f: one function splits and the check and the render are its two callers" "$(grep -c '^core_split() {' "$AIK")/$(grep -c -E '(\$\(|if ! )core_split "' "$AIK")" "1/2"
+# P43b/c: the host links
+mkmain 1000; mkcorefile "$main/rules/global.md" 300 150 190; mkdir -p "$HOME/.claude"; ln -sfn "$HOME/.gemini/GEMINI.md" "$HOME/.claude/CLAUDE.md"; render
+assert_eq "P43b: the host's GEMINI.md is the rendered head file" "$(readlink "$HOME/.gemini/GEMINI.md")" "$agyhead"
+assert_eq "P43c: a CLAUDE.md linked to GEMINI.md is repointed at GLOBAL.md by the render" "$(readlink "$HOME/.claude/CLAUDE.md")" "$AI_KNOWLEDGE_RENDER/GLOBAL.md"
+rm -f "$HOME/.claude/CLAUDE.md"; echo mine > "$HOME/.claude/CLAUDE.md"; render
+assert_eq "P43c: a CLAUDE.md of the user's own is left" "$(cat "$HOME/.claude/CLAUDE.md")" mine
 
 # P22: the seeded-repository guard and the refusal (both keyed on role-selection.md)
 mkmain 1000; render
@@ -175,7 +232,7 @@ assert_eq "P22: a main within budget renders" "$?" 0
 sum_before=$(md5sum < "$AI_KNOWLEDGE_RENDER/GLOBAL.md")
 mkmain $((agy_core + 1)); render; rc=$?
 assert_eq "P22a: no role-selection.md and a core over agy's budget: the render still exits 0" "$rc" 0
-assert_contains "P22a: and prints the breach with the !! prefix" "$(cat "$tmp/render.err")" "!! breach core rules/global.md $((agy_core + 1)) > $agy_core bytes (agy, global file)"
+assert_contains "P22a: and prints the breach with the !! prefix" "$(cat "$tmp/render.err")" "!! breach core rules/global.md $((agy_core + 1)) > $agy_core bytes (agy, head file)"
 assert_ne "P22a: and renders the new core" "$(md5sum < "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" "$sum_before"
 mkmain 1000; render
 sum_before=$(md5sum < "$AI_KNOWLEDGE_RENDER/GLOBAL.md"); ls -R "$AI_KNOWLEDGE_RENDER" > "$tmp/tree-before"
@@ -184,7 +241,7 @@ render; rc=$?
 assert_eq "P22b: with role-selection.md the same core refuses the render, exit 1" "$rc" 1
 assert_eq "P22b: the previous GLOBAL.md is byte-identical" "$(md5sum < "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" "$sum_before"
 assert_eq "P22b: and the render tree is unchanged" "$(ls -R "$AI_KNOWLEDGE_RENDER" | diff - "$tmp/tree-before" >/dev/null && echo same)" same
-assert_contains "P22b: the output names the layer, its size, its budget and the harness" "$(cat "$tmp/render.err")" "breach core rules/global.md $((agy_core + 1)) > $agy_core bytes (agy, global file)"
+assert_contains "P22b: the output names the layer, its size, its budget and the harness" "$(cat "$tmp/render.err")" "breach core rules/global.md $((agy_core + 1)) > $agy_core bytes (agy, head file)"
 assert_contains "P22b: and says the render is refused" "$(cat "$tmp/render.err")" "refus"
 assert_eq "P22b: no temporary render directory is left" "$(ls -d "$AI_SANDBOX_ROOT"/shared/.knowledge-render.* 2>/dev/null | wc -l | tr -d ' ')" 0
 mkmain 1000; mkdir -p "$main/skills/lead-rules"; printf '| Situation | Role |\n|---|---|\n| any | planner |\n' > "$main/$sel"

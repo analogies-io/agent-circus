@@ -83,7 +83,7 @@ assert_contains "integrator recorded" "$(cat "$AI_KNOWLEDGE_CONFIG")" "INTEGRATO
 assert_eq "main seeded on the remote" "$(git -C "$remote" ls-tree --name-only main | LC_ALL=C sort | tr '\n' ' ')" "README.md decisions.md proposals roles rules skills "
 assert_eq "global rules taken from GEMINI.md without the sandbox block" \
     "$(git -C "$remote" show main:rules/global.md | tr -d '\n')" '# Rules- be brief'
-assert_link "host GEMINI.md points at the render" "$HOME/.gemini/GEMINI.md" "$AI_KNOWLEDGE_RENDER/GLOBAL.md"
+assert_link "host GEMINI.md points at the render's agy head file" "$HOME/.gemini/GEMINI.md" "$AI_KNOWLEDGE_RENDER/agy/GEMINI.md"
 assert_file "host GEMINI.md backed up" "$(ls "$HOME"/.gemini/GEMINI.md.pre-ai-knowledge.* 2>/dev/null | head -1)"
 assert_contains "GLOBAL.md rendered" "$(cat "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" "- be brief"
 assert_file "claude role rendered" "$AI_KNOWLEDGE_RENDER/claude/agents/planner.md"
@@ -409,7 +409,9 @@ assert_eq "propose --push reaches the remote" "$(git -C "$remote" rev-parse "$pb
 # --- create-ai-sandbox.sh mounts the render read-only and the clone read-write
 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start "$proj" >"$tmp/create.out" 2>&1 || cat "$tmp/create.out"
 compose=$(cat "$pdir/docker-compose.yml")
-assert_contains "GLOBAL.md at GEMINI.md, read-only" "$compose" "shared/knowledge/GLOBAL.md:$HOME/.gemini/GEMINI.md:ro\""
+assert_contains "agy head file at GEMINI.md, read-only" "$compose" "shared/knowledge/agy/GEMINI.md:$HOME/.gemini/GEMINI.md:ro\""
+assert_eq "P43a: GLOBAL.md is not bound at GEMINI.md" "$(printf '%s' "$compose" | grep -c "GLOBAL.md:$HOME/.gemini/GEMINI.md")" 0
+assert_contains "P43a: the shared agent-skills store, which carries agy's rest files at ~/.agents/knowledge-core, is mounted" "$compose" "shared/agent-skills:$HOME/.agents"
 assert_contains "GLOBAL.md at CLAUDE.md, read-only" "$compose" "shared/knowledge/GLOBAL.md:$HOME/.claude/CLAUDE.md:ro\""
 assert_contains "GLOBAL.md at codex AGENTS.md, read-only" "$compose" "shared/knowledge/GLOBAL.md:$HOME/.codex/AGENTS.md:ro\""
 assert_contains "claude agents mounted" "$compose" "shared/knowledge/claude/agents:$HOME/.claude/agents:ro\""
@@ -432,7 +434,9 @@ assert_contains "lead block tells the lead about ~/knowledge" "$(cat "$AI_KNOWLE
 assert_eq "all-agents block no longer carries the knowledge note" "$(grep -c 'propose-rule' "$AI_KNOWLEDGE_RENDER/GLOBAL.md")" 0
 assert_eq "sandbox block not written into the repository file" \
     "$(grep -c 'ai-sandbox-environment' "$AI_KNOWLEDGE_ROOT/main/rules/global.md")" 0
-assert_eq "host GEMINI.md still the render symlink after create" "$(readlink "$HOME/.gemini/GEMINI.md")" "$AI_KNOWLEDGE_RENDER/GLOBAL.md"
+assert_eq "host GEMINI.md still the render's head-file symlink after create" "$(readlink "$HOME/.gemini/GEMINI.md")" "$AI_KNOWLEDGE_RENDER/agy/GEMINI.md"
+assert_eq "P43c: after create (which links CLAUDE.md to GEMINI.md first) the host CLAUDE.md is GLOBAL.md" "$(readlink "$HOME/.claude/CLAUDE.md")" "$AI_KNOWLEDGE_RENDER/GLOBAL.md"
+assert_eq "P43e: the knowledge stamp is unchanged" "$(sed -n 's/^AI_SANDBOX_KNOWLEDGE_STAMP=//p' "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh")" 2
 assert_contains "doctor reports knowledge" "$(cat "$AI_SANDBOX_ROOT/image/build/sandbox-doctor")" 'status "knowledge"'
 assert_contains "doctor lists proposal branches" "$(cat "$AI_SANDBOX_ROOT/image/build/sandbox-doctor")" 'proposal/'
 assert_contains "doctor lists pending reports" "$(cat "$AI_SANDBOX_ROOT/image/build/sandbox-doctor")" 'refs/reports/'

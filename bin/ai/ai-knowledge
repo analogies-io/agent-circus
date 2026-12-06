@@ -100,6 +100,9 @@ SIZE_P_AGY=0
 SIZE_L_GLOBAL_CLAUDE=64097
 SIZE_L_GLOBAL_CODEX=1000000
 SIZE_L_GLOBAL_AGY=16000
+# SIZE_L_REST_AGY: a file agy reads by path, as its rest files of the core: the user's figure of 2026-12-05
+# (the same 16 KB as the lead layer's by-path row), so a rest file is at most floor(0.9 * L) bytes.
+SIZE_L_REST_AGY=16000
 # SIZE_L_LEAD_*: the lead layer's own mechanism. Claude Code: row "lead mechanism: Skill body" (250,000,
 # lower bound); codex: row "lead mechanism: reading the skill file by path" (40,000: the shell tool's
 # output cut, so the skill must be one cat); agy: the user's figure, as above. Claude Code's
@@ -551,6 +554,113 @@ sync_main_and_render() {
     return "$rc"
 }
 
+# agy loads a global file of at most B_core(agy) bytes and reads other files by path (P2-T09, spec Q3 (b)).
+# The core is split in file order into a head and rest files by this one function, which size_breaches
+# (check) and cmd_render both call. A passage starts at a '##'/'###' heading or a top-level list item
+# (not inside a code fence); a passage of headings only is joined to the one after it, so an item travels
+# with its sub-items and no file ends on a bare heading. The head is the generated read-the-rest lines
+# (naming each rest file by the path it has in agy's home) then passages up to the budget, cut at a
+# passage boundary; the rest files take the remaining passages, each file at most the rest budget (a
+# single larger passage stays whole in a file of its own, and is a breach). A core that fits whole is the
+# head alone, with no read-the-rest lines. Stdout, one line each: "head <bytes>", "rest <n> <bytes>".
+# With <out dir>: writes <out>/GEMINI.md (head, then the env block file if it exists) and
+# <out>/rest/rest-<n>.md. rc 2: no core file. reads-outside: the head file ~/.gemini/GEMINI.md and the rest
+# files <rest dir>/rest-<n>.md are read by agy runs in sandboxes and on the host, by the paths the head
+# names (PROJECT_MAP.md coupling register, "agy head file and rest files").
+core_split() {   # <core file> <rest dir> [<out dir> [<env block file>]]
+    [ -f "$1" ] || return 2
+    SIZE_E="$SIZE_E" SIZE_P_AGY="$SIZE_P_AGY" SIZE_L_GLOBAL_AGY="$SIZE_L_GLOBAL_AGY" SIZE_L_REST_AGY="$SIZE_L_REST_AGY" \
+    python3 -I - "$1" "$2" "${3:-}" "${4:-}" <<'PYEOF'
+import os, re, sys
+core_path, rest_dir, out_dir, env_block = sys.argv[1:5]
+env = lambda k: int(os.environ[k])
+head_budget = env("SIZE_L_GLOBAL_AGY") * 9 // 10 - env("SIZE_E") - env("SIZE_P_AGY")
+rest_budget = env("SIZE_L_REST_AGY") * 9 // 10
+fd = os.open(core_path, os.O_RDONLY | os.O_NOFOLLOW)   # no link is followed, as the render's own reads
+with os.fdopen(fd, encoding="utf-8") as f:
+    core = f.read()
+
+START = re.compile(r"(#{2,3}\s|[-*+]\s|\d+[.)]\s)")
+HEADING = re.compile(r"#{1,6}\s")
+passages, fence = [], False
+for line in core.splitlines(keepends=True):
+    if line.startswith(("```", "~~~")):
+        fence = not fence
+    if (not passages or (not fence and START.match(line) and not line.startswith(("```", "~~~")))):
+        passages.append("")
+    passages[-1] += line
+# A passage of headings only is joined to the next one.
+merged, carry = [], ""
+for p in passages:
+    p = carry + p
+    carry = ""
+    if all(HEADING.match(l) or not l.strip() for l in p.splitlines()):
+        carry = p
+    else:
+        merged.append(p)
+if carry:
+    merged.append(carry)
+passages = merged
+
+size = lambda text: len(text.encode("utf-8"))
+tidy = lambda text: text.rstrip("\n") + "\n"
+rest_path = lambda n: os.path.join(rest_dir, "rest-%d.md" % n)
+
+def read_block(n):
+    return ("Rules continue in the files below. Read every one of them in full before you act; each holds rules "
+            "of the same weight as this file:\n" + "".join("- %s\n" % rest_path(i) for i in range(1, n + 1)) + "\n")
+
+def layout(n):
+    block = read_block(n)
+    head, i = [], 0
+    while i < len(passages):
+        if head and size(tidy(block + "".join(head) + passages[i])) > head_budget:
+            break
+        head.append(passages[i]); i += 1
+    rests, cur = [], []
+    for p in passages[i:]:
+        if cur and size(tidy("".join(cur) + p)) > rest_budget:
+            rests.append(cur); cur = []
+        cur.append(p)
+    if cur:
+        rests.append(cur)
+    return tidy(block + "".join(head)), [tidy("".join(r)) for r in rests]
+
+if size(tidy(core)) <= head_budget:
+    head, rests = tidy(core), []
+else:
+    n = 1
+    while True:
+        head, rests = layout(n)
+        if len(rests) <= n:
+            break
+        n += 1
+    if not rests:
+        head = tidy(core)   # one passage larger than the head (a breach): nothing to read by path
+    assert len(rests) in (0, n), "split is not a fixed point"
+
+print("head %d" % size(head))
+for i, r in enumerate(rests, 1):
+    print("rest %d %d" % (i, size(r)))
+if out_dir:
+    os.makedirs(os.path.join(out_dir, "rest"), exist_ok=True)
+    tail = ""
+    if env_block and os.path.isfile(env_block):
+        with open(env_block, encoding="utf-8") as f:
+            tail = "\n" + f.read().rstrip("\n") + "\n"
+    with open(os.path.join(out_dir, "GEMINI.md"), "w", encoding="utf-8") as f:
+        f.write(head + tail)
+    for i, r in enumerate(rests, 1):
+        with open(os.path.join(out_dir, "rest", "rest-%d.md" % i), "w", encoding="utf-8") as f:
+            f.write(r)
+PYEOF
+}
+
+# Where the rest files of agy's core live on the host and, by the shared agent-skills store mounted at
+# ~/.agents (container and host homes are equal), in every sandbox: no extra mount, so a sandbox created
+# before this change is unaffected.
+agy_rest_dir() { printf '%s\n' "$HOME/.agents/knowledge-core"; }
+
 # One line per layer over a harness's budget, on stdout; exit 1 if any, 2 if DIR is no knowledge
 # checkout. check and cmd_render both call it, so the render's verdict is the command's. Kinds of line:
 # breach (a layer over a budget it must fit, a selection-table fault), warn (the lead layer against agy,
@@ -564,7 +674,8 @@ size_breaches() {   # <knowledge checkout>
     SIZE_L_ROLE_CLAUDE_NATIVE="$SIZE_L_ROLE_CLAUDE_NATIVE" SIZE_L_ROLE_CODEX_NATIVE="$SIZE_L_ROLE_CODEX_NATIVE" \
     SIZE_L_ROLE_CODEX_PASTE="$SIZE_L_ROLE_CODEX_PASTE" SIZE_L_ROLE_AGY_NATIVE="$SIZE_L_ROLE_AGY_NATIVE" \
     SIZE_L_ROLE_AGY_PASTE="$SIZE_L_ROLE_AGY_PASTE" SIZE_AGY_NATIVE_ROLES="$SIZE_AGY_NATIVE_ROLES" \
-    SIZE_DELEGATE_ROLES="$SIZE_DELEGATE_ROLES" \
+    SIZE_DELEGATE_ROLES="$SIZE_DELEGATE_ROLES" SIZE_L_REST_AGY="$SIZE_L_REST_AGY" \
+    CORE_SPLIT="$(core_split "$1/rules/global.md" "$(agy_rest_dir)" 2>/dev/null)" \
     python3 -I - "$1" <<'PYEOF'
 import os, re, sys
 root = sys.argv[1]
@@ -590,8 +701,17 @@ def size_of(rel):
 core = size_of("rules/global.md")
 if core is not None:
     for harness, key in HARNESSES:
+        if key == "AGY":
+            continue   # agy gets a head file and rest files, measured below from core_split's lines
         check("core", "rules/global.md", core,
               budget(num("SIZE_L_GLOBAL_" + key)) - E - num("SIZE_P_" + key), harness, "global file")
+    for line in env("CORE_SPLIT").splitlines():
+        f = line.split()
+        if f[0] == "head":
+            check("core", "rules/global.md", int(f[1]),
+                  budget(num("SIZE_L_GLOBAL_AGY")) - E - num("SIZE_P_AGY"), "agy", "head file")
+        else:
+            check("core", "rules/global.md", int(f[2]), budget(num("SIZE_L_REST_AGY")), "agy", "rest file " + f[1])
 lead = size_of("skills/lead-rules/SKILL.md")
 if lead is not None:
     kinds = {"CLAUDE": "Skill body", "CODEX": "skill file read by path", "AGY": "skill file read by path"}
@@ -823,6 +943,17 @@ PYEOF
         warn "rendering $KNOWLEDGE_MAIN failed; the previous render in $AI_KNOWLEDGE_RENDER is kept"
         return 1
     fi
+    # agy's global file: the head of the core (with the env block), and the rest files. The same function as
+    # the check calls, so what the check measured is what lands here. GLOBAL.md stays whole for the others.
+    if [ -f "$KNOWLEDGE_MAIN/rules/global.md" ]; then
+        if ! core_split "$KNOWLEDGE_MAIN/rules/global.md" "$(agy_rest_dir)" "$tmp/agy" "$KNOWLEDGE_ENV_BLOCK" >/dev/null; then
+            rm -rf "$tmp"
+            warn "splitting the core for agy failed; the previous render in $AI_KNOWLEDGE_RENDER is kept"
+            return 1
+        fi
+    else
+        mkdir -p "$tmp/agy" && cp "$tmp/GLOBAL.md" "$tmp/agy/GEMINI.md" || { rm -rf "$tmp"; return 1; }
+    fi
     # In place: GLOBAL.md is bind-mounted as a file into running containers, and
     # a replaced inode would be invisible to them until they restart.
     if ! rsync -a --delete --inplace "$tmp/" "$AI_KNOWLEDGE_RENDER/"; then
@@ -835,8 +966,8 @@ PYEOF
     log "rendered $KNOWLEDGE_MAIN -> $AI_KNOWLEDGE_RENDER"
 }
 
-# The host reads the same knowledge as the sandboxes: its GEMINI.md (and through
-# the existing symlink, CLAUDE.md) points at the render, its Claude Code agents
+# The host reads the same knowledge as the sandboxes: its GEMINI.md points at the render's head file
+# for agy and its CLAUDE.md at GLOBAL.md, its Claude Code agents
 # are the rendered roles, and own skills sit beside the third-party ones.
 wire_host() {
     local render="$AI_KNOWLEDGE_RENDER" brain="$HOME/.gemini/GEMINI.md" ts f name
@@ -846,7 +977,22 @@ wire_host() {
         mv "$brain" "$brain.pre-ai-knowledge.$ts"
         log "backed up the hand-maintained ~/.gemini/GEMINI.md -> GEMINI.md.pre-ai-knowledge.$ts"
     fi
-    [ "$(readlink "$brain" 2>/dev/null)" = "$render/GLOBAL.md" ] || ln -sfn "$render/GLOBAL.md" "$brain"
+    [ "$(readlink "$brain" 2>/dev/null)" = "$render/agy/GEMINI.md" ] || ln -sfn "$render/agy/GEMINI.md" "$brain"
+    # create-ai-sandbox.sh and ai-sync link CLAUDE.md to GEMINI.md, which is now only agy's head: repoint it.
+    # A CLAUDE.md of any other kind is the user's own and stays.
+    if [ -L "$HOME/.claude/CLAUDE.md" ] && [ "$(readlink "$HOME/.claude/CLAUDE.md")" = "$brain" ]; then
+        ln -sfn "$render/GLOBAL.md" "$HOME/.claude/CLAUDE.md"
+    fi
+    # agy's rest files at the path the head names, on the host and in the shared store every sandbox mounts at ~/.agents
+    local rest_dir shared_rest
+    rest_dir=$(agy_rest_dir); shared_rest="$AI_SANDBOX_ROOT/shared/agent-skills/knowledge-core"
+    mkdir -p "$rest_dir" "$shared_rest"
+    if [ -d "$render/agy/rest" ]; then
+        rsync -a --delete "$render/agy/rest/" "$rest_dir/"
+        rsync -a --delete "$render/agy/rest/" "$shared_rest/"
+    else
+        find "$rest_dir" "$shared_rest" -mindepth 1 -delete
+    fi
 
     for f in "$HOME"/.claude/agents/*.md; do
         [ -L "$f" ] || continue
