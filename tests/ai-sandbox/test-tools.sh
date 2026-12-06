@@ -260,7 +260,7 @@ for needle in '`headroom`' '`sg` (ast-grep) and `comby`' 'corepack' '`gitleaks`'
               'Networking is bridged' "The sandbox uses the host's timezone" 'Only explicitly passed-through serial ports' 'Double-check what you are doing'; do
     assert_contains "knowledge repository: the all-agents file keeps: $needle" "$kall" "$needle"
 done
-# O20: with every feature on (docker, audio, an IDEA directory, SDKMAN, knowledge configured) the two generated blocks stay
+# O20: with every feature on (docker, audio, an IDEA directory, SDKMAN, knowledge configured, a ten-character language tag) the two generated blocks stay
 # within the pinned SIZE_E and SIZE_E_LEAD of bin/ai/ai-knowledge, the reserves its size budgets subtract.
 mkdir -p "$tmp/idea"
 # the display notes differ in length (rules.sh DISPLAY_NOTE: xpra is the longest, then wayland, none the shortest): measure
