@@ -41,6 +41,8 @@ DISPLAY_NUM="$NESTED_DISPLAY_NUM" \
 CPUSET="$CPUSET" \
 MEM_GB="$MEMORY_GB" \
 LOGINS_MODE="$LOGINS_MODE" \
+LANGUAGE_KEY="$LANGUAGE_VAR" \
+USER_LANGUAGE="$USER_LANGUAGE" \
 KNOWLEDGE_STAMP="$AI_SANDBOX_KNOWLEDGE_STAMP" \
 python3 -I - "$ENV_FILE" <<'PYEOF'
 import os, sys
@@ -73,6 +75,8 @@ managed = {
     # stamp and every caches function is a no-op for it (I8).
     "SANDBOX_BUILD_CACHES": "1",
 }
+# The language is the one managed key written even when empty: the empty value is the remembered "no language".
+managed[os.environ["LANGUAGE_KEY"]] = os.environ.get("USER_LANGUAGE", "")
 MARKER = "# Managed by create-ai-sandbox.sh"
 kept = [
     line for line in open(path, encoding="utf-8").read().splitlines()
@@ -81,7 +85,7 @@ kept = [
 while kept and not kept[-1].strip():
     kept.pop()
 lines = kept + ["", MARKER] + [
-    f"{k}={v}" for k, v in managed.items() if v != ""
+    f"{k}={v}" for k, v in managed.items() if v != "" or k == os.environ["LANGUAGE_KEY"]
 ]
 open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PYEOF

@@ -27,6 +27,17 @@ esac
 assert_contains "the shared brain states the cap" "$(cat "$HOME/.gemini/GEMINI.md")" \
     "capped at 2g of RAM with no swap and 1 CPU core(s)"
 
+# The user's language: one line in the all-agents block when a language is set, none otherwise.
+lang_line() { printf "The user's language is %s (from the host locale or create-ai-sandbox.sh --language)." "$1"; }
+lproj="$tmp/work/lang"; mkdir -p "$lproj"; ldir="$AI_SANDBOX_ROOT/$(ai_sandbox_project_id "$lproj")-agent"
+LC_ALL= LC_MESSAGES= LANG=pl_PL.UTF-8 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start "$lproj" >"$tmp/out.lang" 2>&1 || true
+assert_contains "the shared brain names the user's language"   "$(cat "$HOME/.gemini/GEMINI.md")" "$(lang_line pl_PL)"
+assert_eq       "the line is in the block once"                "$(grep -cF "The user's language is" "$HOME/.gemini/GEMINI.md")" '1'
+assert_contains "the value reaches the container through .env" "$(cat "$ldir/.env")" 'SANDBOX_LANGUAGE=pl_PL'
+assert_contains "and .env is the container's env_file"         "$(cat "$ldir/docker-compose.yml")" '      - .env'
+LC_ALL= LC_MESSAGES= LANG=pl_PL.UTF-8 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start --language=C "$lproj" >"$tmp/out.lang" 2>&1 || true
+assert_eq       "no language, no line"                         "$(grep -cF "The user's language is" "$HOME/.gemini/GEMINI.md")" '0'
+
 # The sandbox must lose to the host under contention and cannot exhaust its process table.
 assert_contains "compose lowers CPU shares"   "$compose" 'cpu_shares: 256'
 # blkio_weight is rejected or ignored on some hosts, so it must stay out.

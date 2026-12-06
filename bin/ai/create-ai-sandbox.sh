@@ -46,6 +46,8 @@ LOGINS_MODE=""          # the SANDBOX_HOST_LOGINS value to record: 0, 1 or empty
 LOGINS_SEED="no"        # yes when the first seed copies the login rows
 MEMORY_GB=""            # --memory=GB; the remembered size, else 2, when empty
 MEMORY_GB_EXPLICIT="no"
+USER_LANGUAGE=""        # --language=TAG; the remembered tag, else the host's locale, when not explicit; empty: none
+USER_LANGUAGE_EXPLICIT="no"
 FORCE_REBUILD="no"
 NO_START="no"
 PROJECT_ARG=""
@@ -91,10 +93,12 @@ options_parse "$@"
 install_require_revision
 project_prerequisites
 options_check_memory
+options_check_language
 resources_budget_gate
 project_resolve
 options_remembered
 options_remembered_memory
+options_remembered_language
 options_remembered_logins
 resources_limits
 options_remembered_display

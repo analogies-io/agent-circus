@@ -74,6 +74,12 @@ Options:
                    Default: 2 (one CPU core). Remembered. The sandbox gets
                    half as many CPU cores as GB, rounded up (see Resources
                    below).
+  --language=TAG   The user's language, a locale tag such as pl_PL or en-US
+                   (letters, digits, _ and - only); the agents are told it in
+                   the sandbox environment notes. Default: the host's locale
+                   (the first non-empty of LC_ALL, LC_MESSAGES, LANG, without
+                   its encoding and modifier). C, POSIX or empty means no
+                   language. Remembered.
   --rebuild        Force a no-cache rebuild of the image. That image is
                    shared by every project, so other sandboxes pick up the new
                    one on their next start.
@@ -212,6 +218,7 @@ for arg in "$@"; do
         --no-audio)    WITH_AUDIO="no";  WITH_AUDIO_EXPLICIT="yes" ;;
         --host-logins) HOST_LOGINS_EXPLICIT="yes" ;;
         --memory=*)   MEMORY_GB="${arg#*=}"; MEMORY_GB_EXPLICIT="yes" ;;
+        --language=*) USER_LANGUAGE="${arg#*=}"; USER_LANGUAGE_EXPLICIT="yes" ;;
         --rebuild)    FORCE_REBUILD="yes" ;;
         --no-start)   NO_START="yes" ;;
         -h|--help)    usage; exit 0 ;;
@@ -251,6 +258,16 @@ options_check_memory() {
 # memory size lives in the lib.
 if [ "$MEMORY_GB_EXPLICIT" = "yes" ] && ! ai_sandbox_whole_gb "$MEMORY_GB"; then
     echo "Invalid --memory=$MEMORY_GB: a whole number of GB" >&2; exit 2
+fi
+}
+
+options_check_language() {
+# A tag ends up in .env, in the compose env_file and in the agents' rules, so only the
+# characters a locale tag has are accepted.
+if [ "$USER_LANGUAGE_EXPLICIT" = "yes" ]; then
+    case "$USER_LANGUAGE" in
+        *[!A-Za-z0-9_-]*) echo "Invalid --language=$USER_LANGUAGE: letters, digits, _ and - only" >&2; exit 2 ;;
+    esac
 fi
 }
 
@@ -306,6 +323,25 @@ if [ "$MEMORY_GB_EXPLICIT" = "no" ]; then
         unset STORED_MEMORY
     fi
 fi
+}
+
+options_remembered_language() {
+# ---------------------------------------------------------------------------
+# The user's language: --language, else the one remembered in .env (the key is
+# there, empty when the choice was "no language"), else the host's locale.
+# USER_LANGUAGE ends up a tag or empty; C, POSIX and "none" mean no language.
+# ---------------------------------------------------------------------------
+if [ "$USER_LANGUAGE_EXPLICIT" = "no" ]; then
+    USER_LANGUAGE=""
+    if [ -f "$ENV_FILE" ] && grep -q "^${LANGUAGE_VAR}=" "$ENV_FILE"; then
+        USER_LANGUAGE=$(ai_sandbox_env_value "$SANDBOX_DIR" "$LANGUAGE_VAR")
+    else
+        # Locale precedence is POSIX's: the first non-empty of the three names the locale.
+        USER_LANGUAGE="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+        USER_LANGUAGE="${USER_LANGUAGE%%.*}"; USER_LANGUAGE="${USER_LANGUAGE%%@*}"
+    fi
+fi
+case "$USER_LANGUAGE" in C|POSIX|none) USER_LANGUAGE="" ;; esac
 }
 
 options_remembered_logins() {
