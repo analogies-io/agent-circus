@@ -564,9 +564,10 @@ sync_main_and_render() {
 # single larger passage stays whole in a file of its own, and is a breach). A core that fits whole is the
 # head alone, with no read-the-rest lines. Stdout, one line each: "head <bytes>", "rest <n> <bytes>".
 # With <out dir>: writes <out>/GEMINI.md (head, then the env block file if it exists) and
-# <out>/rest/rest-<n>.md. rc 2: no core file. reads-outside: the head file ~/.gemini/GEMINI.md and the rest
-# files <rest dir>/rest-<n>.md are read by agy runs in sandboxes and on the host, by the paths the head
-# names (PROJECT_MAP.md coupling register, "agy head file and rest files").
+# <out>/rest/rest-<n>.md. rc 2: no core file.
+# reads-outside: the head file ~/.gemini/GEMINI.md and the rest files <rest dir>/rest-<n>.md are read by
+# agy runs in sandboxes and on the host, by the paths the head names (PROJECT_MAP.md coupling register,
+# "agy's head file and rest files of the core").
 core_split() {   # <core file> <rest dir> [<out dir> [<env block file>]]
     [ -f "$1" ] || return 2
     SIZE_E="$SIZE_E" SIZE_P_AGY="$SIZE_P_AGY" SIZE_L_GLOBAL_AGY="$SIZE_L_GLOBAL_AGY" SIZE_L_REST_AGY="$SIZE_L_REST_AGY" \
