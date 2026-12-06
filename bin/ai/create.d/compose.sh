@@ -230,6 +230,8 @@ if [ ! -f "$AGY_HEAD" ]; then
     AGY_HEAD="${SHARED_DIR}/knowledge/GLOBAL.md"
     warn "The knowledge render has no agy head file yet: agy in this sandbox loads the whole core until it is re-created after 'ai-knowledge render'."
 fi
+# reads-outside: agy in the sandbox reads its skills at ~/.gemini/config/skills, the read-only mount below
+# (PROJECT_MAP.md coupling register, "agy's skills").
 cat <<COMPOSE_KNOWLEDGE
       # Shared knowledge: the rendered main branch of the knowledge repository,
       # read-only, at every path the tools read global rules and roles from.

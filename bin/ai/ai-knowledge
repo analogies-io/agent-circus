@@ -1229,8 +1229,8 @@ wire_host() {
 # does not name is the user's, left alone and named in a warning. A name outside the pattern is never acted on:
 # the record is a plain file anyone may edit, and its names feed a recursive removal. The record written after a
 # run names every directory the render owns, a failed copy included: the next render replaces what is left of it.
-# C-AGYSKILLS: read outside the repository by agy (the host's Antigravity) at ~/.gemini/config/skills, and by
-# the next render through $AI_KNOWLEDGE_ROOT/agy-config-skills.placed (one skill name per line).
+# reads-outside: agy (the host's Antigravity) reads the real copies at ~/.gemini/config/skills; the next render reads
+# $AI_KNOWLEDGE_ROOT/agy-config-skills.placed (one skill name per line), a plain host file anyone may edit.
 AGY_SKILL_NAME_RE='^[a-z0-9][a-z0-9-]{0,63}$'
 place_agy_skills() {   # <render dir>
     local render=$1 dest="$HOME/.gemini/config/skills" rec="$AI_KNOWLEDGE_ROOT/agy-config-skills.placed"
