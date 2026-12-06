@@ -113,7 +113,7 @@ assert_eq "P28: a core that is a link is a breach too" "$rc/$(printf '%s' "$out"
 # a core over Claude Code's and codex's budgets is still measured whole against them
 mkrepo 1000 0 planner 1000; mkcorefile "$repo/rules/global.md" 100 $((cx_core / 200 + 100)) 190; run
 assert_eq "P28c: the same shape over codex's budget prints the codex and Claude Code global-file lines and no agy line" "$(printf '%s\n' "$out" | sed 's/.*(\([^,]*\), .*/\1/' | tr '\n' ',')" "Claude Code,codex,"
-assert_eq "P28d: no line of check names (agy, global file)" "$(printf '%s' "$out" | grep -c 'agy, global')" 0
+assert_eq "P28d: no line of check names agy with the old whole-file kind" "$(printf '%s' "$out" | grep -c 'agy, global')" 0
 
 # the delegate roles agree with ai-delegate's case line
 dl=$(sed -n 's/^case "\$role" in \(.*\)) ;; \*) usage ;; esac$/\1/p' "$REPO_ROOT/bin/ai/image/ai-delegate" | tr '|' '\n' | sort | tr '\n' ' ')
