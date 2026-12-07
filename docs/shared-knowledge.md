@@ -38,7 +38,12 @@ host) or missing. Upgrade in this order:
 1. Install the revision. Run `ai-sandbox-install` (from a clone of dev-tools,
    `ai-sandbox-install --from <the clone>`): it exports the new helpers and the
    knowledge seed as an installed revision and makes `~/.ai-sandbox/bin` a link to it.
-   The helpers are no longer copied from a checkout.
+   The helpers are no longer copied from a checkout. Without a branch or commit it
+   installs that source's `main` (with `--from <the clone>`, the clone's `main`, not
+   the branch you have checked out): name the branch or commit if you want another.
+   The confirmation names the revision as asked, its source, and its short id, date
+   and subject; it warns when the revision is older than, not based on, or cannot be
+   compared with (not in the local repository) the installed one.
 2. Expect refusals. A stopped sandbox whose stamp is not current is refused by
    `ai-sandbox` and `ai-sandbox-restart` with one repair named,
    `create-ai-sandbox.sh <project>`. A running one is entered, nothing is
@@ -70,7 +75,10 @@ host) or missing. Upgrade in this order:
 
 Run `ai-sandbox-install --from <your dev-tools clone>` (or `ai-sandbox-install`
 from the hosting remote once it is set), once per host and again for every
-revision you want to run. It puts `ai-knowledge` and the knowledge seed in the
+revision you want to run. Without a branch or commit it installs that source's
+`main` (for `--from`, the clone's `main`); the confirmation names the revision and
+warns when it is older than, not based on, or cannot be compared with the installed
+one. It puts `ai-knowledge` and the knowledge seed in the
 installed revision that `~/.ai-sandbox/bin` links to. `create-ai-sandbox.sh`
 installs nothing; it refuses until a revision is installed. The in-sandbox
 command `sandbox-knowledge-sync` is not installed on the host: it exists only in

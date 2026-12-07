@@ -141,19 +141,42 @@ installed_commit=""
 case $current_rev in
     rev/*) installed_commit=$(g rev-parse --verify -q "${current_rev#rev/}^{commit}" 2>/dev/null) || installed_commit="" ;;
 esac
+if [ -n "$from" ]; then source_desc="the directory $from_real"; else source_desc="the hosting remote origin"; fi
+brief() { g log --no-decorate --no-notes -n 1 --format='%h %cs %s' "$1" 2>/dev/null || echo "$1"; }
+# <heading> <range>: up to 50 commits of the range, the rest counted
+list_range() {
+    echo "$1"
+    g log --no-decorate --no-notes -n 50 --format='  %h %s' "$2" || true
+    local total
+    total=$(g rev-list --count "$2" 2>/dev/null) || total=0
+    [ "$total" -le 50 ] || echo "  ... and $((total - 50)) older commits not shown"
+}
 {
-    echo "Revision to install: $COMMIT"
+    echo "Revision to install: $revision (from $source_desc)"
+    echo "                     $(brief "$COMMIT")"
     if [ -n "$installed_commit" ]; then
-        echo "Installed now:       $installed_commit"
-        echo "Commits:"
-        g log --no-decorate --no-notes -n 50 --format='  %h %s' "$installed_commit..$COMMIT" || true
-        total=$(g rev-list --count "$installed_commit..$COMMIT" 2>/dev/null) || total=0
-        [ "$total" -le 50 ] || echo "  ... and $((total - 50)) older commits not shown"
+        echo "Installed now:       $(brief "$installed_commit")"
+        if g merge-base --is-ancestor "$installed_commit" "$COMMIT" 2>/dev/null; then
+            list_range "Commits:" "$installed_commit..$COMMIT"
+        else
+            if g merge-base --is-ancestor "$COMMIT" "$installed_commit" 2>/dev/null; then
+                echo "WARNING: this revision is OLDER than the installed one"
+            else
+                echo "WARNING: this revision is not based on the installed one"
+            fi
+            list_range "Commits this install removes:" "$COMMIT..$installed_commit"
+            if [ "$(g rev-list --count "$installed_commit..$COMMIT" 2>/dev/null || echo 0)" -gt 0 ]; then
+                list_range "Commits this install adds:" "$installed_commit..$COMMIT"
+            fi
+        fi
         echo "Changed paths:"
         g diff --no-ext-diff --no-textconv --name-status "$installed_commit" "$COMMIT" -- "${EXPORT_ROOTS[@]}" | sed 's/^/  /' || true
+    elif [ "${current_rev#rev/}" != "$current_rev" ]; then
+        echo "Installed now:       ${current_rev#rev/}"
+        echo "WARNING: the installed revision is not in the local repository, so it cannot be compared; this may be older than or unrelated to it"
+        echo "Files:               $(g ls-tree -r --name-only "$COMMIT" -- "${EXPORT_ROOTS[@]}" | wc -l | tr -d ' ')"
     else
         echo "Installed now:       nothing"
-        g log --no-decorate --no-notes -n 1 --format='  %h %s' "$COMMIT" || true
         echo "Files:               $(g ls-tree -r --name-only "$COMMIT" -- "${EXPORT_ROOTS[@]}" | wc -l | tr -d ' ')"
     fi
 } | ai_sandbox_display_clean
