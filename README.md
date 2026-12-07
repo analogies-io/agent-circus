@@ -55,7 +55,7 @@ git clone https://github.com/analogies-io/agent-circus.git
 cd agent-circus
 bin/ai/ai-sandbox-install   # first run: creates ~/.ai-sandbox/installed/src.git, then says it has no hosting remote
 git --git-dir="$HOME/.ai-sandbox/installed/src.git" remote add origin https://github.com/analogies-io/agent-circus.git
-bin/ai/ai-sandbox-install   # fetches main, shows what it installs, asks, installs into ~/.ai-sandbox
+bin/ai/ai-sandbox-install   # fetches main, shows the branch, short id, date and subject (and a WARNING if it is older than the installed revision), asks, installs into ~/.ai-sandbox
 ```
 
 `ai-sandbox-install` adds a block to your `~/.bashrc` that puts `~/.ai-sandbox/bin`
@@ -75,7 +75,7 @@ Log in to your agents inside the sandbox; each project keeps its own logins
 other commands are `ai-sandbox-stop`, `ai-sandbox-restart`, `ai-sandbox-rm`,
 `ai-sandbox-account`, `ai-sandbox-gc` and `ai-sandbox-attach`; `create-ai-sandbox.sh --help`
 documents all of them and every option (`--display`, `--memory`, `--language`, `--with-docker`, ...).
-Update later with `ai-sandbox-install` (default revision: `main`).
+Update later with `ai-sandbox-install` (default revision: `main`, which may be older than what you run: read the confirmation, it warns on a downgrade).
 
 ## Delegation to agy and codex
 

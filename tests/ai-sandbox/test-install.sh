@@ -185,7 +185,18 @@ rc=$(ANS=n DOCKER_STUB_IMAGES="$(ai_sandbox_image_name base)" inst old --from "$
 out=$(cat "$T/out")
 assert_contains "--from: the header names the directory" "$out" "Revision to install: old (from the directory $(readlink -f "$W2"))"
 assert_contains "--from: a downgrade still warns" "$out" "$WARN_OLDER"
-[ -n "${SHOW_SAMPLE-}" ] && printf '%s\n' "$SAMPLE_DOWNGRADE" >&2
+# the installed revision is not in src.git (src.git re-created): named, warned, not "nothing"
+installed_id=$(readlink "$INST/current"); installed_id=${installed_id#rev/}
+rm -rf "$INST/src.git"; git init -q --bare "$INST/src.git"; ORIGIN3="$T/origin-old.git"; git init -q --bare "$ORIGIN3"; git -C "$W2" push -q "$ORIGIN3" "$d1:refs/heads/main"   # holds no commit of the installed one
+git --git-dir="$INST/src.git" remote add origin "$ORIGIN3"
+rc=$(ANS=n inst)
+out=$(cat "$T/out")
+assert_contains "unresolvable installed: its bare id" "$out" "Installed now:       $installed_id"
+assert_contains "unresolvable installed: warned that it cannot be compared" "$out" "WARNING: the installed revision is not in the local repository, so it cannot be compared"
+assert_eq "unresolvable installed: not shown as nothing" "$(grep -c 'nothing' <<<"$out")" 0
+SAMPLE_UNRESOLVABLE=$out
+
+[ -n "${SHOW_SAMPLE-}" ] && printf '%s\n\n%s\n' "$SAMPLE_DOWNGRADE" "$SAMPLE_UNRESOLVABLE" >&2
 
 # ===========================================================================
 # O7: a partial export left by an interrupted run

@@ -171,6 +171,10 @@ list_range() {
         fi
         echo "Changed paths:"
         g diff --no-ext-diff --no-textconv --name-status "$installed_commit" "$COMMIT" -- "${EXPORT_ROOTS[@]}" | sed 's/^/  /' || true
+    elif [ "${current_rev#rev/}" != "$current_rev" ]; then
+        echo "Installed now:       ${current_rev#rev/}"
+        echo "WARNING: the installed revision is not in the local repository, so it cannot be compared; this may be older than or unrelated to it"
+        echo "Files:               $(g ls-tree -r --name-only "$COMMIT" -- "${EXPORT_ROOTS[@]}" | wc -l | tr -d ' ')"
     else
         echo "Installed now:       nothing"
         echo "Files:               $(g ls-tree -r --name-only "$COMMIT" -- "${EXPORT_ROOTS[@]}" | wc -l | tr -d ' ')"
