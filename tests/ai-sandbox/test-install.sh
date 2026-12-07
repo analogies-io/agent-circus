@@ -178,6 +178,7 @@ assert_contains "diverged: warning" "$out" "$WARN_DIVERGED"
 assert_eq "diverged: not the older warning" "$(grep -c OLDER <<<"$out")" 0
 assert_contains "diverged: the commit's own line" "$out" "$(short "$ds") $(cdate "$ds") side revision"
 assert_contains "diverged: the commits the install removes" "$out" "  $(short "$d3") newest revision"
+assert_contains "diverged: the commits the install adds" "$out" "Commits this install adds:"$'\n'"  $(short "$ds") side revision"
 
 # the source is the --from directory
 rc=$(ANS=n DOCKER_STUB_IMAGES="$(ai_sandbox_image_name base)" inst old --from "$W2")
