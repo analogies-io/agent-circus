@@ -104,6 +104,8 @@ case "$compose" in
     *) TESTS_RUN=$((TESTS_RUN + 1)); _pass "host ~/.gemini/config is not mounted" ;;
 esac
 
+assert_eq "no knowledge: no mount at ~/.gemini/config/skills" "$(printf '%s\n' "$compose" | grep -c "$HOME/.gemini/config/skills")" 0
+
 # The table's third field is the path inside the SANDBOX dir, which differs from
 # the container path for the Electron dirs, and is empty where the data lives
 # only in the container's writable layer. Migration and gc depend on this.

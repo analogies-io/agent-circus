@@ -4,6 +4,9 @@
 
 readonly MARKER_BEGIN='<!-- BEGIN dev-tools:ai-sandbox-environment -->'
 readonly MARKER_END='<!-- END dev-tools:ai-sandbox-environment -->'
+# Same text as ENV_LEAD_BEGIN and ENV_LEAD_END in bin/ai/ai-knowledge, which strips the pair.
+readonly MARKER_LEAD_BEGIN='<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->'
+readonly MARKER_LEAD_END='<!-- END dev-tools:ai-sandbox-environment-lead -->'
 
 rules_shared_brain() {
 # ---------------------------------------------------------------------------
@@ -114,11 +117,7 @@ TOOL_NOTES="- \`headroom\` -- token compression for tool output, logs and files
 - \`gitleaks\` -- secret scanner behind the repository's git hooks (\`git config core.hooksPath .githooks\`).
 - Claude Code plugins ${CLAUDE_PLUGIN_NAMES} are installed at container start (log: \`/tmp/claude-plugins.log\`); \`sandbox-doctor\` lists any missing.
 - \`nano\` and \`net-tools\` (\`ifconfig\`, \`netstat\`, \`route\`) are also installed.
-- \`agy -p \"<prompt>\" --model <id>\` may receive project content (it is an
-  approved model provider here). Call it as one bare command with the prompt
-  right after \`-p\`, before \`--model\`; do not chain it with other commands. If
-  \`agy models\` says it is not signed in, use Claude instead.
-${DELEGATE_NOTES}- \`./gradlew --offline\` works for what the host has downloaded, and the
+- \`./gradlew --offline\` works for what the host has downloaded, and the
   network stays available; writes to the Gradle and Maven caches are
   discarded at the next container start; the host's \`gradle.properties\`,
   \`init.d\` and Maven settings are absent. If \`sandbox-doctor\` reports the
@@ -179,6 +178,17 @@ integrator sandbox receives it.
 "
 fi
 
+LANGUAGE_NOTE=""
+if [ -n "$USER_LANGUAGE" ]; then
+    LANGUAGE_NOTE="- The user's language is ${USER_LANGUAGE} (from the host locale or create-ai-sandbox.sh --language).
+"
+fi
+
+LEAD_TTL_NOTE="- The subagent prompt-cache TTL is already one hour here, set by the
+  environment variable CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL, which overrides
+  settings.json. Do not set it again.
+"
+
 SANDBOX_BLOCK="${MARKER_BEGIN}
 ## AI sandbox environment (dev-tools/bin/ai/create-ai-sandbox.sh)
 
@@ -221,32 +231,45 @@ Environment notes:
   exception: writes to them are discarded at every start.
 - Only explicitly passed-through serial ports are visible under /dev. No other
   host USB device is reachable: /dev/bus/usb is not mounted.
-- The subagent prompt-cache TTL is already one hour here, set by the
-  environment variable CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL, which overrides
-  settings.json. Do not set it again.
-${KNOWLEDGE_NOTE}
+${LANGUAGE_NOTE}
 Double-check what you are doing, and whether it addresses the request, before acting.
 ${MARKER_END}"
+
+# Notes only the lead acts on (it delegates, sets the spawn cache lifetime and proposes rules): kept
+# out of the block every agent reads; with a knowledge repository the render appends them to the lead skill.
+LEAD_BLOCK="${MARKER_LEAD_BEGIN}
+## AI sandbox environment: lead notes
+
+These notes are for the lead session only; no other agent acts on them.
+
+- \`agy -p \"<prompt>\" --model <id>\` may receive project content (it is an
+  approved model provider here). Call it as one bare command with the prompt
+  right after \`-p\`, before \`--model\`; do not chain it with other commands. If
+  \`agy models\` says it is not signed in, use Claude instead.
+${DELEGATE_NOTES}${LEAD_TTL_NOTE}${KNOWLEDGE_NOTE}${MARKER_LEAD_END}"
 
 if [ "$KNOWLEDGE" = "yes" ]; then
     # The rules file is rendered from the knowledge repository. The block lives
     # beside the checkout and the render appends it; it never enters the repository.
     printf '%s\n' "$SANDBOX_BLOCK" > "$AI_KNOWLEDGE_ROOT/sandbox-environment.md"
+    printf '%s\n' "$LEAD_BLOCK" > "$AI_KNOWLEDGE_ROOT/sandbox-environment-lead.md"
     "$SCRIPT_DIR/ai-knowledge" render >/dev/null || warn "knowledge render failed; see above"
-    log "Updated the ai-sandbox block in $AI_KNOWLEDGE_ROOT/sandbox-environment.md (rendered into GLOBAL.md)"
+    log "Updated the ai-sandbox blocks in $AI_KNOWLEDGE_ROOT/sandbox-environment.md (rendered into GLOBAL.md) and sandbox-environment-lead.md (appended to the lead skill)"
 else
-SANDBOX_BLOCK="$SANDBOX_BLOCK" python3 -I - "$SHARED_BRAIN" "$MARKER_BEGIN" "$MARKER_END" <<'PYEOF'
+SANDBOX_BLOCK="$SANDBOX_BLOCK" LEAD_BLOCK="$LEAD_BLOCK" python3 -I - "$SHARED_BRAIN" "$MARKER_BEGIN" "$MARKER_END" "$MARKER_LEAD_BEGIN" "$MARKER_LEAD_END" <<'PYEOF'
 import os, re, sys
-path, begin, end = sys.argv[1], sys.argv[2], sys.argv[3]
-block = os.environ["SANDBOX_BLOCK"]
+path = sys.argv[1]
+pairs = [(sys.argv[2], sys.argv[3]), (sys.argv[4], sys.argv[5])]
+blocks = [os.environ["SANDBOX_BLOCK"], os.environ["LEAD_BLOCK"]]
 with open(path, encoding="utf-8") as f:
     content = f.read()
-pattern = re.compile(r"\n*" + re.escape(begin) + r".*?" + re.escape(end) + r"\n*", re.DOTALL)
-content = pattern.sub("\n", content).rstrip("\n")
+for begin, end in pairs:
+    pattern = re.compile(r"\n*" + re.escape(begin) + r".*?" + re.escape(end) + r"\n*", re.DOTALL)
+    content = pattern.sub("\n", content).rstrip("\n")
 with open(path, "w", encoding="utf-8") as f:
-    f.write((content + "\n\n" if content else "") + block + "\n")
+    f.write((content + "\n\n" if content else "") + "\n\n".join(blocks) + "\n")
 PYEOF
-log "Updated the ai-sandbox block in ~/.gemini/GEMINI.md"
+log "Updated the ai-sandbox blocks in ~/.gemini/GEMINI.md"
 fi
 
 # The previous version generated a .agentrules file in every project. Neither

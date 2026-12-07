@@ -37,6 +37,10 @@
 #       (AI_KNOWLEDGE_JOBS, default 4)
 #   ai-knowledge render
 #       render main into the shared store
+#   ai-knowledge check [--repo DIR]
+#       exit 1 with one line per layer over a harness's budget, per selection-table fault; warn and
+#       unavailable lines set no status. The render prints the same lines and, where the repository
+#       has skills/lead-rules/role-selection.md, refuses on a breach and keeps the previous render
 #   ai-knowledge status [PROJECT_DIR]
 #       config and the last sync status
 #   ai-knowledge proposals [--repo DIR]
@@ -62,11 +66,69 @@ ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
 
 KNOWLEDGE_MAIN="$AI_KNOWLEDGE_ROOT/main"
 # create-ai-sandbox.sh writes the generated "AI sandbox environment" block here
-# instead of into GEMINI.md; the render appends it to rules/global.md.
+# instead of into GEMINI.md; the render appends it to rules/global.md. The notes only the lead acts on
+# go to the second file; the render appends those to the rendered skill lead-rules, never to GLOBAL.md.
 KNOWLEDGE_ENV_BLOCK="$AI_KNOWLEDGE_ROOT/sandbox-environment.md"
+KNOWLEDGE_ENV_LEAD_BLOCK="$AI_KNOWLEDGE_ROOT/sandbox-environment-lead.md"
 GIT_TIMEOUT="${AI_KNOWLEDGE_GIT_TIMEOUT:-60}"
 ENV_BEGIN='<!-- BEGIN dev-tools:ai-sandbox-environment -->'
 ENV_END='<!-- END dev-tools:ai-sandbox-environment -->'
+ENV_LEAD_BEGIN='<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->'
+ENV_LEAD_END='<!-- END dev-tools:ai-sandbox-environment-lead -->'
+
+# Size budgets (C3): a layer must fit what each harness loads whole, with 10% to spare.
+# Every constant below is read by size_breaches (check and the render) and by
+# tests/ai-sandbox/test-tools.sh (SIZE_E, SIZE_E_LEAD) and test-check.sh; a limit is a row of
+# docs/superpowers/evidence/2026-12-05-roles-and-rules-layering-limits.md ("the limits table").
+# Budgets, in bytes: core  floor(0.9 * L_GLOBAL) - SIZE_E - SIZE_P,
+#                    lead  floor(0.9 * L_LEAD) - SIZE_E_LEAD, role floor(0.9 * L_ROLE).
+# SIZE_E: the all-agents environment block rendered into GLOBAL.md, at most this many bytes with
+# every feature on (--with-docker, --audio, knowledge configured, SDKMAN present, a 35-character
+# --language tag); pinned by tests/ai-sandbox/test-tools.sh, which measured it with the longest
+# display note (xpra): 5,286.
+SIZE_E=5300
+# SIZE_E_LEAD: the lead environment block appended to the rendered lead skill, same test, measured 2,522.
+SIZE_E_LEAD=2700
+# SIZE_P_*: bytes the harness adds beside the core. Claude Code: none found (limits table, row
+# "Claude Code global"); codex: its project cap (32,768) excludes the global file (row "codex project
+# summed with global"); agy: 0 is an inference (project cap taken per file), not probed.
+SIZE_P_CLAUDE=0
+SIZE_P_CODEX=0
+SIZE_P_AGY=0
+# SIZE_L_GLOBAL_*: loaded whole up to, global file. Limits table rows "Claude Code global" (64,097, a
+# lower bound) and "codex global" (1,000,000, a lower bound), so those budgets are conservative; agy:
+# the user's figure of 2026-12-05 (about 16 KB, not measured), not a limits-table measurement.
+SIZE_L_GLOBAL_CLAUDE=64097
+SIZE_L_GLOBAL_CODEX=1000000
+SIZE_L_GLOBAL_AGY=16000
+# SIZE_L_REST_AGY: a file agy reads by path, as its rest files of the core: the user's figure of 2026-12-05
+# (the same 16 KB as the lead layer's by-path row), so a rest file is at most floor(0.9 * L) bytes.
+SIZE_L_REST_AGY=16000
+# SIZE_L_LEAD_*: the lead layer's own mechanism. Claude Code: row "lead mechanism: Skill body" (250,000,
+# lower bound); codex: row "lead mechanism: reading the skill file by path" (40,000: the shell tool's
+# output cut, so the skill must be one cat); agy: the user's figure, as above. Claude Code's
+# SessionStart hook (10,000 characters, main session only) is not a phase-1 mechanism and enters no constant.
+SIZE_L_LEAD_CLAUDE=250000
+SIZE_L_LEAD_CODEX=40000
+SIZE_L_LEAD_AGY=16000
+# SIZE_L_ROLE_*: a role file by delivery mechanism. Claude Code native agent file: row "role (native
+# agent file)" (250,097 bytes of file, a lower bound); codex agents/*.toml: row "role by agents/*.toml"
+# (250,000, lower bound); codex paste through -c developer_instructions (the ai-delegate path): row
+# "role by developer_instructions through -c" (125,000, lower bound); agy by --agent and pasted into
+# the prompt: the user's figure, rows "role by --agent" and "role pasted into the prompt".
+SIZE_L_ROLE_CLAUDE_NATIVE=250097
+SIZE_L_ROLE_CODEX_NATIVE=250000
+SIZE_L_ROLE_CODEX_PASTE=125000
+SIZE_L_ROLE_AGY_NATIVE=16000
+SIZE_L_ROLE_AGY_PASTE=16000
+# SIZE_AGY_NATIVE_ROLES: whether agy's native agent files are checked. yes because the limits table row
+# "agy role by --agent" shows --agent <name> delivers ~/.gemini/agents/<name>.md, while the row "agy agent
+# listing" shows no session list (the roles reach agy only by that flag).
+SIZE_AGY_NATIVE_ROLES=yes
+# SIZE_DELEGATE_ROLES: the roles ai-delegate accepts, the ones pasted into the prompt (agy) or given
+# through -c (codex). Consumer: bin/ai/image/ai-delegate, the `case "$role" in` line; a test in
+# test-check.sh fails when the two differ.
+SIZE_DELEGATE_ROLES="scout writer second-reviewer"
 
 log()  { printf '  %s\n' "$*"; }
 warn() { printf '!! %s\n' "$*" >&2; }
@@ -283,14 +345,15 @@ cmd_init() {
     log "done. Sandboxes pick the knowledge up on their next sync (a re-run of create-ai-sandbox.sh, or 'ai-knowledge sync [--all]'); agents in their next session."
 }
 
-# The host's GEMINI.md without the block create-ai-sandbox.sh generates, which
-# the render appends again from its own file.
+# The host's GEMINI.md without the two blocks create-ai-sandbox.sh generates, which
+# the render appends again from their own files.
 strip_env_block() {   # <src> <dst>
-    SRC="$1" DST="$2" ENV_BEGIN="$ENV_BEGIN" ENV_END="$ENV_END" python3 -I - <<'PYSTRIP'
+    SRC="$1" DST="$2" ENV_BEGIN="$ENV_BEGIN" ENV_END="$ENV_END" ENV_LEAD_BEGIN="$ENV_LEAD_BEGIN" ENV_LEAD_END="$ENV_LEAD_END" python3 -I - <<'PYSTRIP'
 import os, re
 text = open(os.environ["SRC"], encoding="utf-8").read()
-pattern = re.compile(r"\n*" + re.escape(os.environ["ENV_BEGIN"]) + r".*?" + re.escape(os.environ["ENV_END"]) + r"\n*", re.DOTALL)
-text = pattern.sub("\n", text).strip("\n")
+for begin, end in (("ENV_BEGIN", "ENV_END"), ("ENV_LEAD_BEGIN", "ENV_LEAD_END")):
+    pattern = re.compile(r"\n*" + re.escape(os.environ[begin]) + r".*?" + re.escape(os.environ[end]) + r"\n*", re.DOTALL)
+    text = pattern.sub("\n", text).strip("\n")
 open(os.environ["DST"], "w", encoding="utf-8").write(text + "\n")
 PYSTRIP
 }
@@ -401,7 +464,11 @@ seed_main() {
     find "$KNOWLEDGE_MAIN" -path "$KNOWLEDGE_MAIN/.git" -prune -o -exec chmod u+w {} +
     mkdir -p "$KNOWLEDGE_MAIN/rules"
     src="$HOME/.gemini/GEMINI.md"
-    [ -L "$src" ] && src=$(readlink -f "$src")
+    # A wired host's link resolves to agy's head file, which lacks the tail of the core: seed from the whole one.
+    if [ -L "$src" ]; then
+        src=$(readlink -f "$src")
+        [ "$src" != "$(readlink -f "$AI_KNOWLEDGE_RENDER/agy/GEMINI.md" 2>/dev/null)" ] || src="$AI_KNOWLEDGE_RENDER/GLOBAL.md"
+    fi
     if [ -s "$src" ]; then
         strip_env_block "$src" "$KNOWLEDGE_MAIN/rules/global.md"
         log "rules/global.md taken from ~/.gemini/GEMINI.md"
@@ -492,6 +559,442 @@ sync_main_and_render() {
     return "$rc"
 }
 
+# agy loads a global file of at most B_core(agy) bytes and reads other files by path (P2-T09, spec Q3 (b)).
+# The core is split in file order into a head and rest files by this one function, which size_breaches
+# (check) and cmd_render both call. A passage starts at a '##'/'###' heading or a top-level list item
+# (not inside a code fence); a passage of headings only is joined to the one after it, so an item travels
+# with its sub-items and no file ends on a bare heading. The head is the generated read-the-rest lines
+# (naming each rest file by the path it has in agy's home) then passages up to the budget, cut at a
+# passage boundary; the rest files take the remaining passages, each file at most the rest budget (a
+# single larger passage stays whole in a file of its own, and is a breach). A core that fits whole is the
+# head alone, with no read-the-rest lines. Stdout, one line each: "head <bytes>", "rest <n> <bytes>".
+# With <out dir>: writes <out>/GEMINI.md (head, then the env block file if it exists) and
+# <out>/rest/rest-<n>.md. rc 2: no core file.
+# reads-outside: the head file ~/.gemini/GEMINI.md and the rest files <rest dir>/rest-<n>.md are read by
+# agy runs in sandboxes and on the host, by the paths the head names (PROJECT_MAP.md coupling register,
+# "agy's head file and rest files of the core").
+core_split() {   # <core file> <rest dir> [<out dir> [<env block file>]]
+    [ -f "$1" ] || return 2
+    SIZE_E="$SIZE_E" SIZE_P_AGY="$SIZE_P_AGY" SIZE_L_GLOBAL_AGY="$SIZE_L_GLOBAL_AGY" SIZE_L_REST_AGY="$SIZE_L_REST_AGY" \
+    python3 -I - "$1" "$2" "${3:-}" "${4:-}" <<'PYEOF'
+import os, re, sys
+core_path, rest_dir, out_dir, env_block = sys.argv[1:5]
+env = lambda k: int(os.environ[k])
+head_budget = env("SIZE_L_GLOBAL_AGY") * 9 // 10 - env("SIZE_E") - env("SIZE_P_AGY")
+rest_budget = env("SIZE_L_REST_AGY") * 9 // 10
+fd = os.open(core_path, os.O_RDONLY | os.O_NOFOLLOW)   # no link is followed, as the render's own reads
+with os.fdopen(fd, encoding="utf-8") as f:
+    core = f.read()
+
+START = re.compile(r"(#{2,3}\s|[-*+]\s|\d+[.)]\s)")
+HEADING = re.compile(r"#{1,6}\s")
+passages, fence = [], False
+for line in core.splitlines(keepends=True):
+    if line.startswith(("```", "~~~")):
+        fence = not fence
+    if (not passages or (not fence and START.match(line) and not line.startswith(("```", "~~~")))):
+        passages.append("")
+    passages[-1] += line
+# A passage of headings only is joined to the next one.
+merged, carry = [], ""
+for p in passages:
+    p = carry + p
+    carry = ""
+    if all(HEADING.match(l) or not l.strip() for l in p.splitlines()):
+        carry = p
+    else:
+        merged.append(p)
+if carry:
+    merged.append(carry)
+passages = merged
+# The head must hold everything through the first item of the first "##" section (the passage that opens
+# with that heading, joined to its first item): in the core that is the permissions, secrets and
+# destructive-git rules, which must not land only in a rest file. If it does not fit, the head is over
+# budget and the check says so. A core with no "##" heading must hold its first passage.
+# The section's heading is among the passage's leading heading lines: a title with no text of its own is
+# joined in front of it.
+def opens_section(p):
+    for l in p.splitlines():
+        if l.startswith("## "):
+            return True
+        if l.strip() and not HEADING.match(l):
+            return False
+    return False
+required = 1
+for k, p in enumerate(passages):
+    if opens_section(p):
+        required = k + 1
+        break
+
+size = lambda text: len(text.encode("utf-8"))
+tidy = lambda text: text.rstrip("\n") + "\n"
+rest_path = lambda n: os.path.join(rest_dir, "rest-%d.md" % n)
+
+def read_block(n):
+    return ("Rules continue in the files below. Read every one of them in full before you act; each holds rules "
+            "of the same weight as this file:\n" + "".join("- %s\n" % rest_path(i) for i in range(1, n + 1)) + "\n")
+
+def layout(n):
+    block = read_block(n)
+    head, i = [], 0
+    while i < len(passages):
+        if len(head) >= required and size(tidy(block + "".join(head) + passages[i])) > head_budget:
+            break
+        head.append(passages[i]); i += 1
+    rests, cur = [], []
+    for p in passages[i:]:
+        if cur and size(tidy("".join(cur) + p)) > rest_budget:
+            rests.append(cur); cur = []
+        cur.append(p)
+    if cur:
+        rests.append(cur)
+    return tidy(block + "".join(head)), [tidy("".join(r)) for r in rests]
+
+if size(tidy(core)) <= head_budget:
+    head, rests = tidy(core), []
+else:
+    n = 1
+    while True:
+        head, rests = layout(n)
+        if len(rests) <= n:
+            break
+        n += 1
+    if not rests:
+        head = tidy(core)   # one passage larger than the head (a breach): nothing to read by path
+    assert len(rests) in (0, n), "split is not a fixed point"
+
+print("head %d" % size(head))
+for i, r in enumerate(rests, 1):
+    print("rest %d %d" % (i, size(r)))
+if out_dir:
+    os.makedirs(os.path.join(out_dir, "rest"), exist_ok=True)
+    tail = ""
+    if env_block and os.path.isfile(env_block):
+        with open(env_block, encoding="utf-8") as f:
+            tail = "\n" + f.read().rstrip("\n") + "\n"
+    with open(os.path.join(out_dir, "GEMINI.md"), "w", encoding="utf-8") as f:
+        f.write(head + tail)
+    for i, r in enumerate(rests, 1):
+        with open(os.path.join(out_dir, "rest", "rest-%d.md" % i), "w", encoding="utf-8") as f:
+            f.write(r)
+PYEOF
+}
+
+# The skill block: one Python source, printed here once and loaded by the render's and the check's
+# heredocs through the environment (SKILL_BLOCK_PY), so what the check measures is what the render writes.
+# Offers skill_block(root, text), skill_render(root, text) and skill_size(root, text): the declaration
+# `on-demand-skills: <name>[, <name>]...` of a role file or the lead layer, the block built from each
+# declared skill's description, the text with the key line removed and the block appended, and its bytes.
+# A ValueError (bad name, a name twice, no description) and a missing skill file fail the caller.
+# reads-outside: the block text is read by every harness's agents (roles/README.md of the knowledge
+# repository, PROJECT_MAP.md coupling register); its wording is the skills-layer spec's contract.
+skill_block_py() {
+    cat <<'PYSRC'
+import os, re
+SKILL_KEY = re.compile(r"^on-demand-skills[ \t]*:(.*)$")
+SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+SKILL_FM = re.compile(r"^(---\n)(.*?)(\n---\n?.*)$", re.DOTALL)
+SKILL_INTRO = ("Each skill below holds rules you apply only at the moment its description names. When that "
+               "moment comes, load the skill before you act: through your tool's skill mechanism where it "
+               "lists the skill, otherwise by reading the file at its path.")
+
+def skill_names(text):
+    m = SKILL_FM.match(text)
+    if not m:
+        return []
+    for line in m.group(2).split("\n"):
+        k = SKILL_KEY.match(line)
+        if k:
+            value = k.group(1).strip()
+            names = [n.strip() for n in value.split(",")] if value else []
+            for n in names:
+                if not SKILL_NAME.fullmatch(n):
+                    raise ValueError("on-demand-skills names %r, outside [a-z0-9][a-z0-9-]{0,63}" % n)
+            for n in names:
+                if names.count(n) > 1:
+                    raise ValueError("on-demand-skills names %s twice" % n)
+            return names
+    return []
+
+def skill_description(root, name):
+    try:
+        fd = os.open(os.path.join(root, "skills", name, "SKILL.md"), os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, encoding="utf-8") as f:
+            m = SKILL_FM.match(f.read())
+    except (OSError, UnicodeDecodeError):
+        raise ValueError("skill %s has no readable skills/%s/SKILL.md" % (name, name))
+    for line in (m.group(2).split("\n") if m else []):
+        d = re.match(r"^description[ \t]*:(.*)$", line)
+        if d:
+            v = d.group(1).strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                v = v[1:-1]
+            return v
+    raise ValueError("skill %s has no description" % name)
+
+def skill_block(root, text):
+    names = skill_names(text)
+    if not names:
+        return ""
+    items = "".join("- `%s`: %s Path: `~/.agents/skills/%s/SKILL.md`\n" % (n, skill_description(root, n), n) for n in names)
+    return "## Skills you can load\n\n" + SKILL_INTRO + "\n\n" + items
+
+def skill_render(root, text):
+    m = SKILL_FM.match(text)
+    if not m:
+        return text
+    lines = m.group(2).split("\n")
+    if not any(SKILL_KEY.match(l) for l in lines):
+        return text
+    block = skill_block(root, text)
+    text = m.group(1) + "\n".join(l for l in lines if not SKILL_KEY.match(l)) + m.group(3)
+    return text.rstrip("\n") + "\n\n" + block if block else text
+
+def skill_size(root, text):
+    return len(skill_render(root, text).encode("utf-8"))
+PYSRC
+}
+
+# Where the rest files of agy's core live on the host and, by the shared agent-skills store mounted at
+# ~/.agents (container and host homes are equal), in every sandbox: no extra mount, so a sandbox created
+# before this change is unaffected.
+agy_rest_dir() { printf '%s\n' "$HOME/.agents/knowledge-core"; }
+
+# One line per layer over a harness's budget, on stdout; exit 1 if any, 2 if DIR is no knowledge
+# checkout. check and cmd_render both call it, so the render's verdict is the command's. Kinds of line:
+# breach (a layer over a budget it must fit, a selection-table fault, a reference no file resolves, a bad skill
+# declaration), warn (the lead layer against agy,
+# Q3 re-asked after phase 2), unavailable (a role over agy's native budget only: not shipped there).
+size_breaches() {   # <knowledge checkout>
+    [ -d "$1" ] && [ -r "$1" ] && { [ -d "$1/rules" ] || [ -d "$1/roles" ] || [ -d "$1/skills" ]; } || return 2
+    SIZE_E="$SIZE_E" SIZE_E_LEAD="$SIZE_E_LEAD" \
+    SIZE_P_CLAUDE="$SIZE_P_CLAUDE" SIZE_P_CODEX="$SIZE_P_CODEX" SIZE_P_AGY="$SIZE_P_AGY" \
+    SIZE_L_GLOBAL_CLAUDE="$SIZE_L_GLOBAL_CLAUDE" SIZE_L_GLOBAL_CODEX="$SIZE_L_GLOBAL_CODEX" SIZE_L_GLOBAL_AGY="$SIZE_L_GLOBAL_AGY" \
+    SIZE_L_LEAD_CLAUDE="$SIZE_L_LEAD_CLAUDE" SIZE_L_LEAD_CODEX="$SIZE_L_LEAD_CODEX" SIZE_L_LEAD_AGY="$SIZE_L_LEAD_AGY" \
+    SIZE_L_ROLE_CLAUDE_NATIVE="$SIZE_L_ROLE_CLAUDE_NATIVE" SIZE_L_ROLE_CODEX_NATIVE="$SIZE_L_ROLE_CODEX_NATIVE" \
+    SIZE_L_ROLE_CODEX_PASTE="$SIZE_L_ROLE_CODEX_PASTE" SIZE_L_ROLE_AGY_NATIVE="$SIZE_L_ROLE_AGY_NATIVE" \
+    SIZE_L_ROLE_AGY_PASTE="$SIZE_L_ROLE_AGY_PASTE" SIZE_AGY_NATIVE_ROLES="$SIZE_AGY_NATIVE_ROLES" \
+    SIZE_DELEGATE_ROLES="$SIZE_DELEGATE_ROLES" SIZE_L_REST_AGY="$SIZE_L_REST_AGY" \
+    SKILL_BLOCK_PY="$(skill_block_py)" \
+    CORE_SPLIT="$(core_split "$1/rules/global.md" "$(agy_rest_dir)" 2>&1; echo "rc=$?")" \
+    python3 -I - "$1" <<'PYEOF'
+import os, re, sys
+root = sys.argv[1]
+env = lambda k: os.environ[k]
+exec(env("SKILL_BLOCK_PY"))
+num = lambda k: int(env(k))
+budget = lambda limit: limit * 9 // 10          # floor(0.9 x L)
+E, E_LEAD = num("SIZE_E"), num("SIZE_E_LEAD")
+HARNESSES = (("Claude Code", "CLAUDE"), ("codex", "CODEX"), ("agy", "AGY"))
+breaches = []
+
+def check(layer, path, size, limit, harness, kind, verdict="breach", note=""):
+    if size > limit:
+        breaches.append("%s %s %s %d > %d bytes (%s, %s)%s" % (verdict, layer, path, size, limit, harness, kind, note))
+        if verdict == "breach":
+            status.append(1)
+
+status = []
+
+def size_of(rel):
+    p = os.path.join(root, rel)
+    return os.path.getsize(p) if os.path.isfile(p) else None
+
+core = size_of("rules/global.md")
+if core is not None:
+    for harness, key in HARNESSES:
+        if key == "AGY":
+            continue   # agy gets a head file and rest files, measured below from core_split's lines
+        check("core", "rules/global.md", core,
+              budget(num("SIZE_L_GLOBAL_" + key)) - E - num("SIZE_P_" + key), harness, "global file")
+    split_lines = env("CORE_SPLIT").splitlines()
+    split_rc = split_lines.pop().split("=")[1]
+    if split_rc != "0":
+        # unreadable (a link, bytes that are no UTF-8): agy's budget cannot be judged, which is itself a breach
+        reason = split_lines[-1] if split_lines else "core_split failed"
+        breaches.append("breach core rules/global.md cannot be split for agy (%s)" % reason); status.append(1)
+        split_lines = []
+    for line in split_lines:
+        f = line.split()
+        if f[0] == "head":
+            check("core", "rules/global.md", int(f[1]),
+                  budget(num("SIZE_L_GLOBAL_AGY")) - E - num("SIZE_P_AGY"), "agy", "head file")
+        else:
+            check("core", "rules/global.md", int(f[2]), budget(num("SIZE_L_REST_AGY")), "agy", "rest file " + f[1])
+# What is measured is what the render writes (skill_size, the one implementation the render calls too): the
+# declaration key line gone, the block of the declared skills in, a role ending with the newline the render adds.
+# The lead layer is measured as the render writes it before the lead env block, which E_LEAD stands for.
+def rendered_size(rel, role):
+    full = os.path.join(root, rel)
+    if not os.path.isfile(full):
+        return None, []
+    raw = open(full, "rb").read()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return len(raw) + (0 if raw.endswith(b"\n") or not role else 1), []   # the render refuses it; the size stays a size
+    if role and not text.endswith("\n"):
+        text += "\n"
+    try:
+        return skill_size(root, text), skill_names(text)
+    except ValueError as e:
+        # a typo in a declaration is a breach line naming the file and the skill, not a traceback; the file is then unmeasured
+        breaches.append("breach declaration %s: %s" % (rel, e)); status.append(1)
+        return None, []
+role_declared, lead_declared = set(), set()
+declares = {}   # file -> the skills it declares, for the reference check
+lead, lead_names = rendered_size("skills/lead-rules/SKILL.md", False)
+lead_declared.update(lead_names)
+declares["skills/lead-rules/SKILL.md"] = lead_names
+if lead is not None:
+    kinds = {"CLAUDE": "Skill body", "CODEX": "skill file read by path", "AGY": "skill file read by path"}
+    for harness, key in HARNESSES:
+        # agy: a warning only, the lead layer reaches it by path as today; Q3 for it is re-asked after phase 2
+        agy = key == "AGY"
+        check("lead", "skills/lead-rules/SKILL.md", lead,
+              budget(num("SIZE_L_LEAD_" + key)) - E_LEAD, harness, kinds[key],
+              "warn" if agy else "breach",
+              "; Q3 for the lead layer is re-asked after phase 2" if agy else "")
+roles_dir = os.path.join(root, "roles")
+delegate = env("SIZE_DELEGATE_ROLES").split()
+if os.path.isdir(roles_dir):
+    for fn in sorted(os.listdir(roles_dir)):
+        if not fn.endswith(".md") or fn.lower() == "readme.md":
+            continue
+        rel, name = "roles/" + fn, fn[:-3]
+        size, role_names = rendered_size(rel, True)
+        if size is None:
+            continue
+        role_declared.update(role_names)
+        declares[rel] = role_names
+        check("role", rel, size, budget(num("SIZE_L_ROLE_CLAUDE_NATIVE")), "Claude Code", "native agent file")
+        check("role", rel, size, budget(num("SIZE_L_ROLE_CODEX_NATIVE")), "codex", "agents/*.toml")
+        if name in delegate:
+            check("role", rel, size, budget(num("SIZE_L_ROLE_CODEX_PASTE")), "codex", "role through -c, ai-delegate")
+        if env("SIZE_AGY_NATIVE_ROLES") == "yes":
+            # over agy's budget only: the render omits the agent file, the role is unavailable there;
+            # a delegate role must reach agy (ai-delegate reads it), so for it this is a breach
+            check("role", rel, size, budget(num("SIZE_L_ROLE_AGY_NATIVE")), "agy", "agent file, --agent",
+                  "breach" if name in delegate else "unavailable")
+        if name in delegate:
+            check("role", rel, size, budget(num("SIZE_L_ROLE_AGY_PASTE")), "agy", "role pasted, ai-delegate")
+
+# Skills a holder declares are read by path by the harness that loads them. A skill a role declares must fit
+# agy's by-path budget (a rest file's); one only the lead declares must fit codex's lead budget (a breach) and
+# warns above agy's. An undeclared skill is not read. A repository without the selection table has not been
+# through the layering: its skill lines are warnings, as its other layers' are not refused by the render.
+SEL = "skills/lead-rules/role-selection.md"
+skill_verdict = "breach" if os.path.isfile(os.path.join(root, SEL)) else "warn"
+for name in sorted(role_declared | lead_declared):
+    rel = "skills/%s/SKILL.md" % name
+    size = size_of(rel)
+    if name in role_declared:
+        check("skill", rel, size, budget(num("SIZE_L_REST_AGY")), "agy", "skill file read by path", skill_verdict)
+    else:
+        check("skill", rel, size, budget(num("SIZE_L_LEAD_CODEX")), "codex", "skill file read by path", skill_verdict)
+        check("skill", rel, size, budget(num("SIZE_L_REST_AGY")), "agy", "skill file read by path", "warn")
+
+# reads-outside: skills/lead-rules/role-selection.md, rendered to ~/.agents/skills/lead-rules/role-selection.md and read by path
+# by the lead session to choose a role (PROJECT_MAP.md coupling register, "role-selection.md").
+# The role-selection table (skills/lead-rules/role-selection.md), read where it exists: rows are the lines
+# starting "|" below a header line holding "Situation"; the role is the last cell without spaces and
+# backticks. A "|" line above the first header, or a list line of the index of kinds, is no row.
+sel_text = None
+if os.path.isfile(os.path.join(root, SEL)):
+    sel_text = open(os.path.join(root, SEL), encoding="utf-8").read()
+    sel_size = size_of(SEL)
+    # B_sel: the smallest by-path L of the harnesses the lead runs on, no environment block
+    check("selection", SEL, sel_size, budget(min(num("SIZE_L_LEAD_CODEX"), num("SIZE_L_LEAD_AGY"))), "agy", "file read by path")
+    rows, in_table = set(), False
+    for line in sel_text.splitlines():
+        if not line.lstrip().startswith("|"):
+            in_table = False
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if "Situation" in line:
+            in_table = True
+        elif in_table and not all(re.fullmatch(r":?-+:?", c) for c in cells):
+            rows.add(cells[-1].replace("`", "").strip())
+    names = sorted(fn[:-3] for fn in (os.listdir(roles_dir) if os.path.isdir(roles_dir) else [])
+                   if fn.endswith(".md") and fn.lower() != "readme.md")
+    for name in names:
+        if name not in rows:
+            breaches.append("breach selection roles/%s.md is in no row of %s" % (name, SEL)); status.append(1)
+    for row in sorted(rows):
+        if row not in names:
+            breaches.append("breach selection %s row names no role file: %s" % (SEL, row)); status.append(1)
+    # reads-outside: the knowledge repository's file structure (rules/global.md, skills/lead-rules/SKILL.md,
+    # roles/*.md) and the rule texts' wording "the rule|rules|item|items <key>"; read by knowledge-integrate step 3
+    # through this check and by the render's refusal (PROJECT_MAP.md coupling register, "reference check").
+    # The reference check, in the same repositories as the selection check: a reference to a key (a top-level item's
+    # bold lead-in without its final full stop, or a ## / ### heading) that one of the files holds, and that neither
+    # the referring file nor the core holds, is a breach unless its clause says "where your role holds it". Keys are
+    # read on the raw text (a lead-in may wrap over lines), references on whitespace-collapsed text; the longest key
+    # wins and a key counts at a word boundary; the clause runs to the next ";", ". " or ")" after the key.
+    # Skills that a role or the lead layer declares are read too (a skill nothing declares is not): their keys are
+    # known, and each is a referrer. A reference in a role or the lead layer resolves in the file, the core or a
+    # skill it declares; in a skill, in itself, the core or every file that declares it. A skill's reference to a key
+    # held by a file that does not declare it is a breach (no resolution through a skill every declarer also declares).
+    # It sees no reference to a key no file holds and no dependency through a defined term.
+    skill_files = sorted("skills/%s/SKILL.md" % n for n in role_declared | lead_declared
+                         if os.path.isfile(os.path.join(root, "skills", n, "SKILL.md")))
+    REF_FILES = ["rules/global.md", "skills/lead-rules/SKILL.md"] + ["roles/" + n + ".md" for n in names] + skill_files
+    declarers = {sf: [f for f, ns in declares.items() if sf.split("/")[1] in ns] for sf in skill_files}
+    ref_text = {}
+    for rel in REF_FILES:
+        full = os.path.join(root, rel)
+        if os.path.isfile(full):
+            ref_text[rel] = open(full, encoding="utf-8", errors="replace").read()
+    def keys_of(text):
+        found = set()
+        for m in re.finditer(r"^- \*\*((?:(?!\n\n).)+?)\*\*", text, re.M | re.S):
+            found.add(re.sub(r"\s+", " ", m.group(1)).strip().rstrip("."))
+        for m in re.finditer(r"^#{2,3} +(.+?) *$", text, re.M):
+            found.add(re.sub(r"\s+", " ", m.group(1)).strip())
+        found.discard("")
+        return found
+    held = {rel: keys_of(t) for rel, t in ref_text.items()}
+    all_keys = sorted(set().union(*held.values()) if held else set(), key=len, reverse=True)
+    core_keys = held.get("rules/global.md", set())
+    ref_start = re.compile(r"\bthe (?:rules?|items?) ")
+    for rel in sorted(ref_text):
+        flat = re.sub(r"\s+", " ", ref_text[rel])
+        dangling = set()
+        for m in ref_start.finditer(flat):
+            rest = flat[m.end():]
+            key = next((k for k in all_keys if rest.startswith(k) and not re.match(r"\w", rest[len(k):len(k) + 1])), None)
+            if key is None or key in held[rel] or key in core_keys:
+                continue
+            if rel in declarers:
+                if declarers[rel] and all(key in held.get(d, set()) for d in declarers[rel]):
+                    continue
+            elif any(key in held.get(sf, set()) for sf in ["skills/%s/SKILL.md" % n for n in declares.get(rel, [])]):
+                continue
+            clause = re.split(r";|\. |\)", rest[len(key):], 1)[0]
+            if "where your role holds it" not in clause:
+                dangling.add(key)
+        for key in sorted(dangling):
+            breaches.append('breach reference %s names "%s", held by neither the file, rules/global.md nor %s'
+                            % (rel, key, "every file that declares it" if rel in declarers else "a skill it declares")); status.append(1)
+print("\n".join(breaches))
+sys.exit(1 if status else 0)
+PYEOF
+}
+
+cmd_check() {
+    local repo="$KNOWLEDGE_MAIN" rc=0
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --repo)   [ $# -ge 2 ] || { warn "--repo needs a directory"; return 2; }; repo=$2; shift 2 ;;
+            --repo=*) repo=${1#*=}; shift ;;
+            *)        warn "unknown argument: $1"; return 2 ;;
+        esac
+    done
+    size_breaches "$repo" || rc=$?
+    [ "$rc" -ne 2 ] || warn "$repo is not a readable knowledge checkout"
+    return "$rc"
+}
+
 # Under 'cmd_render || ...' errexit is off inside, so every step is checked
 # here; the previous render is replaced only once all of them passed.
 cmd_render() {
@@ -499,11 +1002,24 @@ cmd_render() {
     command -v python3 >/dev/null 2>&1 || { warn "python3 is required to render; the previous render is kept"; return 1; }
     command -v rsync   >/dev/null 2>&1 || { warn "rsync is required to render; the previous render is kept"; return 1; }
     mkdir -p "$AI_SANDBOX_ROOT/shared" "$AI_KNOWLEDGE_RENDER" || return 1
-    local tmp
+    # The verdict is the command's own. A repository with skills/lead-rules/role-selection.md has gone through
+    # the layering: a breach refuses the render before anything is written. One without it (seed_main's) is
+    # only warned, as in phase 1, so ai-knowledge init never fails on a seeded repository.
+    local verdict vrc=0 unavailable tmp
+    verdict=$(size_breaches "$KNOWLEDGE_MAIN" 2>/dev/null) || vrc=$?
+    [ -z "$verdict" ] || printf '%s\n' "$verdict" | sed 's/^/!! /' >&2
+    if [ "$vrc" -eq 1 ] && [ -f "$KNOWLEDGE_MAIN/skills/lead-rules/role-selection.md" ]; then
+        warn "refused: the check found a breach (lines above); the previous render in $AI_KNOWLEDGE_RENDER is kept"
+        return 1
+    fi
+    # Roles over agy's budget only are not shipped to agy (the check's "unavailable" lines)
+    unavailable=$(printf '%s\n' "$verdict" | sed -n 's|^unavailable role roles/\([^ ]*\)\.md .*|\1|p' | tr '\n' ' ')
     tmp=$(mktemp -d "$AI_SANDBOX_ROOT/shared/.knowledge-render.XXXXXX") || return 1
-    if ! python3 -I - "$KNOWLEDGE_MAIN" "$tmp" "$KNOWLEDGE_ENV_BLOCK" <<'PYEOF'
+    if ! SKILL_BLOCK_PY="$(skill_block_py)" python3 -I - "$KNOWLEDGE_MAIN" "$tmp" "$KNOWLEDGE_ENV_BLOCK" "$KNOWLEDGE_ENV_LEAD_BLOCK" "$unavailable" <<'PYEOF'
 import os, re, shutil, stat, sys
-main, out, env_block = sys.argv[1:4]
+exec(os.environ["SKILL_BLOCK_PY"])
+main, out, env_block, env_lead_block, unavailable_agy = sys.argv[1:6]
+unavailable_agy = unavailable_agy.split()
 
 def refuse(path, why):
     sys.exit("refused: %s %s" % (os.path.relpath(path, main), why))
@@ -550,7 +1066,7 @@ def drop_claude_keys(text):
     m = re.match(r"^(---\n)(.*?)(\n---\n?.*)$", text, re.DOTALL)
     if not m:
         return text
-    kept = [l for l in m.group(2).split("\n") if not re.match(r"(tools|model|effort)\s*:", l)]
+    kept = [l for l in m.group(2).split("\n") if not re.match(r"(tools|model|effort|disallowedTools|on-demand-skills)\s*:", l)]
     return m.group(1) + "\n".join(kept) + m.group(3)
 
 def toml_string(s):
@@ -578,6 +1094,12 @@ if os.path.isdir(roles):
         text = read_main(os.path.join(roles, fn))
         if not text.endswith("\n"):
             text += "\n"
+        # The declaration key is no copy's content: the key line goes, the block of the declared skills comes
+        # after the body (a role with no declaration is rendered as it is).
+        try:
+            text = skill_render(main, text)
+        except ValueError as e:
+            refuse(os.path.join(roles, fn), "declares a skill wrongly: %s" % e)
         meta, body = frontmatter(text)
         name = meta.get("name") or fn[:-3]
         if not ROLE_NAME.fullmatch(name):
@@ -585,12 +1107,14 @@ if os.path.isdir(roles):
         description = meta.get("description", "")
         body = body.strip("\n") + "\n"
         # Claude Code subagents read the canonical format as is. Gemini CLI
-        # gets it without the front matter's tools:, model: and effort: keys, because
+        # gets it without the front matter's tools:, model:, effort: and disallowedTools: keys, because
         # its tool names, model names and effort levels differ from Claude's.
         with open(os.path.join(out, "claude/agents", name + ".md"), "w", encoding="utf-8") as f:
             f.write(text)
-        with open(os.path.join(out, "gemini/agents", name + ".md"), "w", encoding="utf-8") as f:
-            f.write(drop_claude_keys(text))
+        # keyed by file name: that is what the check's unavailable line names
+        if fn[:-3] not in unavailable_agy:
+            with open(os.path.join(out, "gemini/agents", name + ".md"), "w", encoding="utf-8") as f:
+                f.write(drop_claude_keys(text))
         # Antigravity has no agent types; a model-decision rule with the role's
         # description is the closest thing, for projects that link it in.
         with open(os.path.join(out, "antigravity/rules", name + ".md"), "w", encoding="utf-8") as f:
@@ -603,7 +1127,7 @@ if os.path.isdir(roles):
         # as developer_instructions, and nothing else.
         # reads-outside: bin/ai/image/ai-delegate --runtime codex extracts the text between the
         # `developer_instructions = '''` line and the closing `'''` line; keep both on their own lines.
-        not_lead = "You are not the lead; the lead's persona in the global rules does not apply to you.\n\n"
+        not_lead = "You are not the lead; the rules of the skill `lead-rules` do not apply to you.\n\n"
         with open(os.path.join(out, "codex/agents", name + ".toml"), "w", encoding="utf-8") as f:
             f.write("name = %s\ndescription = %s\ndeveloper_instructions = '''\n%s%s'''\n"
                     % (toml_string(name), toml_string(description), not_lead, body.replace("'''", "'' '")))
@@ -614,11 +1138,40 @@ if os.path.isdir(skills):
         src = os.path.join(skills, fn)
         if os.path.isdir(src) and os.path.isfile(os.path.join(src, "SKILL.md")):
             shutil.copytree(src, os.path.join(out, "skills", fn))
+
+# The lead skill: its declaration key goes and its block follows the body; the notes only the lead acts on
+# end it, after the block. A main without the skill gets the notes nowhere.
+lead_skill = os.path.join(out, "skills", "lead-rules", "SKILL.md")
+if os.path.isfile(lead_skill):
+    skill_text = read(lead_skill)
+    try:
+        rendered = skill_render(main, skill_text)
+    except ValueError as e:
+        refuse(os.path.join(main, "skills", "lead-rules", "SKILL.md"), "declares a skill wrongly: %s" % e)
+    if os.path.isfile(env_lead_block):
+        rendered = rendered.rstrip("\n") + "\n\n" + read(env_lead_block).rstrip("\n") + "\n"
+    if rendered != skill_text:
+        with open(lead_skill, "w", encoding="utf-8") as f:
+            f.write(rendered)
+else:
+    if os.path.isfile(env_lead_block):
+        sys.stderr.write("!! %s exists but main has no skills/lead-rules/SKILL.md; the lead notes are left out\n" % env_lead_block)
 PYEOF
     then
         rm -rf "$tmp"
         warn "rendering $KNOWLEDGE_MAIN failed; the previous render in $AI_KNOWLEDGE_RENDER is kept"
         return 1
+    fi
+    # agy's global file: the head of the core (with the env block), and the rest files. The same function as
+    # the check calls, so what the check measured is what lands here. GLOBAL.md stays whole for the others.
+    if [ -f "$KNOWLEDGE_MAIN/rules/global.md" ]; then
+        if ! core_split "$KNOWLEDGE_MAIN/rules/global.md" "$(agy_rest_dir)" "$tmp/agy" "$KNOWLEDGE_ENV_BLOCK" >/dev/null; then
+            rm -rf "$tmp"
+            warn "splitting the core for agy failed; the previous render in $AI_KNOWLEDGE_RENDER is kept"
+            return 1
+        fi
+    else
+        mkdir -p "$tmp/agy" && cp "$tmp/GLOBAL.md" "$tmp/agy/GEMINI.md" || { rm -rf "$tmp"; return 1; }
     fi
     # In place: GLOBAL.md is bind-mounted as a file into running containers, and
     # a replaced inode would be invisible to them until they restart.
@@ -632,8 +1185,8 @@ PYEOF
     log "rendered $KNOWLEDGE_MAIN -> $AI_KNOWLEDGE_RENDER"
 }
 
-# The host reads the same knowledge as the sandboxes: its GEMINI.md (and through
-# the existing symlink, CLAUDE.md) points at the render, its Claude Code agents
+# The host reads the same knowledge as the sandboxes: its GEMINI.md points at the render's head file
+# for agy and its CLAUDE.md at GLOBAL.md, its Claude Code agents
 # are the rendered roles, and own skills sit beside the third-party ones.
 wire_host() {
     local render="$AI_KNOWLEDGE_RENDER" brain="$HOME/.gemini/GEMINI.md" ts f name
@@ -643,7 +1196,22 @@ wire_host() {
         mv "$brain" "$brain.pre-ai-knowledge.$ts"
         log "backed up the hand-maintained ~/.gemini/GEMINI.md -> GEMINI.md.pre-ai-knowledge.$ts"
     fi
-    [ "$(readlink "$brain" 2>/dev/null)" = "$render/GLOBAL.md" ] || ln -sfn "$render/GLOBAL.md" "$brain"
+    [ "$(readlink "$brain" 2>/dev/null)" = "$render/agy/GEMINI.md" ] || ln -sfn "$render/agy/GEMINI.md" "$brain"
+    # create-ai-sandbox.sh and ai-sync link CLAUDE.md to GEMINI.md, which is now only agy's head: repoint it.
+    # A CLAUDE.md of any other kind is the user's own and stays.
+    if [ -L "$HOME/.claude/CLAUDE.md" ] && [ "$(readlink "$HOME/.claude/CLAUDE.md")" = "$brain" ]; then
+        ln -sfn "$render/GLOBAL.md" "$HOME/.claude/CLAUDE.md"
+    fi
+    # agy's rest files at the path the head names, on the host and in the shared store every sandbox mounts at ~/.agents
+    local rest_dir shared_rest
+    rest_dir=$(agy_rest_dir); shared_rest="$AI_SANDBOX_ROOT/shared/agent-skills/knowledge-core"
+    mkdir -p "$rest_dir" "$shared_rest"
+    if [ -d "$render/agy/rest" ]; then
+        rsync -a --delete "$render/agy/rest/" "$rest_dir/"
+        rsync -a --delete "$render/agy/rest/" "$shared_rest/"
+    else
+        find "$rest_dir" "$shared_rest" -mindepth 1 -delete
+    fi
 
     for f in "$HOME"/.claude/agents/*.md; do
         [ -L "$f" ] || continue
@@ -666,6 +1234,56 @@ wire_host() {
         rsync -a --delete "$f" "$AI_SANDBOX_ROOT/shared/agent-skills/skills/$name/"
     done
     link_skills_into "$HOME"
+    place_agy_skills "$render"
+}
+
+# agy reads skills from ~/.gemini/config/skills, as real directories (how it treats a linked one is not known).
+# The names this function placed are in one host file, outside the render (whose rsync --delete would remove it)
+# and outside what ai-sync mirrors. Only a recorded name is ever replaced or removed; a directory the record
+# does not name is the user's, left alone and named in a warning. A name outside the pattern is never acted on:
+# the record is a plain file anyone may edit, and its names feed a recursive removal. The record written after a
+# run names every directory the render owns, a failed copy included: the next render replaces what is left of it.
+# reads-outside: agy (the host's Antigravity) reads the real copies at ~/.gemini/config/skills; the next render reads
+# $AI_KNOWLEDGE_ROOT/agy-config-skills.placed (one skill name per line), a plain host file anyone may edit.
+AGY_SKILL_NAME_RE='^[a-z0-9][a-z0-9-]{0,63}$'
+place_agy_skills() {   # <render dir>
+    local render=$1 dest="$HOME/.gemini/config/skills" rec="$AI_KNOWLEDGE_ROOT/agy-config-skills.placed"
+    local f name line d
+    local -A old=() new=() have=()
+    if [ -f "$rec" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            if [[ $line =~ $AGY_SKILL_NAME_RE ]]; then old[$line]=1
+            else [ -z "$line" ] || warn "agy skills: ignored the record line '${line:0:70}' in $rec (not a skill name)"; fi
+        done < "$rec"
+    fi
+    mkdir -p "$dest" || { warn "agy skills: cannot create $dest; nothing placed"; return 0; }
+    for f in "$render"/skills/*/; do
+        [ -d "$f" ] || continue
+        name=$(basename "$f")
+        [[ $name =~ $AGY_SKILL_NAME_RE ]] || { warn "agy skills: $name is not a valid skill directory name; not placed for agy"; continue; }
+        have[$name]=1; d="$dest/$name"
+        if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+            # created by this run: owned even if the copy fails, so the next render replaces what is left of it
+            new[$name]=1
+            rsync -a "$f" "$d/" || warn "agy skills: copying $name to $d failed; the next render replaces it"
+        elif [ -n "${old[$name]:-}" ] && [ -d "$d" ] && [ ! -L "$d" ]; then
+            new[$name]=1
+            rsync -a --delete "$f" "$d/" || warn "agy skills: updating $d failed; the next render replaces it"
+        elif [ -n "${old[$name]:-}" ]; then
+            # recorded, but the path is a link or a file now: the user's, left as it is and dropped from the record
+            warn "agy skills: $d is recorded as placed by the render but is now a $([ -L "$d" ] && echo link || echo file); left as it is and dropped from the record (remove it once to hand it back to the render)"
+        else
+            warn "agy skills: $d exists and is not recorded as placed by the render; left as it is (remove it once to hand it back to the render)"
+        fi
+    done
+    for name in "${!old[@]}"; do
+        [ -z "${have[$name]:-}" ] || continue
+        d="$dest/$name"
+        if [ -L "$d" ]; then rm -f -- "$d"; elif [ -d "$d" ]; then rm -rf -- "$d"; fi
+    done
+    # the record names every directory the render owns: the recorded ones it kept and the ones it created now
+    { for name in "${!new[@]}"; do printf '%s\n' "$name"; done | LC_ALL=C sort; } > "$rec.tmp" && mv -f "$rec.tmp" "$rec" \
+        || warn "agy skills: cannot write $rec"
 }
 
 # Relative symlinks from each tool's skills directory into ~/.agents/skills,
@@ -707,6 +1325,8 @@ prepare_targets() {
         root="$(readlink -f "$sb")/$d"
         ai_sandbox_nofollow mkdir "$root" agents || true
     done
+    # agy's skills mount (compose.sh) hides what the sandbox keeps at .gemini/config/skills, so the target is made here
+    ai_sandbox_nofollow mkdir "$(readlink -f "$sb")/.gemini" config/skills || true
     for f in .gemini/GEMINI.md .claude/CLAUDE.md .codex/AGENTS.md; do
         d=${f%%/*}; root="$(readlink -f "$sb")/$d"
         if [ -L "$sb/$f" ]; then warn "$sb/$f is a link; left as it is, not written through"
@@ -1533,6 +2153,7 @@ case "${1:-}" in
     _sync-clone) shift; cmd_sync_clone "$@" ;;
     render)    lock_take "$AI_KNOWLEDGE_ROOT/.lock" || die "another ai-knowledge holds $AI_KNOWLEDGE_ROOT/.lock; try again"
                cmd_render || exit 1 ;;
+    check) shift; cmd_check "$@" || exit $? ;;
     status)    shift; cmd_status "$@" ;;
     proposals) shift; cmd_proposals "$@" ;;
     reports)   shift; cmd_reports "$@" ;;

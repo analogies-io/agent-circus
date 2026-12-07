@@ -428,5 +428,126 @@ rc=$(fromrun "$T/hostlinks/proj" main)
 assert_eq "--from the repository through a link above the stamped project: exit 0" "$rc" 0
 assert_eq "it installed the repository's commit" "$(readlink "$INST/current")" "rev/$sc1"
 
+# ===========================================================================
+# Settings entries: the host's ~/.claude/settings.json gets the statusLine and the
+# SessionStart lead-rules-hook entries when absent, never overwrites a different one.
+# ===========================================================================
+S3="$T/settwork"; mkwork "$S3"; set_c1=$(commit "$S3" "settings one")
+SETTINGS() { printf '%s/.claude/settings.json' "$HOME"; }
+pj() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(eval(sys.argv[2]),sort_keys=True))' "$(SETTINGS)" "$1"; }
+HOOK_CMD='~/.ai-sandbox/bin/lead-rules-hook'
+STATUS_JSON='{"command": "~/.ai-sandbox/bin/context-statusline", "refreshInterval": 10, "type": "command"}'
+set_install() { rm -rf "$AI_SANDBOX_ROOT/installed/current" "$AI_SANDBOX_ROOT/installed/rev"; DOCKER_STUB_IMAGES="$(ai_sandbox_image_name base)" inst --from "$S3" main; }
+nbak() { find "$HOME/.claude" -maxdepth 1 -name 'settings.json.bak*' | wc -l | tr -d ' '; }
+
+# no ~/.claude at all: created, both entries
+new_home
+rc=$(set_install)
+assert_eq "no settings file: install exit 0" "$rc" 0
+assert_eq "no settings file: statusLine written" "$(pj 'd["statusLine"]')" "$STATUS_JSON"
+assert_eq "no settings file: hook entry written" "$(pj 'd["hooks"]["SessionStart"]')" \
+    '[{"hooks": [{"command": "'"$HOOK_CMD"'", "type": "command"}]}]'
+assert_eq "no settings file: no backup (nothing to back up)" "$(nbak)" 0
+assert_contains "the summary names the settings change" "$(cat "$T/out")" 'settings.json'
+# a second run (another revision) changes nothing: bytes equal, no new backup
+before=$(sha256sum "$(SETTINGS)")
+set_c2=$(commit "$S3" "settings two")
+rc=$(set_install)
+assert_eq "second run: exit 0" "$rc" 0
+assert_eq "second run: file unchanged" "$(sha256sum "$(SETTINGS)")" "$before"
+assert_eq "second run: no backup written" "$(nbak)" 0
+
+# existing file with other keys, no statusLine, no hooks: keys kept, backup holds the old bytes
+new_home; mkdir -p "$HOME/.claude"
+printf '{"model": "opus", "permissions": {"allow": ["Bash(ls)"]}, "env": {"A": "1"}}' > "$(SETTINGS)"
+old=$(cat "$(SETTINGS)")
+rc=$(set_install)
+assert_eq "other keys: install exit 0" "$rc" 0
+assert_eq "other keys: model kept" "$(pj 'd["model"]')" '"opus"'
+assert_eq "other keys: permissions kept" "$(pj 'd["permissions"]')" '{"allow": ["Bash(ls)"]}'
+assert_eq "other keys: env kept" "$(pj 'd["env"]')" '{"A": "1"}'
+assert_eq "other keys: statusLine added" "$(pj 'd["statusLine"]')" "$STATUS_JSON"
+assert_eq "other keys: one backup" "$(nbak)" 1
+assert_eq "other keys: the backup holds the bytes before the change" \
+    "$(cat "$HOME"/.claude/settings.json.bak*)" "$old"
+
+# a different statusLine is kept with a warning; the hook entry is still added
+new_home; mkdir -p "$HOME/.claude"
+printf '{"statusLine": {"type": "command", "command": "my-line"}}\n' > "$(SETTINGS)"
+rc=$(set_install)
+assert_eq "different statusLine: install exit 0" "$rc" 0
+assert_eq "different statusLine: kept" "$(pj 'd["statusLine"]')" '{"command": "my-line", "type": "command"}'
+assert_contains "different statusLine: warned" "$(cat "$T/out" "$T/err")" 'statusLine'
+assert_eq "different statusLine: hook added" "$(pj 'len(d["hooks"]["SessionStart"])')" 1
+
+# an existing SessionStart list: kept, our entry appended once; a same-command entry is not doubled
+new_home; mkdir -p "$HOME/.claude"
+printf '{"hooks": {"SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "mine"}]}], "Stop": [{"hooks": []}]}}' > "$(SETTINGS)"
+rc=$(set_install)
+assert_eq "hook list: install exit 0" "$rc" 0
+assert_eq "hook list: own entry first, ours appended" "$(pj '[h["hooks"][0]["command"] for h in d["hooks"]["SessionStart"]]')" '["mine", "'"$HOOK_CMD"'"]'
+assert_eq "hook list: other hook events kept" "$(pj 'd["hooks"]["Stop"]')" '[{"hooks": []}]'
+before=$(sha256sum "$(SETTINGS)"); commit "$S3" "settings three" >/dev/null
+rc=$(set_install)
+assert_eq "hook list: second run does not double the entry" "$(pj 'len(d["hooks"]["SessionStart"])')" 2
+assert_eq "hook list: second run leaves the file as it was" "$(sha256sum "$(SETTINGS)")" "$before"
+new_home; mkdir -p "$HOME/.claude"
+printf '{"hooks": {"SessionStart": [{"matcher": "clear", "hooks": [{"type": "command", "command": "%s"}]}]}, "statusLine": %s}' "$HOOK_CMD" "$STATUS_JSON" > "$(SETTINGS)"
+before=$(sha256sum "$(SETTINGS)")
+rc=$(set_install)
+assert_eq "same command elsewhere in the list: file untouched" "$(sha256sum "$(SETTINGS)")" "$before"
+assert_eq "same command elsewhere in the list: no backup" "$(nbak)" 0
+# the user's own spelling of the same program (absolute path, $HOME) counts as present
+for spelling in "/home/u/.ai-sandbox/bin/lead-rules-hook" '$HOME/.ai-sandbox/bin/lead-rules-hook'; do
+    new_home; mkdir -p "$HOME/.claude"
+    printf '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "%s"}]}]}, "statusLine": %s}' "$spelling" "$STATUS_JSON" > "$(SETTINGS)"
+    before=$(sha256sum "$(SETTINGS)")
+    rc=$(set_install)
+    assert_eq "own spelling $spelling: file untouched" "$(sha256sum "$(SETTINGS)")" "$before"
+    assert_eq "own spelling $spelling: no backup" "$(nbak)" 0
+done
+# a different program with a similar name is not ours
+new_home; mkdir -p "$HOME/.claude"
+printf '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/x/.ai-sandbox/bin/lead-rules-hook-other"}]}]}}' > "$(SETTINGS)"
+rc=$(set_install)
+assert_eq "a similarly named command is not ours: entry appended" "$(pj 'len(d["hooks"]["SessionStart"])')" 2
+
+# invalid JSON: left byte for byte, clear error, the install itself still succeeds
+new_home; mkdir -p "$HOME/.claude"
+printf '{"model": "opus",,}\n' > "$(SETTINGS)"
+before=$(sha256sum "$(SETTINGS)")
+rc=$(set_install)
+assert_eq "invalid JSON: the install still exits 0" "$rc" 0
+assert_eq "invalid JSON: the revision is installed" "$(readlink "$AI_SANDBOX_ROOT/installed/current")" "rev/$(git -C "$S3" rev-parse HEAD)"
+assert_eq "invalid JSON: the file is untouched" "$(sha256sum "$(SETTINGS)")" "$before"
+assert_contains "invalid JSON: the error names the file and says it is not valid JSON" "$(cat "$T/err")" 'not valid JSON'
+assert_eq "invalid JSON: no backup" "$(nbak)" 0
+# a top-level value that is not an object is the same case
+printf '[1]\n' > "$(SETTINGS)"; before=$(sha256sum "$(SETTINGS)")
+rc=$(set_install)
+assert_eq "top-level array: file untouched, install exit 0" "$(sha256sum "$(SETTINGS)")/$rc" "$before/0"
+# hooks of the wrong shape: warned, file untouched for that entry
+new_home; mkdir -p "$HOME/.claude"
+printf '{"hooks": {"SessionStart": "x"}}\n' > "$(SETTINGS)"
+rc=$(set_install)
+assert_eq "SessionStart not a list: kept" "$(pj 'd["hooks"]["SessionStart"]')" '"x"'
+assert_contains "SessionStart not a list: warned" "$(cat "$T/err")" 'SessionStart'
+assert_eq "SessionStart not a list: statusLine still added" "$(pj 'd["statusLine"]["refreshInterval"]')" 10
+
+# a symlinked settings file stays a link; the target is changed and keeps its mode
+new_home; mkdir -p "$HOME/.claude" "$T/linktarget"
+printf '{"model": "opus"}\n' > "$T/linktarget/s.json"; chmod 640 "$T/linktarget/s.json"
+ln -s "$T/linktarget/s.json" "$(SETTINGS)"
+rc=$(set_install)
+assert_eq "symlinked settings: still a link" "$([ -L "$(SETTINGS)" ] && echo link)" link
+assert_eq "symlinked settings: the target got the entry" "$(pj 'd["statusLine"]["refreshInterval"]')" 10
+assert_eq "symlinked settings: the target keeps its mode" "$(stat -c %a "$T/linktarget/s.json")" 640
+# a directory it cannot write: no traceback, file untouched, install exit 0
+new_home; mkdir -p "$HOME/.claude"; printf '{"model": "opus"}\n' > "$(SETTINGS)"
+before=$(sha256sum "$(SETTINGS)"); chmod 555 "$HOME/.claude"
+rc=$(set_install); chmod 755 "$HOME/.claude"
+assert_eq "unwritable settings dir: install exit 0, file untouched" "$(sha256sum "$(SETTINGS)")/$rc" "$before/0"
+assert_eq "unwritable settings dir: no traceback" "$(grep -c Traceback "$T/err")" 0
+
 rm -rf "$T"
 finish

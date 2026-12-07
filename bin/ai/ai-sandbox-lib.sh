@@ -916,6 +916,90 @@ open(path, "w", encoding="utf-8", errors="surrogateescape").write(content + "\n\
 PYEOF
 }
 
+# The host's Claude Code settings: adds the statusLine entry and the SessionStart
+# lead-rules-hook entry to <settings file> when absent. A different statusLine or an
+# unmergeable hooks shape is kept and warned about; an unreadable or non-object file is left
+# untouched (return 1, never fatal to the caller). A change is backed up first, written by a
+# rename and checked by reading it back.
+# reads-outside: ~/.claude/settings.json is read by Claude Code, which runs the two commands.
+ai_sandbox_write_claude_settings() {   # <settings file>
+    mkdir -p -- "$(dirname -- "$1")" || return 1
+    python3 -I - "$1" <<'PYEOF'
+import json, os, shutil, sys, tempfile, time
+path = os.path.realpath(sys.argv[1])
+STATUS = {"type": "command", "command": "~/.ai-sandbox/bin/context-statusline", "refreshInterval": 10}
+HOOK_CMD = "~/.ai-sandbox/bin/lead-rules-hook"
+# the user may spell the path absolute or with $HOME; the same program, so not added twice
+HOOK_SUFFIX = "/.ai-sandbox/bin/lead-rules-hook"
+HOOK = {"hooks": [{"type": "command", "command": HOOK_CMD}]}
+say = lambda m: print("ai-sandbox-install: " + m)
+warn = lambda m: print("ai-sandbox-install: warning: " + m, file=sys.stderr)
+
+exists = os.path.exists(path)
+if exists:
+    try:
+        raw = open(path, encoding="utf-8").read()
+        data = json.loads(raw) if raw.strip() else {}
+        if not isinstance(data, dict):
+            raise ValueError("the top level is not an object")
+    except (ValueError, OSError) as e:
+        warn("%s is not valid JSON (%s); it was left untouched and no settings entry was added" % (path, e))
+        sys.exit(1)
+else:
+    data = {}
+
+changes = []
+if "statusLine" not in data:
+    data["statusLine"] = STATUS
+    changes.append("statusLine")
+elif data["statusLine"] != STATUS:
+    warn("%s already has a different statusLine; kept (to use ours: %s)" % (path, json.dumps(STATUS)))
+
+hooks = data.setdefault("hooks", {}) if "hooks" not in data or isinstance(data["hooks"], dict) else None
+if hooks is None:
+    warn("%s: hooks is not an object; the SessionStart entry was not added" % path)
+else:
+    lst = hooks.get("SessionStart", [])
+    if not isinstance(lst, list):
+        warn("%s: hooks.SessionStart is not a list; kept, the SessionStart entry was not added" % path)
+    else:
+        present = any(isinstance(e, dict) and isinstance(e.get("hooks"), list)
+                      and any(isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"].endswith(HOOK_SUFFIX) for h in e["hooks"])
+                      for e in lst)
+        if not present:
+            hooks["SessionStart"] = lst + [HOOK]
+            changes.append("SessionStart lead-rules-hook")
+    if not hooks:
+        del data["hooks"]
+
+if not changes:
+    sys.exit(0)
+backup = ""
+tmp = ""
+try:
+    if exists:
+        backup = path + ".bak-" + time.strftime("%Y%m%d%H%M%S")
+        n = 0
+        while os.path.exists(backup):
+            n += 1; backup = "%s.bak-%s-%d" % (path, time.strftime("%Y%m%d%H%M%S"), n)
+        shutil.copy2(path, backup)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings.json.")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False); f.write("\n")
+    if json.load(open(tmp, encoding="utf-8")) != data:
+        raise ValueError("the written file does not read back")
+    if exists:
+        shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+except Exception as e:
+    if tmp and os.path.exists(tmp):
+        os.unlink(tmp)
+    warn("%s was not changed: %s" % (path, e))
+    sys.exit(1)
+say("%s: added %s%s" % (path, " and ".join(changes), "; the old file is " + backup if backup else ""))
+PYEOF
+}
+
 # C-GIT, confined side: git run on a tree a sandbox can write, inside a
 # throwaway container of the sandbox image: no network, no entrypoint, the
 # host's uid, <root> (resolved) the only mount, read-only and at its own path,

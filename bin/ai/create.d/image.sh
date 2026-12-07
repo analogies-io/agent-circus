@@ -107,7 +107,8 @@ cp -f "$SCRIPT_DIR/image/ai-delegate" "$BUILD_DIR/ai-delegate"
 cp -f "$SCRIPT_DIR/image/sandbox-knowledge-sync" "$BUILD_DIR/sandbox-knowledge-sync"
 cp -f "$SCRIPT_DIR/image/task-trailer-check" "$BUILD_DIR/task-trailer-check"
 cp -f "$SCRIPT_DIR/context-statusline" "$BUILD_DIR/context-statusline"
-chmod u+w "$BUILD_DIR/ai-delegate" "$BUILD_DIR/sandbox-knowledge-sync" "$BUILD_DIR/task-trailer-check" "$BUILD_DIR/context-statusline"
+cp -f "$SCRIPT_DIR/lead-rules-hook" "$BUILD_DIR/lead-rules-hook"
+chmod u+w "$BUILD_DIR/ai-delegate" "$BUILD_DIR/sandbox-knowledge-sync" "$BUILD_DIR/task-trailer-check" "$BUILD_DIR/context-statusline" "$BUILD_DIR/lead-rules-hook"
 
 # --- Dockerfile ------------------------------------------------------------
 

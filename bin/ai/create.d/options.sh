@@ -74,6 +74,12 @@ Options:
                    Default: 2 (one CPU core). Remembered. The sandbox gets
                    half as many CPU cores as GB, rounded up (see Resources
                    below).
+  --language=TAG   The user's language, a locale tag such as pl_PL or en-US
+                   (letters, digits, _ and - only); the agents are told it in
+                   the sandbox environment notes. Default: the host's locale
+                   (the first non-empty of LC_ALL, LC_MESSAGES, LANG, without
+                   its encoding and modifier). C, POSIX, none or empty means
+                   no language. Remembered.
   --rebuild        Force a no-cache rebuild of the image. That image is
                    shared by every project, so other sandboxes pick up the new
                    one on their next start.
@@ -149,8 +155,10 @@ writes the defaults again).
 
 Shared knowledge (optional): after 'ai-knowledge init <private-git-url>
 --integrator <dev-tools dir>' the global rules and roles come from that
-repository instead, rendered read-only into every sandbox as GEMINI.md,
-CLAUDE.md, ~/.codex/AGENTS.md and the tools' agents directories. Each sandbox
+repository instead, rendered read-only into every sandbox: CLAUDE.md and
+~/.codex/AGENTS.md hold the whole core, GEMINI.md only its head (agy reads
+the rest by path from ~/.agents/knowledge-core), and the tools' agents
+directories hold the roles. Each sandbox
 gets its own clone at ~/knowledge with main checked out, made and kept current
 inside the sandbox from a read-only origin the host maintains; the
 'propose-rule' skill commits one file on a proposal/<date>-<slug>-<hex>
@@ -210,6 +218,7 @@ for arg in "$@"; do
         --no-audio)    WITH_AUDIO="no";  WITH_AUDIO_EXPLICIT="yes" ;;
         --host-logins) HOST_LOGINS_EXPLICIT="yes" ;;
         --memory=*)   MEMORY_GB="${arg#*=}"; MEMORY_GB_EXPLICIT="yes" ;;
+        --language=*) USER_LANGUAGE="${arg#*=}"; USER_LANGUAGE_EXPLICIT="yes" ;;
         --rebuild)    FORCE_REBUILD="yes" ;;
         --no-start)   NO_START="yes" ;;
         -h|--help)    usage; exit 0 ;;
@@ -249,6 +258,22 @@ options_check_memory() {
 # memory size lives in the lib.
 if [ "$MEMORY_GB_EXPLICIT" = "yes" ] && ! ai_sandbox_whole_gb "$MEMORY_GB"; then
     echo "Invalid --memory=$MEMORY_GB: a whole number of GB" >&2; exit 2
+fi
+}
+
+# The one rule for a language tag: letters, digits, _ and -, at most 35 characters (RFC 5646
+# suggests it). A tag ends up in .env, in the compose env_file and in the agents' rules.
+# Prints nothing; the return status says whether it is valid, the reason goes to LANGUAGE_WHY.
+options_language_valid() {   # <tag>
+case "$1" in
+    *[!A-Za-z0-9_-]*) LANGUAGE_WHY="letters, digits, _ and - only"; return 1 ;;
+esac
+if [ "${#1}" -gt 35 ]; then LANGUAGE_WHY="at most 35 characters"; return 1; fi
+}
+
+options_check_language() {
+if [ "$USER_LANGUAGE_EXPLICIT" = "yes" ] && ! options_language_valid "$USER_LANGUAGE"; then
+    echo "Invalid --language=$USER_LANGUAGE: $LANGUAGE_WHY" >&2; exit 2
 fi
 }
 
@@ -304,6 +329,40 @@ if [ "$MEMORY_GB_EXPLICIT" = "no" ]; then
         unset STORED_MEMORY
     fi
 fi
+}
+
+options_remembered_language() {
+# ---------------------------------------------------------------------------
+# The user's language: --language, else the one remembered in .env (the key is
+# there, empty when the choice was "no language"), else the host's locale.
+# USER_LANGUAGE ends up a tag or empty; C, POSIX and "none" mean no language.
+# ---------------------------------------------------------------------------
+if [ "$USER_LANGUAGE_EXPLICIT" = "no" ]; then
+    USER_LANGUAGE=""; language_from=""
+    if [ -f "$ENV_FILE" ] && grep -q "^${LANGUAGE_VAR}=" "$ENV_FILE"; then
+        USER_LANGUAGE=$(ai_sandbox_env_value "$SANDBOX_DIR" "$LANGUAGE_VAR"); language_from="remembered"
+    else
+        # Locale precedence is POSIX's: the first non-empty of the three names the locale.
+        USER_LANGUAGE="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+        USER_LANGUAGE="${USER_LANGUAGE%%.*}"; USER_LANGUAGE="${USER_LANGUAGE%%@*}"
+        language_from="host locale"
+    fi
+    # A value from outside the command line gets the same check as the option; a failure is no language.
+    if ! options_language_valid "$USER_LANGUAGE"; then
+        warn "the $language_from language '$(printf '%s' "$USER_LANGUAGE" | head -n 1 | tr -cd 'A-Za-z0-9_./ -' | cut -c1-60)' is not a valid tag ($LANGUAGE_WHY): no language"
+        USER_LANGUAGE=""; language_from=""
+    fi
+    case "$USER_LANGUAGE" in C|POSIX|none) USER_LANGUAGE="" ;; esac
+    if [ "$language_from" = "remembered" ]; then
+        if [ -n "$USER_LANGUAGE" ]; then
+            log "keeping language $USER_LANGUAGE (pass --language=... to change it)"
+        else
+            log "keeping no language (pass --language=... to change it)"
+        fi
+    fi
+    unset language_from
+fi
+case "$USER_LANGUAGE" in C|POSIX|none) USER_LANGUAGE="" ;; esac
 }
 
 options_remembered_logins() {

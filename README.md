@@ -74,7 +74,7 @@ Log in to your agents inside the sandbox; each project keeps its own logins
 (`--host-logins` copies yours instead, see `create-ai-sandbox.sh --help`). The
 other commands are `ai-sandbox-stop`, `ai-sandbox-restart`, `ai-sandbox-rm`,
 `ai-sandbox-account`, `ai-sandbox-gc` and `ai-sandbox-attach`; `create-ai-sandbox.sh --help`
-documents all of them and every option (`--display`, `--memory`, `--with-docker`, ...).
+documents all of them and every option (`--display`, `--memory`, `--language`, `--with-docker`, ...).
 Update later with `ai-sandbox-install` (default revision: `main`).
 
 ## Delegation to agy and codex

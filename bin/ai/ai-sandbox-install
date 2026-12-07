@@ -250,6 +250,9 @@ else
     switch_link "$BIN_TARGET" "$BIN"
 fi
 ai_sandbox_write_bashrc_block "$HOME/.bashrc"
+# The host's Claude Code entries; a settings file it cannot change is a warning, not a failure
+# of the revision, which is already installed and switched.
+ai_sandbox_write_claude_settings "$HOME/.claude/settings.json" || true
 
 echo "Installed $COMMIT: $CURRENT_LINK -> rev/$COMMIT; $BIN -> $BIN_TARGET"
 

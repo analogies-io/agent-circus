@@ -146,6 +146,7 @@ COPY ai-delegate       /usr/local/bin/ai-delegate
 COPY sandbox-knowledge-sync /usr/local/bin/sandbox-knowledge-sync
 COPY task-trailer-check /usr/local/bin/task-trailer-check
 COPY context-statusline /usr/local/bin/context-statusline
+COPY lead-rules-hook /usr/local/bin/lead-rules-hook
 COPY xdg-open         /usr/local/bin/xdg-open
 COPY claude-managed-settings.json /etc/claude-code/managed-settings.json
 # IntelliJ IDEA is not installed in the image: this only launches the host's
@@ -158,6 +159,7 @@ RUN mv /usr/bin/xdg-open /usr/bin/xdg-open-original \
                 /usr/local/bin/sandbox-knowledge-sync \
                 /usr/local/bin/task-trailer-check \
                 /usr/local/bin/context-statusline \
+                /usr/local/bin/lead-rules-hook \
     && chmod 0644 /etc/claude-code/managed-settings.json \
     && ln -s /etc/ai-sandbox-env.sh /etc/profile.d/ai-sandbox.sh \
     && install -d -m 1777 /tmp/.X11-unix \

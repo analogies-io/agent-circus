@@ -233,14 +233,25 @@ no common history with its own `refs/remotes/origin/main`. `main` never carries
     refs/sandbox/<id>/reports/*                 its refs/reports/*
     refs/sandbox/<id>/reports-closed/*          its refs/reports-closed/*
     refs/pushed-reports/<id>/<name>             the commit the host pushed for that report
-~/.ai-sandbox/knowledge/sandbox-environment.md  the generated sandbox block, appended at render
+~/.ai-sandbox/knowledge/sandbox-environment.md  the generated sandbox block for every agent, appended at render
+~/.ai-sandbox/knowledge/sandbox-environment-lead.md
+                                                the generated notes only the lead acts on, appended to
+                                                the rendered skills/lead-rules/SKILL.md
 ~/.ai-sandbox/shared/knowledge/                 the render, mounted read-only
-    GLOBAL.md                                   rules/global.md + sandbox-environment.md
-    claude/agents/<role>.md                     role file verbatim
-    gemini/agents/<role>.md                     role file verbatim
-    antigravity/rules/<role>.md                 model_decision rule with the role's description
-    codex/agents/<role>.toml                    name, description, developer_instructions
-    skills/<name>/                              own skills
+    GLOBAL.md                                   rules/global.md + sandbox-environment.md (no lead-only text);
+                                                what Claude Code (CLAUDE.md) and codex (AGENTS.md) load
+    agy/GEMINI.md                               agy's global file: the head of the core cut to agy's budget
+                                                (its first lines name the rest files by path) + the same block
+    agy/rest/rest-<n>.md                        the rest of the core, each file at most agy's by-path budget;
+                                                copied by the render to ~/.agents/knowledge-core/ on the host and
+                                                the shared agent-skills store (mounted at ~/.agents in every sandbox)
+    claude/agents/<role>.md                     role file without its on-demand-skills: line, the skills block appended
+    gemini/agents/<role>.md                     role file without the Claude-only keys tools:, model:,
+                                                effort: and disallowedTools: and without on-demand-skills:, block appended
+    antigravity/rules/<role>.md                 model_decision rule with the role's description, block appended
+    codex/agents/<role>.toml                    name, description, developer_instructions (block inside, after the body)
+    skills/<name>/                              own skills; skills/lead-rules/SKILL.md (the lead layer)
+                                                ends with sandbox-environment-lead.md
 ~/.ai-sandbox/<project>-<hash>-agent/knowledge  that sandbox's clone (written by the sandbox only)
 ~/.ai-sandbox/<project>-<hash>-agent/knowledge-origin.git
                                                 bare, host-written, read-only in the sandbox: the
@@ -332,11 +343,37 @@ The render is rebuilt from `main` into a temporary directory and copied over
 `~/.ai-sandbox/shared/knowledge` in place, so `GLOBAL.md`, which is bind-mounted
 as a file, keeps its inode and running containers see the change.
 
-On the host, `~/.gemini/GEMINI.md` is a symlink to `GLOBAL.md`, and
+On the host, `~/.gemini/GEMINI.md` is a symlink to `agy/GEMINI.md` (agy's head file, not the
+whole core), `~/.claude/CLAUDE.md` a symlink to `GLOBAL.md` (the render repoints a CLAUDE.md that
+still links to GEMINI.md; a CLAUDE.md of any other kind is left), and
 `~/.claude/agents/<role>.md` are symlinks into the render. Own skills are copied
 into `~/.agents/skills/<name>` and into the shared agent-skills store, and linked
 from `.claude/skills`, `.codex/skills` and `.gemini/skills` on the host and in each
 sandbox directory, in the same layout the skills CLI uses.
+
+A role or the lead layer that declares skills (`on-demand-skills: <name>[, <name>]...` in
+its front matter, one line, each name a directory under `skills/`) gets the line removed
+from every rendered copy and a block appended: `## Skills you can load`, a fixed sentence,
+then one item per declared name with that skill's `description:` and its path
+`~/.agents/skills/<name>/SKILL.md`. For the lead layer the block comes after the body and
+before the lead environment block. One function in `bin/ai/ai-knowledge` produces the block,
+for the render and for `check` alike. The rules a skill holds are read only at the moment
+its description names, and the block holds none.
+
+agy reads skills from `~/.gemini/config/skills`. In a sandbox with knowledge,
+`shared/knowledge/skills` is mounted there read-only (section 7); the mount hides whatever
+that sandbox keeps in the directory while it stands, and create warns, naming each hidden
+directory (hidden, not deleted). On the host the render copies each rendered skill as a
+real directory to `~/.gemini/config/skills/<name>`, and keeps the names it placed in
+`~/.ai-sandbox/knowledge/agy-config-skills.placed` (one name per line; on the host only,
+outside the render, whose `rsync --delete` would remove it, and outside what `ai-sync`
+mirrors). Only a recorded name is ever replaced or removed. A directory of a skill's name
+that the record does not name is the user's: it is left as it is and a warning names it
+(remove it once to hand it back to the render); with no record nothing is deleted. A record
+line outside `[a-z0-9][a-z0-9-]{0,63}` is never acted on. The record written after a run names
+every directory the render owns, including one created in a run whose copy failed, which the
+next render replaces. A skill main no longer has is removed with its name. `~/.gemini/skills`
+keeps its links, which agy does not read (`test-agy-skills.sh`).
 
 The render takes regular files only: a link or any other special file at any level
 of `rules/`, `roles/` or `skills/`, or a role whose name is not
@@ -352,9 +389,28 @@ a warning naming the path (`test-knowledge-links.sh`,
 writes).
 
 `create-ai-sandbox.sh` no longer writes its sandbox-environment block into
-`GEMINI.md`. It writes it to `sandbox-environment.md` and re-renders. When the
-knowledge repository is configured, that block also tells the agent where its clone
-is and how to propose a rule.
+`GEMINI.md`. It writes the all-agents block to `sandbox-environment.md` and the notes
+only the lead acts on (the agy call, the `ai-delegate` notes, the cache-lifetime line, the
+knowledge note with where its clone is and how to propose a rule) to
+`sandbox-environment-lead.md`, and re-renders. The render appends the second file to the
+rendered lead layer, `skills/lead-rules/SKILL.md`, and never to `GLOBAL.md`; a main with
+no such skill gets a warning and the lead notes are left out. Without a knowledge
+repository both blocks go to `GEMINI.md`, the lead block after the other. `ai-knowledge
+check` measures the source files (`rules/global.md`, `skills/lead-rules/SKILL.md`,
+`roles/*.md`) against the per-tool size limits, with the environment-block sizes reserved, each
+role and the lead layer as rendered (with its skills block), and each skill that a role or the
+lead layer declares against its readers' budget (a skill a role declares: agy's by-path budget;
+a skill only the lead declares: codex's lead budget, with a warning above agy's; an undeclared
+skill is not measured), and
+reads the role-selection table `skills/lead-rules/role-selection.md` (every role file in a row,
+every row a role file, within its budget) and, where that table exists, checks references between the files and the skills they declare (a reference "the rule
+<key>" or "the item <key>" to a key that neither the referring file, the core nor a skill it
+declares holds is a `breach reference` line, unless the clause says "where your role holds
+it"; a skill's own references resolve in itself, the core or every file that declares it). It prints `breach`, `warn` (the lead layer against agy)
+and `unavailable` (a role over agy's budget only, which the render leaves out of agy's agent files)
+lines and exits 1 on a breach. The render prints the same lines; where `role-selection.md` exists
+it refuses a main with a breach and keeps the previous render, and a repository seeded by
+`ai-knowledge init` (no such file) is only warned.
 
 `ai-sync` skips `GEMINI.md` in both directions once the config file exists. Git is
 the transport for the rules now.
@@ -514,16 +570,23 @@ When configured, the two live `GEMINI.md` mounts are replaced by:
 
 | Host path | Container path | Mode |
 |---|---|---|
-| `shared/knowledge/GLOBAL.md` | `~/.gemini/GEMINI.md`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` | ro |
+| `shared/knowledge/agy/GEMINI.md` (`GLOBAL.md` where the render has no head file yet) | `~/.gemini/GEMINI.md` | ro |
+| `shared/knowledge/GLOBAL.md` | `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` | ro |
+| `shared/agent-skills` (already mounted) | `~/.agents`, which carries agy's rest files at `~/.agents/knowledge-core/rest-<n>.md` | ro |
 | `shared/knowledge/claude/agents` | `~/.claude/agents` | ro |
 | `shared/knowledge/gemini/agents` | `~/.gemini/agents` | ro |
 | `shared/knowledge/codex/agents` | `~/.codex/agents` | ro |
+| `shared/knowledge/skills` | `~/.gemini/config/skills` | ro |
 | `<sandbox>/knowledge` | `~/knowledge` | rw |
 | `<sandbox>/knowledge-origin.git` | `/run/ai-sandbox/knowledge-origin.git` | ro |
 | `<sandbox>/status` | `/run/ai-sandbox/status` | ro (also when knowledge is not configured) |
 
 The mount targets are created in the sandbox directory before every start so
 Docker does not create them root-owned.
+
+The host's `~/.gemini/config` is never bound (it holds `mcp_config.json` and `plugins/`, which the
+host's Antigravity executes); the read-only skills mount at `config/skills` is the one exception,
+because no sandbox-writable path sits under it (`test-agy-skills.sh`).
 
 ### 8. Proposing a rule (any sandbox)
 
@@ -588,6 +651,39 @@ prints.
 | Project sandbox | read-only | commit on `proposal/*` branches and `refs/reports/*` refs it creates; fetch from its read-only origin through its own command | none |
 | Integrator sandbox | read-only | commit on `main`; close proposals with an ours-merge, reports with a tombstone | none |
 | Host | writes the render, the origin and the status file | fetch, fast-forward, read the clone through a confined container, scope check, push (`main` only after the user's yes at a terminal), archive of a closed report, leased deletion of closed branches and reports; never git in the clone | all |
+
+## The session-start hook for the lead layer
+
+The lead layer is the skill `lead-rules` (`~/.agents/skills/lead-rules/`, written by the
+render). A Claude Code lead session is told to load it by a `SessionStart` hook, which
+fires at every start source (`startup`, `resume`, `clear`, `compact`, `fork`). The program
+is `bin/ai/lead-rules-hook`: when `~/.agents/skills/lead-rules/SKILL.md` is a readable
+file it prints one line telling the session to load the skill by name, otherwise nothing
+(a host with no knowledge repository is not sent after a skill that does not exist); it
+exits 0 and carries no text of the layer.
+
+- A sandbox needs no entry: its image carries the program as `lead-rules-hook` and the
+  image's managed settings name it, and the seed of a sandbox drops the user's `hooks`
+  key, so the hook never runs twice. Re-create the sandbox to get it.
+- On the host there are no managed settings, so `ai-sandbox-install` adds the entry to
+  `~/.claude/settings.json` (and the `statusLine` entry, `~/.ai-sandbox/bin/context-statusline`
+  with `refreshInterval` 10) when it is absent, and prints what it changed. It appends the hook
+  to an existing `SessionStart` list unless an entry whose command ends in `/.ai-sandbox/bin/lead-rules-hook` (any spelling of the
+  path) is already there,
+  keeps a different `statusLine` with a warning, leaves every other key as it was, and writes
+  `settings.json.bak-<time>` before a change. A file that is not valid JSON is left untouched
+  with a warning; the revision is still installed. The entry it adds, with no `matcher` so the
+  hook runs after `/clear` and compaction too:
+
+  ```json
+  "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "~/.ai-sandbox/bin/lead-rules-hook" } ] } ] }
+  ```
+
+- Check, after `ai-sandbox-install` and `ai-knowledge sync`:
+  `~/.ai-sandbox/bin/lead-rules-hook; echo rc=$?` prints the line and `rc=0`, and
+  `python3 -m json.tool ~/.claude/settings.json > /dev/null && echo json-ok` prints `json-ok`.
+  In a session, after `/clear`, ask it to quote the session-start instruction that names
+  `lead-rules`: it quotes the hook's line.
 
 ## Known limits
 

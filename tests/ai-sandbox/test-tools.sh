@@ -96,6 +96,13 @@ assert_eq "managed settings run context-statusline as the status line" \
     'context-statusline'
 assert_contains "context-statusline is installed in the image" "$df" 'COPY context-statusline /usr/local/bin/context-statusline'
 assert_file     "context-statusline is in the build context"   "$build/context-statusline"
+# The lead hook (P27): one SessionStart entry, no matcher, beside the status line.
+assert_eq "managed settings run lead-rules-hook at session start, with no matcher" \
+    "$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["hooks"]["SessionStart"]; h=e[0]["hooks"][0]; print(len(e), len(e[0]["hooks"]), "matcher" in e[0], "matcher" in h, h["type"], h["command"])' "$build/claude-managed-settings.json" 2>&1)" \
+    '1 1 False False command lead-rules-hook'
+assert_contains "lead-rules-hook is installed in the image" "$df" 'COPY lead-rules-hook /usr/local/bin/lead-rules-hook'
+assert_contains "lead-rules-hook is made executable (in the chmod list)" "$df" '                /usr/local/bin/lead-rules-hook \'
+assert_file     "lead-rules-hook is in the build context"   "$build/lead-rules-hook"
 assert_contains "corepack shims are enabled"             "$df" 'corepack enable'
 assert_contains "pnpm and yarn are pre-warmed"           "$df" 'corepack prepare pnpm@latest yarn@stable --activate'
 assert_contains "corepack cache is shared, not root's"   "$df" 'COREPACK_HOME=/usr/local/share/corepack'
@@ -204,12 +211,25 @@ assert_eq "no knowledge repository: notes name the fetched-document route is abs
 assert_eq "no knowledge repository: notes point to the delegation skill is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- '`external-model-delegation`, the instruction for using any external model.')" 0
 assert_eq "no knowledge repository: notes name the runtimes is absent" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c -F -- '`--runtime agy|codex` (agy when none is named)')" 0
 assert_contains "agy stays an approved provider without a knowledge repository" "$brain" 'approved model provider here'
+# O16/O18: with no knowledge repository both blocks go to GEMINI.md, the lead block after the all-agents one,
+# and a second run replaces them in place.
+assert_contains "no knowledge repository: the cache-TTL note is in GEMINI.md" "$brain" 'CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL'
+bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start "$proj" >"$tmp/out.again" 2>&1 || true
+brain2=$(cat "$HOME/.gemini/GEMINI.md")
+assert_eq "second run: all-agents block once" "$(printf '%s\n' "$brain2" | grep -c -F '<!-- BEGIN dev-tools:ai-sandbox-environment -->')" 1
+assert_eq "second run: all-agents end marker once" "$(printf '%s\n' "$brain2" | grep -c -F '<!-- END dev-tools:ai-sandbox-environment -->')" 1
+assert_eq "second run: lead block once" "$(printf '%s\n' "$brain2" | grep -c -F '<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->')" 1
+assert_eq "second run: lead end marker once" "$(printf '%s\n' "$brain2" | grep -c -F '<!-- END dev-tools:ai-sandbox-environment-lead -->')" 1
+assert_eq "second run: the lead block follows the all-agents block" \
+    "$(printf '%s\n' "$brain2" | awk '/<!-- END dev-tools:ai-sandbox-environment -->/{e=NR} /<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->/{l=NR} END{print (e>0 && l>e) ? "yes" : "no"}')" yes
+assert_eq "second run: the knowledge note is still absent" "$(printf '%s\n' "$brain2" | grep -c 'propose-rule')" 0
+assert_eq "second run: the delegation notes are still absent" "$(printf '%s' "$brain2" | tr -s ' \n' ' ' | grep -c -F -- 'ai-delegate <role> <task-file>')" 0
 # With a knowledge repository configured the same notes are written (to the file rendered into GLOBAL.md).
 # The fake home's own paths: the lib's AI_KNOWLEDGE_* were resolved before fake_home.
 kroot="$HOME/.ai-sandbox/knowledge"
 mkdir -p "$kroot"; printf 'REMOTE=file://%s/none\nINTEGRATOR=none\n' "$tmp" > "$kroot/config"
 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none --no-start "$proj" >"$tmp/out.know" 2>&1 || true
-kenv=$(tr -s ' \n' ' ' < "$kroot/sandbox-environment.md")
+kenv=$(tr -s ' \n' ' ' < "$kroot/sandbox-environment-lead.md")
 assert_contains "knowledge repository: notes mention ai-delegate" "$kenv" 'ai-delegate <role> <task-file>'
 assert_contains "knowledge repository: notes say when to fall back" "$kenv" 'only when it exits 3 (agy not'
 assert_contains "knowledge repository: notes forbid a second-reviewer subagent" "$kenv" 'Never spawn `second-reviewer` as a Claude subagent.'
@@ -222,6 +242,47 @@ assert_contains "knowledge repository: notes point to the delegation skill" "$ke
 assert_contains "knowledge repository: notes name both runtimes" "$kenv" '`--runtime agy|codex` (agy when none is named)'
 assert_contains "knowledge repository: notes say the lead picks the runtime" "$kenv" 'the lead picks the runtime per task'
 assert_contains "knowledge repository: notes say each runtime needs a login in the sandbox" "$kenv" 'only if you are logged in to it inside this sandbox (`agy models`, `codex login status`)'
+# O15: the lead-only notes are in sandbox-environment-lead.md and absent from sandbox-environment.md; the rest stays in the latter.
+kall=$(tr -s ' \n' ' ' < "$kroot/sandbox-environment.md")
+kleadfile=$(tr -s ' \n' ' ' < "$kroot/sandbox-environment-lead.md")
+for pair in 'delegation notes|ai-delegate <role> <task-file>' 'delegation timeout|timeout of at least 600000 ms' \
+            'subagent cache-TTL line|CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL' 'direct agy call note|approved model provider here' \
+            'knowledge note|the `knowledge-integrate` skill'; do
+    label=${pair%%|*}; needle=${pair#*|}
+    assert_contains "knowledge repository: $label is in the lead file" "$kleadfile" "$needle"
+    assert_eq "knowledge repository: $label is absent from the all-agents file" "$(printf '%s' "$kall" | grep -c -F -- "$needle")" 0
+done
+assert_eq "the all-agents file holds its markers once and no lead marker" \
+    "$(grep -c -F -e '<!-- BEGIN dev-tools:ai-sandbox-environment -->' -e '<!-- END dev-tools:ai-sandbox-environment -->' "$kroot/sandbox-environment.md") $(grep -c 'environment-lead' "$kroot/sandbox-environment.md")" '2 0'
+assert_eq "the lead file holds its markers once and no all-agents marker" \
+    "$(grep -c -F -e '<!-- BEGIN dev-tools:ai-sandbox-environment-lead -->' -e '<!-- END dev-tools:ai-sandbox-environment-lead -->' "$kroot/sandbox-environment-lead.md") $(grep -c -F -e 'BEGIN dev-tools:ai-sandbox-environment -->' -e 'END dev-tools:ai-sandbox-environment -->' "$kroot/sandbox-environment-lead.md")" '2 0'
+for needle in '`headroom`' '`sg` (ast-grep) and `comby`' 'corepack' '`gitleaks`' '`nano` and `net-tools`' '`./gradlew --offline`' '`sdk` -- SDKMAN' \
+              'Networking is bridged' "The sandbox uses the host's timezone" 'Only explicitly passed-through serial ports' 'Double-check what you are doing'; do
+    assert_contains "knowledge repository: the all-agents file keeps: $needle" "$kall" "$needle"
+done
+# O20: with every feature on (docker, audio, an IDEA directory, SDKMAN, knowledge configured, a 35-character language tag) the two generated blocks stay
+# within the pinned SIZE_E and SIZE_E_LEAD of bin/ai/ai-knowledge, the reserves its size budgets subtract.
+mkdir -p "$tmp/idea"
+# the display notes differ in length (rules.sh DISPLAY_NOTE: xpra is the longest, then wayland, none the shortest): measure
+# the block for each of those modes and take the larger; xpra needs stub xpra, Xvfb, xauth, mcookie on PATH (display.sh require)
+mkdir -p "$tmp/xstub"; for b in xpra Xvfb xauth mcookie; do printf '#!/bin/sh\nexit 0\n' > "$tmp/xstub/$b"; chmod +x "$tmp/xstub/$b"; done
+mkdir -p "$tmp/xdg"; python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$tmp/xdg/wl-o20"
+size_e=$(sed -n 's/^SIZE_E=//p' "$REPO_ROOT/bin/ai/ai-knowledge"); size_el=$(sed -n 's/^SIZE_E_LEAD=//p' "$REPO_ROOT/bin/ai/ai-knowledge")
+all_bytes=0; lead_bytes=0; modes_run=""
+for mode in none wayland xpra; do
+    rm -f "$kroot/sandbox-environment.md" "$kroot/sandbox-environment-lead.md"
+    PATH="$tmp/xstub:$PATH" XDG_RUNTIME_DIR="$tmp/xdg" WAYLAND_DISPLAY=wl-o20 IDEA_HOST_DIR="$tmp/idea" bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=$mode --with-docker --audio --memory=16 --language=aaaaaaaaaabbbbbbbbbbccccccccccddddd --no-start "$proj" >"$tmp/out.full.$mode" 2>&1 || true
+    [ -f "$kroot/sandbox-environment.md" ] || continue
+    modes_run="$modes_run $mode"
+    a=$(wc -c < "$kroot/sandbox-environment.md" | tr -d ' '); l=$(wc -c < "$kroot/sandbox-environment-lead.md" | tr -d ' ')
+    [ "$a" -le "$all_bytes" ] || all_bytes=$a
+    [ "$l" -le "$lead_bytes" ] || lead_bytes=$l
+done
+assert_eq "O20: all three display modes produced the blocks" "$modes_run" " none wayland xpra"
+assert_contains "O20: the full-feature run wrote the language line" "$(cat "$kroot/sandbox-environment.md")" "The user's language is aaaaaaaaaabbbbbbbbbbccccccccccddddd (from the host locale or create-ai-sandbox.sh --language)."
+assert_contains "O20: the full-feature run wrote the docker note" "$(cat "$kroot/sandbox-environment.md")" 'Docker'
+assert_eq "O20: the all-agents block is at most SIZE_E ($all_bytes of $size_e)" "$([ "$all_bytes" -le "$size_e" ] && echo yes)" yes
+assert_eq "O20: the lead block is at most SIZE_E_LEAD ($lead_bytes of $size_el)" "$([ "$lead_bytes" -le "$size_el" ] && echo yes)" yes
 rm -f "$kroot/config"
 assert_eq "notes no longer claim agy fetches URLs" "$(printf '%s' "$brain" | tr -s ' \n' ' ' | grep -c 'may fetch URLs')" 0
 assert_contains "task-trailer-check is installed in the image" "$df" 'COPY task-trailer-check /usr/local/bin/task-trailer-check'
