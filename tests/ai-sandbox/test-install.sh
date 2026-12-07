@@ -127,6 +127,66 @@ assert_eq "current unchanged" "$(readlink "$INST/current")" "rev/$c2"
 git --git-dir="$INST/src.git" remote set-url origin "$ORIGIN"
 
 # ===========================================================================
+# The confirmation names what is installed and warns when the revision is not a fast-forward
+# ===========================================================================
+new_home; INST="$AI_SANDBOX_ROOT/installed"
+W2="$T/w2"; mkwork "$W2"
+d1=$(commit "$W2" "base revision")
+d2=$(commit "$W2" "newer revision")
+d3=$(commit "$W2" "newest revision")
+git -C "$W2" branch old "$d1"
+git -C "$W2" checkout -q -b side "$d1"; ds=$(commit "$W2" "side revision"); git -C "$W2" checkout -q main
+ORIGIN2="$T/origin-rev.git"; git clone -q --bare "$W2" "$ORIGIN2"
+git init -q --bare "$INST/src.git"; git --git-dir="$INST/src.git" remote add origin "$ORIGIN2"
+short() { git -C "$W2" rev-parse --short "$1"; }
+cdate() { git -C "$W2" show -s --format=%cs "$1"; }
+WARN_OLDER='WARNING: this revision is OLDER than the installed one'
+WARN_DIVERGED='WARNING: this revision is not based on the installed one'
+
+rc=$(inst "$d2")
+out=$(cat "$T/out")
+assert_contains "first install: header names the id as asked and the source" "$out" "Revision to install: $d2 (from the hosting remote origin)"
+assert_contains "first install: short id, date and subject" "$out" "$(short "$d2") $(cdate "$d2") newer revision"
+assert_eq "first install: no warning" "$(grep -c WARNING "$T/out")" 0
+
+# fast-forward to main (d3): header details, no warning
+rc=$(ANS=n inst)
+out=$(cat "$T/out")
+assert_contains "fast-forward: header names the asked branch and the source" "$out" "Revision to install: main (from the hosting remote origin)"
+assert_contains "fast-forward: the commit's short id, date and subject" "$out" "$(short "$d3") $(cdate "$d3") newest revision"
+assert_contains "fast-forward: the installed commit's short id, date and subject" "$out" "Installed now:       $(short "$d2") $(cdate "$d2") newer revision"
+assert_eq "fast-forward: no warning" "$(grep -c WARNING <<<"$out")" 0
+rc=$(inst); assert_eq "main installed" "$(readlink "$INST/current")" "rev/$d3"
+
+# downgrade: branch old (d1) while d3 is installed
+rc=$(ANS=n inst old)
+out=$(cat "$T/out")
+assert_eq "downgrade: declined, exit 1" "$rc" 1
+assert_contains "downgrade: header names the branch" "$out" "Revision to install: old (from the hosting remote origin)"
+assert_contains "downgrade: the commit's short id, date and subject" "$out" "$(short "$d1") $(cdate "$d1") base revision"
+assert_contains "downgrade: warning" "$out" "$WARN_OLDER"
+assert_contains "downgrade: the removed commits are named" "$out" "  $(short "$d3") newest revision"
+assert_contains "downgrade: both of them" "$out" "  $(short "$d2") newer revision"
+assert_eq "downgrade: the warning comes before the question" "$(grep -n -E 'WARNING|Install it' "$T/out" | sed -E 's/^[0-9]+:(WARNING|Install it).*/\1/' | tr '\n' '|')" "WARNING|Install it|"
+assert_eq "downgrade: current unchanged" "$(readlink "$INST/current")" "rev/$d3"
+SAMPLE_DOWNGRADE=$out
+
+# diverged: branch side
+rc=$(ANS=n inst side)
+out=$(cat "$T/out")
+assert_contains "diverged: warning" "$out" "$WARN_DIVERGED"
+assert_eq "diverged: not the older warning" "$(grep -c OLDER <<<"$out")" 0
+assert_contains "diverged: the commit's own line" "$out" "$(short "$ds") $(cdate "$ds") side revision"
+assert_contains "diverged: the commits the install removes" "$out" "  $(short "$d3") newest revision"
+
+# the source is the --from directory
+rc=$(ANS=n DOCKER_STUB_IMAGES="$(ai_sandbox_image_name base)" inst old --from "$W2")
+out=$(cat "$T/out")
+assert_contains "--from: the header names the directory" "$out" "Revision to install: old (from the directory $(readlink -f "$W2"))"
+assert_contains "--from: a downgrade still warns" "$out" "$WARN_OLDER"
+[ -n "${SHOW_SAMPLE-}" ] && printf '%s\n' "$SAMPLE_DOWNGRADE" >&2
+
+# ===========================================================================
 # O7: a partial export left by an interrupted run
 # ===========================================================================
 new_home; INST="$AI_SANDBOX_ROOT/installed"
@@ -353,7 +413,7 @@ assert_contains "and U+202E" "$old" $'\xe2\x80\xae'
 p=$c1; for i in $(seq 1 60); do p=$(gi commit-tree "$(gi rev-parse "$c1^{tree}")" -p "$p" -m "bulk $i"); done
 gi update-ref refs/heads/many "$p"
 rc=$(ANS=n inst many)
-assert_eq "50 commits shown" "$(grep -c ' bulk [0-9]' "$T/out")" 50
+assert_eq "50 commits shown" "$(grep -c '^  [0-9a-f]* bulk [0-9]' "$T/out")" 50
 assert_contains "and the 10 left out are counted" "$(cat "$T/out")" "10 older commits not shown"
 rc=$(ANS=n inst ctl)
 assert_eq "a short summary carries no such notice" "$(grep -c 'not shown' "$T/out")" 0
