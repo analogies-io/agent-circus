@@ -49,7 +49,7 @@ cleanup_x() {
     [ -z "${xnum:-}" ] || rm -f "/tmp/.X11-unix/X$xnum"
     [ "$x11_made" = yes ] && rmdir /tmp/.X11-unix 2>/dev/null || true
 }
-trap cleanup_x EXIT
+trap 'cleanup_x; _home_guard_check || exit 1' EXIT
 createx() {   # <mode> <project>
     PATH="$stubs:$PATH" bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display="$1" --no-start "$2" >"$tmp/outx" 2>&1 || cat "$tmp/outx"
 }

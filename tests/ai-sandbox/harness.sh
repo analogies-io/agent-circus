@@ -13,7 +13,17 @@
 . "$(dirname "${BASH_SOURCE[0]}")/home-guard.sh"
 REAL_HOME=${REAL_HOME:-$HOME}
 HOME_GUARD_BEFORE=$(home_guard_digest "$REAL_HOME")
-HOME="$(mktemp -d)/guard-home"; mkdir -p "$HOME"; export HOME
+HOME_GUARD_TMP=$(mktemp -d); HOME="$HOME_GUARD_TMP/guard-home"; mkdir -p "$HOME"; export HOME
+# The check runs when the suite ends, whichever way: a suite that exits before finish() is checked too.
+_home_guard_check() {
+    local after; after=$(home_guard_digest "$REAL_HOME")
+    rm -rf "${HOME_GUARD_TMP:?}"
+    [ "$after" = "$HOME_GUARD_BEFORE" ] && return 0
+    printf 'not ok - the real HOME is untouched\n        changed under %s: %s\n' "$REAL_HOME" \
+        "$(diff <(printf '%s\n' "$HOME_GUARD_BEFORE") <(printf '%s\n' "$after") | head -5 | tr '\n' ';')" >&2
+    return 1
+}
+trap '_rc=$?; _home_guard_check || _rc=1; exit $_rc' EXIT
 unset AI_SANDBOX_ROOT AI_SANDBOX_CONFIG AI_KNOWLEDGE_ROOT AI_KNOWLEDGE_RENDER
 TESTS_RUN=0
 TESTS_FAILED=0
@@ -111,10 +121,6 @@ fake_home() {
 stub_docker_log() { cat "$DOCKER_STUB_LOG"; }
 
 finish() {
-    local after; after=$(home_guard_digest "$REAL_HOME")
-    TESTS_RUN=$((TESTS_RUN + 1))
-    if [ "$after" = "$HOME_GUARD_BEFORE" ]; then _pass "the real HOME is untouched"
-    else _fail "the real HOME is untouched" "changed under $REAL_HOME: $(diff <(printf '%s\n' "$HOME_GUARD_BEFORE") <(printf '%s\n' "$after") | head -5 | tr '\n' ';')"; fi
     printf '\n%d run, %d failed\n' "$TESTS_RUN" "$TESTS_FAILED"
     [ "$TESTS_FAILED" -eq 0 ]
 }
