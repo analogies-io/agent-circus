@@ -15,9 +15,14 @@
 # them read-only as installed/rev/<commit>, and switches installed/current to
 # it. ~/.ai-sandbox/bin is a link to installed/current/bin/ai.
 #
+# One run at a time: installed/.lock is taken without waiting and held to the end;
+# a second run changes nothing and exits 1. git, python3 and flock are checked first.
+# A revision directory counts as installed only when ai_sandbox_rev_installed says so;
+# a damaged one is moved to rev/.damaged-<commit>.<timestamp> after the yes.
+#
 # Exit: 0 installed (or already installed; nothing is asked), 1 declined, not
-# found, no hosting remote, fetch or export failed (installed/current stays as
-# it was), 2 usage, 3 the refusal to run from a tree a sandbox can write,
+# found, no hosting remote, fetch or export failed, a prerequisite missing or
+# another run in progress (installed/current stays as it was), 2 usage, 3 the refusal to run from a tree a sandbox can write,
 # 124 / 125 from the confined fetch.
 set -euo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-lib.sh"
@@ -43,6 +48,17 @@ while [ $# -gt 0 ]; do
 done
 revision=${revision:-main}
 
+# The installer's own prerequisites, before the lock and before anything is written
+# (without them it would die under set -e with a shell message).
+missing=0
+for pair in git:git python3:python3 flock:util-linux; do
+    command -v "${pair%%:*}" >/dev/null 2>&1 && continue
+    missing=1
+    if command -v apt-get >/dev/null 2>&1; then fix="sudo apt install ${pair#*:}"; else fix="install ${pair#*:} with your package manager"; fi
+    printf "%s: '%s' is not installed: %s\n" "$NAME" "${pair%%:*}" "$fix" >&2
+done
+[ "$missing" -eq 0 ] || exit 1
+
 INSTALLED=$AI_SANDBOX_INSTALLED
 SRC="$INSTALLED/src.git"
 REVS="$INSTALLED/rev"
@@ -51,12 +67,16 @@ REVS="$INSTALLED/rev"
 export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}"
 export AI_SANDBOX_GIT_TIMEOUT="${AI_SANDBOX_GIT_TIMEOUT:-120}"
-g() { ai_sandbox_host_git "$SRC" --no-pager --no-replace-objects "$@"; }
 mkdir -p "$INSTALLED"
+# One install lock for the whole run (C-BOOT "Concurrent runs"), taken without waiting. Every
+# child runs with its descriptor closed, so one that outlives the run never keeps it.
+exec {INSTALL_LOCK_FD}>"$INSTALLED/.lock"
+flock -n "$INSTALL_LOCK_FD" || die "another ai-sandbox-install is running; nothing was changed"
+g() { ai_sandbox_host_git "$SRC" --no-pager --no-replace-objects "$@"; } {INSTALL_LOCK_FD}>&-
 # A new src.git checks every object it takes in: a tree that lists one name twice is refused
 # at the fetch (the export refuses it again, for a src.git made before this setting).
 if [ ! -f "$SRC/HEAD" ]; then
-    ai_sandbox_host_git - init -q --bare "$SRC" || die "cannot create $SRC"
+    ai_sandbox_host_git - init -q --bare "$SRC" {INSTALL_LOCK_FD}>&- || die "cannot create $SRC"
     g config transfer.fsckObjects true || die "cannot configure $SRC"
 fi
 
@@ -97,7 +117,7 @@ if [ -n "$from" ]; then
     from_real=$(readlink -f -- "$from")
     check_from "$from" "$from_real"
     id=$(ai_sandbox_project_id "$from_real")
-    ai_sandbox_confined_fetch "$SRC" "refs/from/$id" "$from_real" . 'refs/heads/*' || rc=$?
+    ai_sandbox_confined_fetch "$SRC" "refs/from/$id" "$from_real" . 'refs/heads/*' {INSTALL_LOCK_FD}>&- || rc=$?
     prefix="refs/from/$id/heads"
 else
     if ! g config --get remote.origin.url >/dev/null 2>&1; then
@@ -127,7 +147,7 @@ fi
 CURRENT_LINK="$INSTALLED/current"
 current_rev=""
 if [ -L "$CURRENT_LINK" ]; then current_rev=$(readlink "$CURRENT_LINK"); fi
-if [ "$current_rev" = "rev/$COMMIT" ]; then
+if [ "$current_rev" = "rev/$COMMIT" ] && ai_sandbox_rev_installed "$INSTALLED/$current_rev"; then
     echo "Revision $COMMIT is already installed."
     exit 0
 fi
@@ -234,13 +254,23 @@ for e in entries:
     with open(target, "wb") as f:
         f.write(data)
     os.chmod(target, 0o755 if mode == "100755" else 0o644)
-' "$dest" "$tmp/entries" || { rm -rf "$tmp"; return 1; }
+' "$dest" "$tmp/entries" {INSTALL_LOCK_FD}>&- || { rm -rf "$tmp"; return 1; }
     rm -rf "$tmp"
 }
 
 mkdir -p "$REVS"
 FINAL="$REVS/$COMMIT"
 PARTIAL="$REVS/.partial-$COMMIT"
+if [ -e "$FINAL" ] || [ -L "$FINAL" ]; then
+    if ! ai_sandbox_rev_installed "$FINAL"; then
+        # Damaged: moved aside, never removed (ai-sandbox-gc lists it), under a name no earlier
+        # damage of this commit holds. Only here, after the yes.
+        damaged="$REVS/.damaged-$COMMIT.$(date +%Y%m%d%H%M%S)"
+        n=0; while [ -e "$damaged" ] || [ -L "$damaged" ]; do n=$((n + 1)); damaged="$REVS/.damaged-$COMMIT.$(date +%Y%m%d%H%M%S).$n"; done
+        mv -T -- "$FINAL" "$damaged" || die "cannot move the damaged $FINAL aside; nothing was installed"
+        echo "Moved the damaged $FINAL to $damaged (ai-sandbox-gc lists it)."
+    fi
+fi
 if [ ! -d "$FINAL" ]; then
     rm_tree "$PARTIAL"
     if ! export_commit "$COMMIT" "$PARTIAL"; then rm_tree "$PARTIAL"; die "the export failed; nothing was installed"; fi
@@ -282,7 +312,7 @@ echo "Installed $COMMIT: $CURRENT_LINK -> rev/$COMMIT; $BIN -> $BIN_TARGET"
 # ---------------------------------------------------------------------------
 # Who still runs another revision
 # ---------------------------------------------------------------------------
-running=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
+running=$(docker ps --format '{{.Names}}' {INSTALL_LOCK_FD}>&- 2>/dev/null || true)
 for d in "$AI_SANDBOX_ROOT"/*-agent; do
     [ -f "$d/docker-compose.yml" ] || continue
     name=$(basename "$d")

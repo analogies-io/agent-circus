@@ -916,6 +916,13 @@ ai_sandbox_refuse_writable_self() {   # <own path>
     return 3
 }
 
+# Whether <rev dir> counts as an installed revision (C-BOOT "Repair"): it holds the two anchors
+# the commands need, the installer and tools/ (create refuses without current/tools). The one
+# test, read by the installer before any reuse of a rev/<commit> and by the doctor's check 1.
+ai_sandbox_rev_installed() {   # <installed/rev/<commit> directory>
+    [ -f "$1/bin/ai/ai-sandbox-install" ] && [ -d "$1/tools" ]
+}
+
 # Whether <sandbox dir>'s compose file mounts the installed revision's tools, as
 # create-ai-sandbox.sh writes it: C-INSTALL's `current`, not a path of any one tree.
 ai_sandbox_mounts_install_root() {   # <sandbox dir>

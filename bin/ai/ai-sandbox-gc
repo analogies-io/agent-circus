@@ -3,7 +3,7 @@
 # of assets that now live once under shared/, shared stores that no sandbox
 # mounts any more, build-cache trash leftovers a reset could not delete, and
 # images from the old per-project naming scheme, and installed revisions that are no
-# longer current, with the partial exports an interrupted install left behind.
+# longer current, with the partial exports an interrupted install left behind and the damaged ones it set aside.
 #
 # Migration never deletes. This does -- so it lists everything first and removes
 # nothing without confirmation.
@@ -59,7 +59,7 @@ for dir in "$AI_SANDBOX_ROOT"/*-agent; do
 done
 
 # Installed revisions (ai-sandbox-install): every rev/<commit> but the current one, and
-# the partial exports. A running container holds the revision it started with and what it
+# the partial and damaged exports. A running container holds the revision it started with and what it
 # mounts is not read from here, so none is removed while a sandbox container runs.
 old_revs=(); partial_revs=(); revs_kept=no
 current_rev=$(readlink "$AI_SANDBOX_INSTALLED/current" 2>/dev/null || true)
@@ -68,7 +68,8 @@ for r in "$AI_SANDBOX_INSTALLED"/rev/*; do
     [ "rev/$(basename "$r")" != "$current_rev" ] || continue
     old_revs+=("$r")
 done
-for r in "$AI_SANDBOX_INSTALLED"/rev/.partial-*; do
+# rev/.damaged-*: an export the installer set aside as failing its anchor test (C-BOOT "Repair")
+for r in "$AI_SANDBOX_INSTALLED"/rev/.partial-* "$AI_SANDBOX_INSTALLED"/rev/.damaged-*; do
     [ -d "$r" ] && partial_revs+=("$r")
 done
 if [ $(( ${#old_revs[@]} + ${#partial_revs[@]} )) -gt 0 ] && command -v docker >/dev/null 2>&1; then
@@ -87,7 +88,7 @@ fi
 
 print_revs_kept() {
     [ "$revs_kept" = yes ] || return 0
-    echo "Kept: installed revisions that are no longer current, and partial exports (a sandbox is running; stop the running sandboxes first):"
+    echo "Kept: installed revisions that are no longer current, and partial and damaged exports (a sandbox is running; stop the running sandboxes first):"
     for t in "${old_revs[@]+"${old_revs[@]}"}" "${partial_revs[@]+"${partial_revs[@]}"}"; do
         printf '  %-6s %s\n' "$(du -sh "$t" 2>/dev/null | cut -f1)" "$t"
     done
@@ -131,7 +132,7 @@ if [ "${#legacy_images[@]}" -gt 0 ]; then
     printf '  %s\n' "${legacy_images[@]}"
 fi
 if [ "$revs_listed" -gt 0 ]; then
-    echo "Installed revisions that are no longer current, and partial exports:"
+    echo "Installed revisions that are no longer current, and partial and damaged exports:"
     for t in "${old_revs[@]+"${old_revs[@]}"}" "${partial_revs[@]+"${partial_revs[@]}"}"; do
         printf '  %-6s %s\n' "$(du -sh "$t" 2>/dev/null | cut -f1)" "$t"
     done
