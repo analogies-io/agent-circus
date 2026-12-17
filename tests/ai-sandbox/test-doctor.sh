@@ -161,6 +161,71 @@ rm -rf "${proj:?}"
 rc=$(doctor); assert_eq "an orphan (project gone) is an info line, exit 0" "$rc" 0
 assert_contains "named" "$(cat "$T/out")" "its project $proj is gone"
 
+# --- round 2 of T06's review: one definition, the writer's predicate, the display rule ------------------------------
+# I-1: the lib decides whether a revision is installed; the doctor takes its word, whatever the anchors say.
+healthy; rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"
+out=$(bash -c '. "$1/bin/ai/ai-sandbox-lib.sh"; . "$1/bin/ai/ai-sandbox-host-checks.sh"; ai_sandbox_rev_installed() { return 0; }; ai_sandbox_hostcheck_install' _ "$REPO_ROOT" 2>&1)
+assert_eq "a revision the lib counts as installed is no finding, whatever the anchors" "$(printf '%s' "$out" | grep -c '^finding')" 0
+healthy
+out=$(bash -c '. "$1/bin/ai/ai-sandbox-lib.sh"; . "$1/bin/ai/ai-sandbox-host-checks.sh"; ai_sandbox_rev_installed() { return 1; }; ai_sandbox_hostcheck_install' _ "$REPO_ROOT" 2>&1)
+assert_eq "and one it does not count is a finding even with every anchor present" "$(printf '%s' "$out" | grep -c '^finding')" 1
+# M-4: the fresh-clone recovery names the origin src.git holds, when it is a kind the installer takes.
+healthy; rm -f "${AI_SANDBOX_ROOT:?}/installed/rev/test/bin/ai/ai-sandbox-install"
+git init -q --bare "$AI_SANDBOX_ROOT/installed/src.git"; git --git-dir="$AI_SANDBOX_ROOT/installed/src.git" config remote.origin.url https://example.org/team/agent-circus.git
+expect_finding "no installer, an origin in src.git" "no installer is on PATH" "git clone https://example.org/team/agent-circus.git "
+git --git-dir="$AI_SANDBOX_ROOT/installed/src.git" config remote.origin.url 'ext::sh -c evil'
+expect_finding "an origin of a kind the installer refuses is not shown" "no installer is on PATH" "git clone <url> "
+# M-1: the settings check agrees with what the writer repairs.
+healthy; : > "$HOME/.claude/settings.json"
+expect_finding "an empty settings file is the writer's to repair" "has no statusLine entry" "ai-sandbox-install"
+ai_sandbox_write_claude_settings "$HOME/.claude/settings.json" >/dev/null 2>&1
+assert_eq "after the writer ran the doctor is satisfied" "$(doctor)" 0
+for shape in '{"hooks": []}' '{"hooks": {"SessionStart": "x"}}'; do
+    healthy; printf '%s\n' "$shape" > "$HOME/.claude/settings.json"
+    ai_sandbox_write_claude_settings "$HOME/.claude/settings.json" >/dev/null 2>&1
+    expect_finding "settings $shape, which the writer keeps" "shape the installer keeps" "by hand, then ai-sandbox-install"
+    assert_eq "the writer changed nothing in it ($shape)" "$(grep -c 'lead-rules-hook' "$HOME/.claude/settings.json")" 0
+done
+# M-2: no python3: the settings file is "could not be checked", not "not valid JSON"; check 2 names python3.
+healthy; mkdir -p "$T/nopy"
+for c in git rsync id tr grep sed cat head tail sort uniq awk date hostname env dirname basename readlink find bash apt-get flock realpath mktemp stat diff wc; do
+    p=$(command -v $c 2>/dev/null) && ln -sf "$p" "$T/nopy/$c"
+done
+ln -sf "$REPO_ROOT/tests/ai-sandbox/stub/docker" "$T/nopy/docker"
+rc=$(PATH="$T/nopy" bash "$DOCTOR" >"$T/out" 2>"$T/err"; echo $?)
+assert_eq "no python3: exit 1" "$rc" 1
+assert_contains "check 2 names python3" "$(cat "$T/out")" "python3"
+assert_contains "the settings file could not be checked" "$(cat "$T/out")" "could not be checked"
+assert_eq "and it is not called invalid JSON" "$(grep -c 'not valid JSON' "$T/out")" 0
+# I-3: the report cleans its own output: a control character in a project path is dropped, here and for any caller.
+healthy; proj="$T/work/q"; mkdir -p "$proj"
+bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$proj" >"$T/c.out" 2>&1 || cat "$T/c.out"
+dir=$(ai_sandbox_dir_for "$proj")
+ai_sandbox_env_set "$dir" SANDBOX_PROJECT_DIR "$T/work/gone"$'\001'"evil"$'\033'"[31m"
+. "$REPO_ROOT/bin/ai/ai-sandbox-host-checks.sh"
+assert_eq "the runner's own output holds no control character but newline and tab" "$(ai_sandbox_host_checks_report 6 | LC_ALL=C tr -d '\n\t' | LC_ALL=C grep -c '[[:cntrl:]]')" 0
+assert_contains "and still names the project (cleaned)" "$(ai_sandbox_host_checks_report 6)" "work/gone"
+assert_contains "the count is set in the current shell" "$(ai_sandbox_host_checks_report 6 >/dev/null; echo "n=$AI_SANDBOX_HOST_FINDINGS")" "n=0"
+# M-3: a record naming another integrator is an info line; the host is untouched and no network is used,
+# on a host with knowledge configured and a sandbox.
+kn_setup; proj="$T/work/r"; mkdir -p "$proj" "$T/integ"
+bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$proj" >"$T/c.out" 2>&1 || cat "$T/c.out"
+printf 'REMOTE=x\nINTEGRATOR=%s\n' "$T/integ" > "$AI_KNOWLEDGE_CONFIG"
+git init -q "$AI_KNOWLEDGE_ROOT/main"; (cd "$AI_KNOWLEDGE_ROOT/main" && printf 'hi\n\n<!-- ai-knowledge integrator: otherhost:/p -->\n' > README.md \
+    && git add README.md && git -c user.name=t -c user.email=t@t commit -q -m r && git update-ref refs/remotes/origin/main HEAD)
+before=$(snapshot); : > "$NET_LOG"; : > "$DOCKER_STUB_LOG"
+rc=$(doctor)
+assert_eq "another integrator's record: exit 0" "$rc" 0
+assert_contains "the info line names both" "$(cat "$T/out")" "names the integrator otherhost:/p; this host's config names $(hostname):$T/integ"
+assert_eq "knowledge and a sandbox: HOME unchanged" "$(snapshot)" "$before"
+assert_eq "knowledge and a sandbox: no fetch, clone, ls-remote, push or ssh call" "$(grep -c -E 'fetch|clone|ls-remote|push|pull|^ssh' "$NET_LOG")" 0
+assert_eq "knowledge and a sandbox: docker asked only read-only questions" \
+    "$(awk '{print $1" "$2}' "$DOCKER_STUB_LOG" | sort -u | grep -v -E '^(info|ps|image inspect|compose version|buildx version)' | grep -c .)" 0
+printf 'hi\n\n<!-- ai-knowledge integrator: %s:%s -->\n' "$(hostname)" "$T/integ" > "$AI_KNOWLEDGE_ROOT/main/README.md"
+(cd "$AI_KNOWLEDGE_ROOT/main" && git -c user.name=t -c user.email=t@t commit -q -am r2 && git update-ref refs/remotes/origin/main HEAD)
+rc=$(doctor); assert_eq "this host's own record: exit 0" "$rc" 0
+assert_eq "and no info line about the integrator" "$(grep -c 'names the integrator' "$T/out")" 0
+
 # --- an empty host ---------------------------------------------------------------------------------------------------------------
 fake_home >/dev/null; rm -rf "${AI_SANDBOX_ROOT:?}/installed" "${AI_SANDBOX_ROOT:?}/bin" "${AI_SANDBOX_ROOT:?}/config"
 rc=$(doctor)

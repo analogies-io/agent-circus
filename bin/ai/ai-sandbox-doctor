@@ -24,11 +24,8 @@ esac
 [ $# -le 1 ] || { usage >&2; exit 2; }
 
 echo "ai-sandbox-doctor: checking this host (for a sandbox from inside, run sandbox-doctor there)"
-# The report goes through a file, not a command substitution, so the findings count survives.
-report=$(mktemp) || exit 1
-trap 'rm -f -- "$report"' EXIT
-ai_sandbox_host_checks_report > "$report"
-ai_sandbox_display_clean < "$report"
+# The report cleans its own text (ai_sandbox_display_clean) and sets the findings count in this shell.
+ai_sandbox_host_checks_report
 if [ "$AI_SANDBOX_HOST_FINDINGS" -eq 0 ]; then
     echo "Verdict: nothing needs fixing."
     exit 0

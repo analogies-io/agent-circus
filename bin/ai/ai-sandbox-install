@@ -324,7 +324,7 @@ switch_link() {   # <target> <link>
 switch_link "rev/$COMMIT" "$CURRENT_LINK"
 
 BIN="$AI_SANDBOX_ROOT/bin"
-BIN_TARGET="installed/current/bin/ai"
+BIN_TARGET=$AI_SANDBOX_BIN_TARGET   # defined once, in the lib; the doctor checks the same link
 if [ -L "$BIN" ]; then
     [ "$(readlink "$BIN")" = "$BIN_TARGET" ] || switch_link "$BIN_TARGET" "$BIN"
 else

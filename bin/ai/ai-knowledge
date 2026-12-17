@@ -239,7 +239,7 @@ ensure_ssh_access() {   # <remote url>
 }
 
 REMOTE=""; INTEGRATOR=""
-read_config() { sed -n "s/^$1=//p" "$AI_KNOWLEDGE_CONFIG" | head -1; }
+read_config() { ai_knowledge_read_config "$1"; }
 load_config() {
     ai_knowledge_configured || die "not configured; run: ai-knowledge init <remote-url> [--integrator DIR]"
     REMOTE=$(read_config REMOTE); INTEGRATOR=$(read_config INTEGRATOR)
@@ -364,13 +364,13 @@ PYSTRIP
 record_integrator() {
     local readme existing mine tmp commit rc=0 out idir iid imain hmain
     ai_sandbox_host_git "$KNOWLEDGE_MAIN" show-ref -q --verify refs/remotes/origin/main || return 0
-    readme=$(ai_sandbox_host_git "$KNOWLEDGE_MAIN" show refs/remotes/origin/main:README.md 2>/dev/null || true)
-    existing=$(printf '%s\n' "$readme" | sed -n 's/^<!-- ai-knowledge integrator: \(.*\) -->$/\1/p' | head -1)
+    readme=$(ai_knowledge_origin_readme "$KNOWLEDGE_MAIN")
+    existing=$(printf '%s\n' "$readme" | ai_knowledge_recorded_integrator)
     if [ -z "$INTEGRATOR" ]; then
         [ -z "$existing" ] || log "integrator: $existing (recorded in README.md on main)"
         return 0
     fi
-    mine="$(hostname):$INTEGRATOR"
+    mine=$(ai_knowledge_integrator_identity "$INTEGRATOR")
     if [ -z "$existing" ]; then
         # A README commit on origin/main while the integrator's own clone has
         # main ahead would make that main diverge; its push has to come first.
@@ -393,7 +393,7 @@ record_integrator() {
             fi
         fi
         tmp=$(mktemp)
-        { printf '%s\n' "$readme"; printf '\n<!-- ai-knowledge integrator: %s -->\n' "$mine"; } > "$tmp"
+        { printf '%s\n' "$readme"; printf '\n'; ai_knowledge_integrator_marker "$mine"; } > "$tmp"
         commit=$(build_commit "$KNOWLEDGE_MAIN" refs/remotes/origin/main README.md "$tmp" "chore: record the integrator ($mine)")
         rm -f "$tmp"
         out=$(git_net -C "$KNOWLEDGE_MAIN" push -q origin "$commit:refs/heads/main" 2>&1) || rc=$?
@@ -1243,11 +1243,10 @@ wire_host() {
 # does not name is the user's, left alone and named in a warning. A name outside the pattern is never acted on:
 # the record is a plain file anyone may edit, and its names feed a recursive removal. The record written after a
 # run names every directory the render owns, a failed copy included: the next render replaces what is left of it.
-# reads-outside: agy (the host's Antigravity) reads the real copies at ~/.gemini/config/skills; the next render reads
-# $AI_KNOWLEDGE_ROOT/agy-config-skills.placed (one skill name per line), a plain host file anyone may edit.
-AGY_SKILL_NAME_RE='^[a-z0-9][a-z0-9-]{0,63}$'
+# The record's path and the name pattern are defined once, in the lib (reads-outside: see there).
+AGY_SKILL_NAME_RE=$AI_KNOWLEDGE_AGY_SKILL_NAME_RE
 place_agy_skills() {   # <render dir>
-    local render=$1 dest="$HOME/.gemini/config/skills" rec="$AI_KNOWLEDGE_ROOT/agy-config-skills.placed"
+    local render=$1 dest="$HOME/.gemini/config/skills" rec=$AI_KNOWLEDGE_AGY_PLACED
     local f name line d
     local -A old=() new=() have=()
     if [ -f "$rec" ]; then

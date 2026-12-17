@@ -15,6 +15,7 @@ AI_SANDBOX_SCHEMA_VERSION=2
 # Claude Code statusLine setting names context-statusline there, and every sandbox's compose
 # file mounts installed/current/tools; change them only with ai-sandbox-install.
 AI_SANDBOX_INSTALLED="$AI_SANDBOX_ROOT/installed"   # C-INSTALL's root, defined once
+AI_SANDBOX_BIN_TARGET="installed/current/bin/ai"    # what $AI_SANDBOX_ROOT/bin links to; the installer sets it, the doctor checks it
 # Host-wide settings, shell-style KEY=VALUE lines. AI_SANDBOX_MEMORY_BUDGET_GB, the RAM
 # in GB that all running sandboxes together may use, is written by the user by hand (the
 # file's only reader outside this repository is the user) and has no default.
@@ -25,6 +26,11 @@ AI_SANDBOX_CONFIG="$AI_SANDBOX_ROOT/config"     # defined once, in the lib
 AI_KNOWLEDGE_ROOT="$AI_SANDBOX_ROOT/knowledge"
 AI_KNOWLEDGE_CONFIG="$AI_KNOWLEDGE_ROOT/config"
 AI_KNOWLEDGE_RENDER="$AI_SANDBOX_ROOT/shared/knowledge"
+# reads-outside: agy (the host's Antigravity) reads the skill copies ai-knowledge places; the next render reads the
+# record of the names it placed (one per line, a plain host file anyone may edit). ai-knowledge writes it, the
+# doctor reads it; the name pattern is the one a recorded name must match before it is acted on.
+AI_KNOWLEDGE_AGY_PLACED="$AI_KNOWLEDGE_ROOT/agy-config-skills.placed"
+AI_KNOWLEDGE_AGY_SKILL_NAME_RE='^[a-z0-9][a-z0-9-]{0,63}$'
 # C-STATUS: where a sandbox sees <sandbox dir>/status, read-only. Defined once here;
 # the compose file binds it and passes it on as SANDBOX_STATUS_DIR.
 AI_SANDBOX_STATUS_MOUNT=/run/ai-sandbox/status
@@ -33,6 +39,17 @@ AI_SANDBOX_STATUS_MOUNT=/run/ai-sandbox/status
 # here; create binds it, ai-knowledge refreshes it.
 AI_SANDBOX_ORIGIN_MOUNT=/run/ai-sandbox/knowledge-origin.git
 ai_knowledge_configured() { [ -f "$AI_KNOWLEDGE_CONFIG" ]; }
+# One KEY=VALUE line of the knowledge config (ai-knowledge's load_config and the doctor read it here).
+ai_knowledge_read_config() { sed -n "s/^$1=//p" "$AI_KNOWLEDGE_CONFIG" | head -1; }
+# The integrator record: one marker line in README.md on origin/main, as last fetched (local clone, no
+# network). ai-knowledge's record_integrator writes it (the marker, the identity "<host>:<integrator dir>");
+# the doctor's check 5 reads it. Read and parse here, so a change of the format meets one place.
+ai_knowledge_origin_readme() { ai_sandbox_host_git "$1" show refs/remotes/origin/main:README.md 2>/dev/null || true; }   # <knowledge main clone>
+ai_knowledge_integrator_marker() { printf '<!-- ai-knowledge integrator: %s -->\n' "$1"; }   # <identity>
+ai_knowledge_recorded_integrator() {   # README text on stdin; prints the identity, nothing when none
+    sed -n 's/^<!-- ai-knowledge integrator: \(.*\) -->$/\1/p' | head -1
+}
+ai_knowledge_integrator_identity() { printf '%s:%s' "$(hostname)" "$1"; }   # <integrator dir>
 
 # Lowercase, replace every non-alphanumeric with '-', collapse runs, trim both
 # ends. Trimming the trailing end matters: 'foo.' would otherwise yield 'foo-',
@@ -178,10 +195,15 @@ ai_sandbox_knowledge_state() {
 
 # The one repair, told with the project dir: the stamped one, else the path
 # file of a sandbox from before stamps.
-ai_sandbox_recreate_command() {   # <sandbox dir>
+ai_sandbox_project_dir() {   # <sandbox dir>
     local project
     project=$(ai_sandbox_env_value "$1" SANDBOX_PROJECT_DIR)
     if [ -z "$project" ] && [ -f "$1/project-path" ]; then project=$(head -1 "$1/project-path"); fi
+    printf '%s\n' "$project"
+}
+ai_sandbox_recreate_command() {   # <sandbox dir>
+    local project
+    project=$(ai_sandbox_project_dir "$1")
     echo "create-ai-sandbox.sh ${project:-<project dir>}"
 }
 
@@ -1018,6 +1040,40 @@ open(path, "w", encoding="utf-8", errors="surrogateescape").write(content + "\n\
 PYEOF
 }
 
+# The Claude Code settings rule, Python source defined once (as ai_sandbox_display_rule_py is): the two
+# entries, how a file is read and what its state is. The writer below acts on it and the doctor's check 4
+# reports from it, so what the doctor calls fixable by ai-sandbox-install is what the writer fixes.
+# settings_state(data) -> (statusLine: missing | other | ours, SessionStart hook: missing | present |
+# bad-hooks | bad-sessionstart); a "bad" shape is kept by the writer and has to be fixed by hand.
+ai_sandbox_claude_settings_rule_py() {
+    cat <<'PY'
+import json
+STATUS = {"type": "command", "command": "~/.ai-sandbox/bin/context-statusline", "refreshInterval": 10}
+HOOK_CMD = "~/.ai-sandbox/bin/lead-rules-hook"
+# the user may spell the path absolute or with $HOME; the same program, so not added twice
+HOOK_SUFFIX = "/.ai-sandbox/bin/lead-rules-hook"
+HOOK = {"hooks": [{"type": "command", "command": HOOK_CMD}]}
+def settings_load(path):
+    """The settings object of an existing file; an empty file is {}. ValueError or OSError otherwise."""
+    raw = open(path, encoding="utf-8").read()
+    data = json.loads(raw) if raw.strip() else {}
+    if not isinstance(data, dict):
+        raise ValueError("the top level is not an object")
+    return data
+def settings_state(data):
+    if "statusLine" not in data: status = "missing"
+    elif data["statusLine"] != STATUS: status = "other"
+    else: status = "ours"
+    if "hooks" in data and not isinstance(data["hooks"], dict): return status, "bad-hooks"
+    lst = data.get("hooks", {}).get("SessionStart", [])
+    if not isinstance(lst, list): return status, "bad-sessionstart"
+    present = any(isinstance(e, dict) and isinstance(e.get("hooks"), list)
+                  and any(isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"].endswith(HOOK_SUFFIX) for h in e["hooks"])
+                  for e in lst)
+    return status, "present" if present else "missing"
+PY
+}
+
 # The host's Claude Code settings: adds the statusLine entry and the SessionStart
 # lead-rules-hook entry to <settings file> when absent. A different statusLine or an
 # unmergeable hooks shape is kept and warned about; an unreadable or non-object file is left
@@ -1025,25 +1081,18 @@ PYEOF
 # rename and checked by reading it back.
 # reads-outside: ~/.claude/settings.json is read by Claude Code, which runs the two commands.
 ai_sandbox_write_claude_settings() {   # <settings file>
+    local prog
     mkdir -p -- "$(dirname -- "$1")" || return 1
-    python3 -I - "$1" <<'PYEOF'
-import json, os, shutil, sys, tempfile, time
+    prog=$(cat <<'PYEOF'
+import os, shutil, sys, tempfile, time
 path = os.path.realpath(sys.argv[1])
-STATUS = {"type": "command", "command": "~/.ai-sandbox/bin/context-statusline", "refreshInterval": 10}
-HOOK_CMD = "~/.ai-sandbox/bin/lead-rules-hook"
-# the user may spell the path absolute or with $HOME; the same program, so not added twice
-HOOK_SUFFIX = "/.ai-sandbox/bin/lead-rules-hook"
-HOOK = {"hooks": [{"type": "command", "command": HOOK_CMD}]}
 say = lambda m: print("ai-sandbox-install: " + m)
 warn = lambda m: print("ai-sandbox-install: warning: " + m, file=sys.stderr)
 
 exists = os.path.exists(path)
 if exists:
     try:
-        raw = open(path, encoding="utf-8").read()
-        data = json.loads(raw) if raw.strip() else {}
-        if not isinstance(data, dict):
-            raise ValueError("the top level is not an object")
+        data = settings_load(path)
     except (ValueError, OSError) as e:
         warn("%s is not valid JSON (%s); it was left untouched and no settings entry was added" % (path, e))
         sys.exit(1)
@@ -1051,28 +1100,20 @@ else:
     data = {}
 
 changes = []
-if "statusLine" not in data:
+status, hook = settings_state(data)
+if status == "missing":
     data["statusLine"] = STATUS
     changes.append("statusLine")
-elif data["statusLine"] != STATUS:
+elif status == "other":
     warn("%s already has a different statusLine; kept (to use ours: %s)" % (path, json.dumps(STATUS)))
-
-hooks = data.setdefault("hooks", {}) if "hooks" not in data or isinstance(data["hooks"], dict) else None
-if hooks is None:
+if hook == "bad-hooks":
     warn("%s: hooks is not an object; the SessionStart entry was not added" % path)
-else:
-    lst = hooks.get("SessionStart", [])
-    if not isinstance(lst, list):
-        warn("%s: hooks.SessionStart is not a list; kept, the SessionStart entry was not added" % path)
-    else:
-        present = any(isinstance(e, dict) and isinstance(e.get("hooks"), list)
-                      and any(isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"].endswith(HOOK_SUFFIX) for h in e["hooks"])
-                      for e in lst)
-        if not present:
-            hooks["SessionStart"] = lst + [HOOK]
-            changes.append("SessionStart lead-rules-hook")
-    if not hooks:
-        del data["hooks"]
+elif hook == "bad-sessionstart":
+    warn("%s: hooks.SessionStart is not a list; kept, the SessionStart entry was not added" % path)
+elif hook == "missing":
+    hooks = data.setdefault("hooks", {})
+    hooks["SessionStart"] = hooks.get("SessionStart", []) + [HOOK]
+    changes.append("SessionStart lead-rules-hook")
 
 if not changes:
     sys.exit(0)
@@ -1100,6 +1141,9 @@ except Exception as e:
     sys.exit(1)
 say("%s: added %s%s" % (path, " and ".join(changes), "; the old file is " + backup if backup else ""))
 PYEOF
+)
+    python3 -I -c "$(ai_sandbox_claude_settings_rule_py)
+$prog" "$1"
 }
 
 # C-GIT, confined side: git run on a tree a sandbox can write, inside a
