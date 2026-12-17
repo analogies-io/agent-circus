@@ -50,7 +50,7 @@ for e in $entries; do
 done
 # run-tests.sh runs every test file; a copy whose directory holds one trivial file stands in.
 rm -rf "$t/rt"; mkdir -p "$t/rt/tests/ai-sandbox" "$t/rt/bin/ai"
-cp "$REPO_ROOT/tests/ai-sandbox/run-tests.sh" "$t/rt/tests/ai-sandbox/"
+cp "$REPO_ROOT/tests/ai-sandbox/run-tests.sh" "$REPO_ROOT/tests/ai-sandbox/home-guard.sh" "$t/rt/tests/ai-sandbox/"
 cp "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh" "$t/rt/bin/ai/"
 printf '#!/usr/bin/env bash\necho trivial\n' > "$t/rt/tests/ai-sandbox/test-x.sh"
 rc=$(cd "$t/rt" && env -u AI_SANDBOX_ROOT HOME="$plain" bash tests/ai-sandbox/run-tests.sh >/dev/null 2>&1; echo $?)

@@ -5,6 +5,16 @@
 # the test's shell.
 ( . "$(dirname "${BASH_SOURCE[0]}")/../../bin/ai/ai-sandbox-lib.sh" \
     && ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" ) || exit 3
+# The real HOME is never a test's HOME: the lib computes AI_SANDBOX_ROOT and the paths below it
+# from HOME when it is sourced, so a test that sources it (or runs a command) before fake_home
+# would otherwise write the user's real ~/.ai-sandbox. From here HOME is a throwaway guard
+# directory; finish() fails the test when the real one changed anyway (a path hard-coded
+# elsewhere). REAL_HOME is kept for that check only.
+. "$(dirname "${BASH_SOURCE[0]}")/home-guard.sh"
+REAL_HOME=${REAL_HOME:-$HOME}
+HOME_GUARD_BEFORE=$(home_guard_digest "$REAL_HOME")
+HOME="$(mktemp -d)/guard-home"; mkdir -p "$HOME"; export HOME
+unset AI_SANDBOX_ROOT AI_SANDBOX_CONFIG AI_KNOWLEDGE_ROOT AI_KNOWLEDGE_RENDER
 TESTS_RUN=0
 TESTS_FAILED=0
 
@@ -101,6 +111,10 @@ fake_home() {
 stub_docker_log() { cat "$DOCKER_STUB_LOG"; }
 
 finish() {
+    local after; after=$(home_guard_digest "$REAL_HOME")
+    TESTS_RUN=$((TESTS_RUN + 1))
+    if [ "$after" = "$HOME_GUARD_BEFORE" ]; then _pass "the real HOME is untouched"
+    else _fail "the real HOME is untouched" "changed under $REAL_HOME: $(diff <(printf '%s\n' "$HOME_GUARD_BEFORE") <(printf '%s\n' "$after") | head -5 | tr '\n' ';')"; fi
     printf '\n%d run, %d failed\n' "$TESTS_RUN" "$TESTS_FAILED"
     [ "$TESTS_FAILED" -eq 0 ]
 }
