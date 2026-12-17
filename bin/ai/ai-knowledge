@@ -64,7 +64,7 @@ trap '[ -z "$AGENT_STARTED" ] || SSH_AGENT_PID=$AGENT_STARTED ssh-agent -k >/dev
 . "$HERE/ai-sandbox-lib.sh"
 ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
 
-KNOWLEDGE_MAIN="$AI_KNOWLEDGE_ROOT/main"
+KNOWLEDGE_MAIN=$AI_KNOWLEDGE_MAIN
 # create-ai-sandbox.sh writes the generated "AI sandbox environment" block here
 # instead of into GEMINI.md; the render appends it to rules/global.md. The notes only the lead acts on
 # go to the second file; the render appends those to the rendered skill lead-rules, never to GLOBAL.md.

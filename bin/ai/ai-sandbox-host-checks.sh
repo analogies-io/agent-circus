@@ -92,7 +92,8 @@ ai_sandbox_hostcheck_hostfiles() {
         ai_sandbox_hc_finding "$settings does not exist (no statusLine, no SessionStart lead-rules-hook)" "ai-sandbox-install"
     else
         # The predicate is the writer's (ai_sandbox_claude_settings_rule_py): a shape it keeps is fixed by hand.
-        if out=$(python3 -I -c "$(ai_sandbox_claude_settings_rule_py)
+        if ! command -v python3 >/dev/null 2>&1; then out="unchecked"   # check 2 reports the missing python3
+        elif out=$(python3 -I -c "$(ai_sandbox_claude_settings_rule_py)
 import sys
 path = sys.argv[1]
 try:
@@ -104,12 +105,13 @@ if status == 'missing': print('missing\tstatusLine')
 elif status == 'other': print('otherstatus')
 if hook == 'missing': print('missing\tSessionStart lead-rules-hook')
 elif hook != 'present': print('badshape\t' + hook)" "$settings" 2>/dev/null); then :
-        else out="unchecked"; fi
+        else out="crashed"; fi
         while IFS=$'\t' read -r kind rest; do
             case $kind in
                 invalid) ai_sandbox_hc_finding "$settings is not valid JSON ($rest); the installer leaves it untouched" "fix $settings by hand, then ai-sandbox-install" ;;
                 missing) ai_sandbox_hc_finding "$settings has no $rest entry" "ai-sandbox-install" ;;
                 badshape) ai_sandbox_hc_finding "$settings has a $rest shape the installer keeps (it adds no SessionStart entry to it)" "fix $settings by hand, then ai-sandbox-install" ;;
+                crashed) ai_sandbox_hc_finding "the settings check could not read $settings (the program failed)" "fix $settings by hand, then ai-sandbox-install" ;;
                 unchecked) ai_sandbox_hc_info "$settings could not be checked (see check 2 for python3)" ;;
                 otherstatus) ai_sandbox_hc_info "$settings has a statusLine of your own; the installer keeps it" ;;
             esac
@@ -131,7 +133,7 @@ ai_sandbox_hostcheck_knowledge() {
         ai_sandbox_hc_info "shared knowledge is not configured (optional)"
         return 0
     fi
-    [ -d "$AI_KNOWLEDGE_ROOT/main" ] || ai_sandbox_hc_finding "the knowledge checkout $AI_KNOWLEDGE_ROOT/main is missing" "ai-sandbox-install"
+    [ -d "$AI_KNOWLEDGE_MAIN" ] || ai_sandbox_hc_finding "the knowledge checkout $AI_KNOWLEDGE_MAIN is missing" "ai-sandbox-install"
     [ -d "$render" ] || { ai_sandbox_hc_finding "the knowledge render $render is missing" "ai-sandbox-install"; return 0; }
     bad=$(ai_sandbox_hc_unusable_dir "$dest")
     [ -z "$bad" ] || chown="sudo chown -R \"\$USER\": $bad, then "
@@ -155,7 +157,7 @@ ai_sandbox_hostcheck_knowledge() {
         if [ ! -d "$integrator" ]; then
             ai_sandbox_hc_info "INTEGRATOR= names $integrator, which is gone; change or clear the INTEGRATOR= line in $AI_KNOWLEDGE_CONFIG"
         fi
-        existing=$(ai_knowledge_origin_readme "$AI_KNOWLEDGE_ROOT/main" | ai_knowledge_recorded_integrator)
+        existing=$(ai_knowledge_origin_readme "$AI_KNOWLEDGE_MAIN" | ai_knowledge_recorded_integrator)
         mine=$(ai_knowledge_integrator_identity "$integrator")
         if [ -n "$existing" ] && [ "$existing" != "$mine" ]; then
             ai_sandbox_hc_info "the repository's record (as last fetched) names the integrator $existing; this host's config names $mine"

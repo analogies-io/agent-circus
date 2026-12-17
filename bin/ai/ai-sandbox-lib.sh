@@ -25,6 +25,7 @@ AI_SANDBOX_CONFIG="$AI_SANDBOX_ROOT/config"     # defined once, in the lib
 # file exists; every knowledge feature is inert otherwise.
 AI_KNOWLEDGE_ROOT="$AI_SANDBOX_ROOT/knowledge"
 AI_KNOWLEDGE_CONFIG="$AI_KNOWLEDGE_ROOT/config"
+AI_KNOWLEDGE_MAIN="$AI_KNOWLEDGE_ROOT/main"   # the host-owned checkout; ai-knowledge works in it, the doctor reads it
 AI_KNOWLEDGE_RENDER="$AI_SANDBOX_ROOT/shared/knowledge"
 # reads-outside: agy (the host's Antigravity) reads the skill copies ai-knowledge places; the next render reads the
 # record of the names it placed (one per line, a plain host file anyone may edit). ai-knowledge writes it, the

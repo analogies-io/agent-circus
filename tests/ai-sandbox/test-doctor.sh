@@ -197,6 +197,9 @@ assert_eq "no python3: exit 1" "$rc" 1
 assert_contains "check 2 names python3" "$(cat "$T/out")" "python3"
 assert_contains "the settings file could not be checked" "$(cat "$T/out")" "could not be checked"
 assert_eq "and it is not called invalid JSON" "$(grep -c 'not valid JSON' "$T/out")" 0
+# N-1: a crash of the settings program is a finding, not "nothing needs fixing".
+healthy; python3 -c 'print("[" * 100000 + "]" * 100000)' > "$HOME/.claude/settings.json"
+expect_finding "deeply nested settings JSON crashes the reader" "could not read" "by hand, then ai-sandbox-install"
 # I-3: the report cleans its own output: a control character in a project path is dropped, here and for any caller.
 healthy; proj="$T/work/q"; mkdir -p "$proj"
 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$proj" >"$T/c.out" 2>&1 || cat "$T/c.out"
