@@ -88,6 +88,12 @@ case "$log" in
     *) TESTS_RUN=$((TESTS_RUN+1)); _pass "nothing is started: no compose up in the run" ;;
 esac
 assert_eq "the sandboxes are left stopped" "$(grep -c "^$(basename "$dA")$" "$DOCKER_STUB_LOG.stopped")" 1
+# M-6 (O-A16): the next start of A runs compose up on an env_file that holds the new key, which is what makes
+# compose replace the container (the bulk child itself runs no up).
+rm -f "$DOCKER_STUB_LOG.up-env"
+(cd "$A" && bash "$REPO_ROOT/bin/ai/ai-sandbox" true >/dev/null 2>&1)
+assert_eq "O-A16: the next start of A brings up with the new generation in the env_file" \
+    "$(sed -n 's/^SANDBOX_GENERATION=//p' "$DOCKER_STUB_LOG.up-env" 2>/dev/null)" "$want"
 
 # --- a lock held elsewhere: in use ----------------------------------------------------------------------------
 dB=$(ai_sandbox_dir_for "$B")

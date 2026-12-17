@@ -30,7 +30,7 @@
 # A revision directory counts as installed only when ai_sandbox_rev_installed says so;
 # a damaged one is moved to rev/.damaged-<commit>.<timestamp> after the yes.
 #
-# Exit: 0 installed (or already installed; nothing is asked), 1 declined, not
+# Exit: 0 installed (or already installed; no revision is asked about), 1 declined, not
 # found, no hosting remote, fetch or export failed, a prerequisite missing or
 # another run in progress (installed/current stays as it was), 2 usage, 3 the refusal to run from a tree a sandbox can write,
 # 4 installed (or already installed) but the finish left a finding of ai-sandbox-doctor's checks 1 to 5,

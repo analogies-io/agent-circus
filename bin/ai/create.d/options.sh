@@ -117,6 +117,8 @@ which is on your PATH; create-ai-sandbox.sh installs none of them):
                         removes the copied ones and returns to logins made
                         inside
   ai-sandbox-extensions refresh -- reinstall the shared IDE extensions
+  ai-sandbox-doctor     check the host and your sandboxes; changes nothing and
+                        names the command that fixes each finding
   ai-sandbox-gc         reclaim duplicated state and unused images; confirms
                         before removing anything
   ai-sandbox-migrate    bring ~/.ai-sandbox up to the current layout; runs

@@ -53,9 +53,20 @@ The slow part is Docker building the image, not you.
 ```sh
 git clone https://github.com/analogies-io/agent-circus.git
 cd agent-circus
-bin/ai/ai-sandbox-install   # first run: creates ~/.ai-sandbox/installed/src.git, then says it has no hosting remote
-git --git-dir="$HOME/.ai-sandbox/installed/src.git" remote add origin https://github.com/analogies-io/agent-circus.git
-bin/ai/ai-sandbox-install   # fetches main, shows the branch, short id, date and subject, asks, installs into ~/.ai-sandbox
+bin/ai/ai-sandbox-install
+```
+
+The install reads the clone's `origin`, shows it with the revision it would install, and asks once
+(it takes only an https URL without a user part, or an ssh URL; the answer `y` also stores it as the hosting remote):
+
+```text
+Hosting remote:      https://github.com/analogies-io/agent-circus.git
+                     (the origin of the clone /home/you/agent-circus; stored after your yes)
+Revision to install: main (from the hosting remote origin)
+                     fddcff6 2026-12-17 <subject of the newest commit>
+Installed now:       nothing
+Files:               5
+Install it? [y/N]
 ```
 
 `ai-sandbox-install` adds a block to your `~/.bashrc` that puts `~/.ai-sandbox/bin`
@@ -82,6 +93,9 @@ Update later with `ai-sandbox-install` (default revision: `main`, which may be o
 After an update the install lists the stopped sandboxes that are stale or outdated and offers
 `create-ai-sandbox.sh --outdated` on one yes at a terminal; re-creating replaces each container, so files kept
 only inside a container are lost.
+A host that installed a revision from before this finish existed has an installer that knows no finish: its update
+switches the revision and exits 0 without the checks, the memory question or the re-creation offer. Run
+`ai-sandbox-install` once more; the second run says the revision is already installed and then finishes.
 
 ## Check and repair
 

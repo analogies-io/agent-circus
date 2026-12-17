@@ -61,9 +61,9 @@ ai_sandbox_finish_knowledge() {
     "$AI_SANDBOX_FINISH_BIN_DIR/ai-knowledge" render || echo "ai-sandbox-install: the knowledge render failed; run: ai-knowledge render" >&2
 }
 
-# Prints the verdict of the checks just run and returns 4 when any finding is left.
+# Prints the verdict of the checks just run (a clean one too) and returns 4 when any finding is left.
 ai_sandbox_finish_verdict() {
-    [ "$AI_SANDBOX_HOST_FINDINGS" -gt 0 ] || return 0
+    [ "$AI_SANDBOX_HOST_FINDINGS" -gt 0 ] || { echo "No findings: the install is complete."; return 0; }
     echo "$AI_SANDBOX_HOST_FINDINGS finding(s) the install could not repair; each names its command above."
     return 4
 }

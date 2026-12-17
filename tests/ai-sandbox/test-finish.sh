@@ -49,6 +49,7 @@ git init -q --bare "$INSTD/src.git"; git --git-dir="$INSTD/src.git" remote add o
 rc=$(inst main); out=$(cat "$T/out")
 assert_eq "a first install of a revision with the doctor: exit 0" "$rc" 0
 assert_contains "it ran the finish's checks" "$out" "Checks 1 to 5 of ai-sandbox-doctor:"
+assert_contains "M-4: a clean finish ends with its verdict" "$out" "No findings: the install is complete."
 assert_eq "the bin link is set" "$(readlink "$AI_SANDBOX_ROOT/bin")" "installed/current/bin/ai"
 assert_eq "the bashrc block is written" "$(bashrc_has && echo yes)" yes
 assert_contains "the settings entries are written" "$(cat "$HOME/.claude/settings.json")" "context-statusline"
