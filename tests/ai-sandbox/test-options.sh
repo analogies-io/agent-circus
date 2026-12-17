@@ -136,5 +136,10 @@ df="$AI_SANDBOX_ROOT/image/build/Dockerfile"
 [ -f "$df" ] || df="$AI_SANDBOX_ROOT/$(ai_sandbox_project_id "$proj")-agent/build/Dockerfile"
 assert_contains "subuid append is guarded" "$(cat "$df")" 'grep -q "^${USER_NAME}:" /etc/subuid'
 
+# O-TEXT: the usage names who writes the budget and states the passphrase limit of --outdated
+usage=$(bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --help | tr '\n' ' ' | tr -s ' ')
+assert_contains "usage: ai-sandbox-install asks for the budget" "$usage" "which ai-sandbox-install asks for and writes into ~/.ai-sandbox/config"
+assert_contains "usage: --outdated states what bounds the passphrase promise" "$usage" "an agent that already runs is used as it is, and how long it keeps the key bounds that"
+
 rm -rf "$tmp"
 finish

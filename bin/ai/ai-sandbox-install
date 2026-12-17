@@ -52,6 +52,8 @@ while [ $# -gt 0 ]; do
         -h|--help) usage; exit 0 ;;
         --from)    [ $# -ge 2 ] || { usage >&2; exit 2; }; from=$2; shift 2 ;;
         --from=*)  from=${1#--from=}; shift ;;
+        # reads-outside: `--finish` is called by another revision's installer (run_finish below, in the
+        # revision that switched to this one), so its meaning and exit statuses (0, 4) hold across revisions.
         --finish)  finish_only=yes; shift ;;
         -*)        echo "$NAME: unknown option: $1" >&2; usage >&2; exit 2 ;;
         *)         [ -z "$revision" ] || { echo "$NAME: a second revision: $1" >&2; usage >&2; exit 2; }
@@ -113,6 +115,8 @@ finish_rc=0
 run_finish() {
     local cur="$INSTALLED/current"
     finish_rc=0
+    # reads-outside: whether an installed revision has a finish is decided by this file test, which an older
+    # installer also makes about a newer revision; a revision that has the doctor must have `--finish`.
     if [ -f "$cur/bin/ai/ai-sandbox-doctor" ] && [ -f "$cur/bin/ai/ai-sandbox-install" ]; then
         "$cur/bin/ai/ai-sandbox-install" --finish {INSTALL_LOCK_FD}>&- || finish_rc=$?
         case $finish_rc in

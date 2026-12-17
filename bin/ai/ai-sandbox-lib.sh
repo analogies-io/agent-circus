@@ -17,8 +17,8 @@ AI_SANDBOX_SCHEMA_VERSION=2
 AI_SANDBOX_INSTALLED="$AI_SANDBOX_ROOT/installed"   # C-INSTALL's root, defined once
 AI_SANDBOX_BIN_TARGET="installed/current/bin/ai"    # what $AI_SANDBOX_ROOT/bin links to; the installer sets it, the doctor checks it
 # Host-wide settings, shell-style KEY=VALUE lines. AI_SANDBOX_MEMORY_BUDGET_GB, the RAM
-# in GB that all running sandboxes together may use, is written by the user by hand (the
-# file's only reader outside this repository is the user) and has no default.
+# in GB that all running sandboxes together may use, is asked for and written by ai-sandbox-install
+# (the user may edit the file; its only reader outside this repository is the user) and has no default.
 AI_SANDBOX_CONFIG="$AI_SANDBOX_ROOT/config"     # defined once, in the lib
 
 # The shared knowledge repository (see ai-knowledge). Configured when the config
@@ -1396,8 +1396,9 @@ ai_sandbox_memory_budget_gb() {   # prints the budget; 1 + refusal on stderr whe
             else
                 echo "No memory budget is configured for this host: AI_SANDBOX_MEMORY_BUDGET_GB is '$gb' in $AI_SANDBOX_CONFIG, not a whole number of GB."
             fi
-            echo "Write the RAM, in GB, that all running sandboxes together may use, for example:"
-            echo "    echo 'AI_SANDBOX_MEMORY_BUDGET_GB=18' >> $AI_SANDBOX_CONFIG"
+            echo "It is the RAM, in GB, that all running sandboxes together may use. Run, at a terminal:"
+            echo "    ai-sandbox-install"
+            echo "which asks for it (suggesting half of this host's RAM) and writes it to $AI_SANDBOX_CONFIG."
         } >&2
         return 1
     fi

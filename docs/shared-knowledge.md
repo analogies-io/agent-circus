@@ -51,7 +51,8 @@ host) or missing. Upgrade in this order:
    `ai-knowledge sync --all` lists it as stale with the same command and does not
    sync it (`tests/ai-sandbox/test-knowledge.sh`, sections "the start scripts
    refuse a sandbox whose stamp does not match the host" and "sync --all").
-3. Re-create each sandbox with a plain `create-ai-sandbox.sh <project>`. That
+3. Re-create each sandbox with a plain `create-ai-sandbox.sh <project>`, or all the stopped ones with
+   `create-ai-sandbox.sh --outdated` (the install offers it). That
    rebuilds the image when needed, so the `sandbox-doctor` and
    `sandbox-knowledge-sync` inside it are the current ones, writes stamp `2`, and
    makes the sandbox's `knowledge/` directory and its read-only origin.
@@ -136,9 +137,10 @@ be re-created.
 
 The repair for one sandbox is a plain `create-ai-sandbox.sh <project>` run, and
 every message about a stale or unstamped sandbox (the refusal, `ai-knowledge
-status`, `sync --all`, the doctor) names it. There is no script that repairs them
-all; `ai-knowledge status` lists every sandbox as `current`, `stale` or
-`unstamped`, and you re-create the ones that are not.
+status`, `sync --all`, the doctor) names it. `create-ai-sandbox.sh --outdated`
+re-creates all the stopped ones that are stale or outdated in one run (running ones are
+named and left alone); `ai-knowledge status` lists every sandbox as `current`, `stale` or
+`unstamped`.
 
 Inside a container, `sandbox-doctor` tells the cases apart: "not configured on the
 host", "stale" (stamp `1`), "NOT migrated" (no stamp), or, for stamp `2`, each
@@ -341,6 +343,13 @@ probes the remote. When the probe fails with a public-key refusal on an ssh URL:
    adds the keys, says so, and kills it when it exits, on success, on an error and
    on `die` alike. Children of `sync --all` inherit the agent and never kill it.
 3. No agent and no terminal: the offline path, with the manual commands, as before.
+
+`create-ai-sandbox.sh --outdated` (every stopped stale or outdated sandbox, the integrator's last) runs one
+create per sandbox, so without care each would ask. When no agent answers and there is a terminal, the run
+starts one `ssh-agent` itself, sets `AI_KNOWLEDGE_SSH_NO_LIFETIME=1` so that `ai-knowledge` adds the key
+without `-t 3600`, and kills the agent when the run ends: one passphrase prompt for any number of sandboxes. An
+agent that already answers is used as it is (case 1, one hour unless it holds the key longer), so its key lifetime
+bounds that promise.
 
 Any other probe failure (timeout, unknown host, no network) and a second refusal
 after the key was added take the offline path without touching an agent.

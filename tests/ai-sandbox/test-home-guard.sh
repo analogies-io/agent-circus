@@ -70,6 +70,13 @@ PLANT
     rm -rf "${real:?}/.claude" "${real:?}/.gitignore" "${real:?}/.config" "${real:?}"/.antigravity-x "${real:?}/.agents" "${real:?}/.ai-sandbox"
 done
 
+# R2-1: a suite that sets its own EXIT trap replaces the harness's check; it must call _home_guard_check in it.
+bad=""
+for f in "$H"/test-*.sh; do
+    grep -E "^[^#]*\btrap .*EXIT" "$f" | grep -v '_home_guard_check' >/dev/null && bad="$bad $(basename "$f")"
+done
+assert_eq "every suite that sets an EXIT trap calls _home_guard_check in it" "${bad# }" ""
+
 # run-tests.sh: a suite that does not use the harness and writes the HOME it was given.
 mkdir -p "$t/rt/tests/ai-sandbox" "$t/rt/bin/ai"
 cp "$H/run-tests.sh" "$H/home-guard.sh" "$t/rt/tests/ai-sandbox/"; cp "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh" "$t/rt/bin/ai/"
