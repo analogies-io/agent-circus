@@ -28,6 +28,12 @@ cp -a "$REPO_ROOT/bin/ai/image/entrypoint.sh" "$copy/bin/ai/image/entrypoint.sh"
 printf '# x\n' >> "$copy/bin/ai/ai-sandbox-install"
 printf '# x\n' >> "$copy/bin/ai/ai-sandbox-stop"
 assert_eq "a change in a host command outside the kind does not" "$(ai_sandbox_generation_hash "$copy")" "$want"
+# the host-only code (the check table and the doctor, C-DOCTOR) is outside the kind
+printf '# x\n' >> "$copy/bin/ai/ai-sandbox-host-checks.sh"
+printf '# x\n' >> "$copy/bin/ai/ai-sandbox-doctor"
+assert_eq "a change in the host-checks file or the doctor does not change it" "$(ai_sandbox_generation_hash "$copy")" "$want"
+assert_eq "the host-checks file is listed as a source and not as generation" \
+    "$(grep -c -E '^source bin/ai/ai-sandbox-host-checks.sh$' "$REPO_ROOT/bin/ai/MANIFEST")/$(grep -c -E '^generation bin/ai/ai-sandbox-host-checks.sh$' "$REPO_ROOT/bin/ai/MANIFEST")" "1/0"
 
 # --- a full create writes the key, last ---------------------------------------------------------
 bash "$CREATE" --display=none "$proj" >"$tmp/out" 2>&1 || { echo "create failed:"; tail -20 "$tmp/out"; }

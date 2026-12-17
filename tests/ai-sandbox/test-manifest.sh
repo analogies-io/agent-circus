@@ -132,6 +132,7 @@ expect_entries='bin/ai/create-ai-sandbox.sh
 bin/ai/ai-sandbox
 bin/ai/ai-sandbox-account
 bin/ai/ai-sandbox-attach
+bin/ai/ai-sandbox-doctor
 bin/ai/ai-sandbox-extensions
 bin/ai/ai-sandbox-gc
 bin/ai/ai-sandbox-install
