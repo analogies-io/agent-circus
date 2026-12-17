@@ -54,13 +54,24 @@ out=$(DOCKER_STUB_NO_DAEMON=1 bash "$CREATE" --outdated 2>&1); rc=$?
 assert_eq "docker unreachable: exit 1" "$rc" 1
 assert_eq "and no sandbox was touched" "$(gen "$A")" ""
 
+# M-4: a stray AI_SANDBOX_BULK_CHILD (no run holds the lock) fails before any write
+out=$(AI_SANDBOX_BULK_CHILD=1 bash "$CREATE" "$A" 2>&1 </dev/null); rc=$?
+assert_ne "a stray AI_SANDBOX_BULK_CHILD dies" "$rc" 0
+assert_contains "and says why" "$out" "no bulk run holds the lock"
+assert_eq "and A was not touched" "$(ai_sandbox_env_value "$dA" SANDBOX_GENERATION)" ""
+
 # --- the run: one failure (F's image build) does not stop the rest ----------------------------------------
 : > "$DOCKER_STUB_LOG"
-out=$(DOCKER_STUB_BUILD_FAIL=1 bash "$CREATE" --outdated 2>&1 </dev/null); rc=$?
+out=$(DOCKER_STUB_BUILD_FAIL=1 DOCKER_STUB_LOCK_PROBE=1 bash "$CREATE" --outdated 2>&1 </dev/null); rc=$?
 assert_eq "one failed re-creation: exit 1" "$rc" 1
 assert_eq "A is re-created: its generation is the installed one" "$(gen "$A")" "$want"
 assert_eq "B is re-created" "$(gen "$B")" "$want"
 assert_eq "O-A16: A keeps its remembered memory size" "$(ai_sandbox_env_value "$dA" SANDBOX_MEMORY_GB)" 3
+# M-3: while F's child runs (its image build), the run holds F's lock and the child's process holds no descriptor on it.
+fn=$(basename "$(ai_sandbox_dir_for "$F")")
+assert_contains "the run holds the sandbox's lock through its child" "$(cat "$DOCKER_STUB_LOG.lockprobe")" "$fn held inherited-fds=0"
+assert_eq "the closing lines name the failed sandbox" "$(printf '%s\n' "$out" | grep -c "^  Failed (re-run create-ai-sandbox.sh --outdated): $fn")" 1
+assert_eq "and the one in use" "$(printf '%s\n' "$out" | grep -c "^  In use (stop them, then run again): $(basename "$(ai_sandbox_dir_for "$D")")")" 1
 assert_eq "F failed and stays outdated, so the next run takes it" "$(gen "$F")" ""
 assert_contains "F is reported as failed" "$out" "$(basename "$(ai_sandbox_dir_for "$F")"): FAILED"
 assert_contains "A is reported as re-created and left stopped" "$out" "$(basename "$dA"): re-created, left stopped"
@@ -83,7 +94,7 @@ dB=$(ai_sandbox_dir_for "$B")
 ai_sandbox_env_unset "$dB" SANDBOX_GENERATION
 export DOCKER_STUB_IMAGES="$DOCKER_STUB_IMAGES ai-sandbox:docker-u$(id -u)"   # what a successful build leaves
 setsid bash -c 'exec 8>"$1"; flock 8; sleep 60' _ "$dB/build-caches/.lock" & holder=$!
-sleep 1
+for _ in $(seq 100); do ( exec 9<"$dB/build-caches/.lock"; flock -n 9 ) || break; sleep 0.1; done   # until the holder has it
 out=$(bash "$CREATE" --outdated 2>&1 </dev/null); rc=$?
 assert_contains "a sandbox whose lock is held is named in use" "$out" "$(basename "$dB"): in use: stop it, then run this again"
 assert_eq "and left outdated" "$(ai_sandbox_env_value "$dB" SANDBOX_GENERATION)" ""
@@ -120,9 +131,13 @@ order=$(grep -o -E "^  (${n1}|${n2}|${n3}): re-created" "$tmp/pty.out" | sed 's/
 assert_eq "the integrator's sandbox is re-created last" "$(printf '%s\n' $order | tail -1)" "$n1"
 assert_eq "all three were re-created" "$(printf '%s' "$order" | wc -w)" 3
 assert_eq "one ssh-agent was started for the whole run" "$(grep -c '^ssh-agent -s' "$SSH_STUB_LOG")" 1
-assert_eq "the key was added once, not once per sandbox" "$(grep -c '^ssh-add -t' "$SSH_STUB_LOG")" 1
+assert_eq "the key was added once, not once per sandbox" "$(grep -c '^ssh-add [^-]' "$SSH_STUB_LOG")" 1
+assert_eq "T08-R1-1: into the run's own agent without a lifetime (no -t)" "$(grep -c '^ssh-add -t' "$SSH_STUB_LOG")" 0
 assert_eq "the agent was killed once, at the end" "$(grep -c '^ssh-agent -k' "$SSH_STUB_LOG")" 1
 assert_no_file "and is gone" "$SSH_STUB_AGENT"
+# the run's own agent is stopped at its end, and a run with nothing to do says it plainly
+out=$(bash "$CREATE" --outdated 2>&1 </dev/null)
+assert_contains "M-1: a clean run has no '(0 skipped' suffix" "$out" "Nothing to re-create."
 # without a terminal this run starts no agent of its own
 rm -f "$SSH_STUB_LOADED"; : > "$SSH_STUB_LOG"
 for p in "$P1" "$P2" "$P3"; do ai_sandbox_env_unset "$(ai_sandbox_dir_for "$p")" SANDBOX_GENERATION; done

@@ -195,7 +195,7 @@ ai_sandbox_hostcheck_sandboxes() {
         fi
         why=$(ai_sandbox_outdated_reason "$d")
         if [ -n "$why" ]; then
-            ai_sandbox_hc_info "$name ($state) is $why; re-create all with create-ai-sandbox.sh --outdated"
+            ai_sandbox_hc_info "$name ($state) is $why; re-create all with $AI_SANDBOX_BULK_COMMAND"
         else
             ai_sandbox_hc_info "$name ($state): current"
         fi

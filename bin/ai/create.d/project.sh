@@ -132,6 +132,9 @@ log "source    $PROJECT_ABS_DIR"
 log "sandbox   $SANDBOX_DIR"
 log "container $CONTAINER_NAME"
 
+# D-1: a bulk-run child trusts its parent to hold the sandbox's lock; a stray variable fails here, before a write.
+[ -z "${AI_SANDBOX_BULK_CHILD:-}" ] || outdated_assert_parent_lock "$SANDBOX_DIR"
+
 # C-RECREATE: from here a half-made sandbox must read as outdated, so the key goes before this
 # run's first write in the sandbox directory (the stages before only check) and comes back last.
 ai_sandbox_env_unset "$SANDBOX_DIR" "$AI_SANDBOX_GENERATION_KEY" \

@@ -295,6 +295,9 @@ ai_sandbox_outdated_reason() {   # <sandbox dir>
         echo "outdated: it was made by another revision's create than the installed one"
     fi
 }
+# The bulk re-creation's command as the host names it to the user (C-RECREATE); one definition for the doctor,
+# the install's finish and create's own messages.
+AI_SANDBOX_BULK_COMMAND="create-ai-sandbox.sh --outdated"
 # What makes a sandbox worth re-creating, said once: stale (today's reasons) takes precedence over outdated.
 ai_sandbox_recreate_reason() {   # <sandbox dir>
     local why

@@ -260,6 +260,8 @@ python3 "$PTY" --prompt "[y/N] " --answer n -- bash "$INSTD/current/bin/ai/ai-sa
 assert_eq "a no: exit 0" "$rc" 0
 assert_contains "a no names the command" "$(cat "$T/out")" "run: create-ai-sandbox.sh --outdated"
 assert_eq "a no re-creates nothing" "$(grep -c 're-created, left stopped' "$T/out")" 0
+python3 "$PTY" --prompt "[y/N] " --answer "" -- bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish >"$T/out" 2>&1; rc=$?
+assert_eq "Enter alone is a no: exit 0, nothing re-created" "$rc/$(grep -c 're-created, left stopped' "$T/out")" "0/0"
 python3 "$PTY" --prompt "[y/N] " --answer y -- bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish >"$T/out" 2>&1; rc=$?
 assert_eq "a yes: exit 0" "$rc" 0
 assert_contains "a yes runs the bulk re-creation" "$(cat "$T/out")" "$on: re-created, left stopped"

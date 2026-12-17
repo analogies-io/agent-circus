@@ -71,7 +71,6 @@ ai_sandbox_finish_verdict() {
 # C-RECREATE "Offered": the stopped sandboxes that are stale or outdated are re-created on one yes at a
 # terminal; running ones are named with their command; no terminal or a no names the bulk command. What
 # comes of it never changes the install's exit (an outdated sandbox is no finding of checks 1 to 5).
-AI_SANDBOX_BULK_COMMAND="create-ai-sandbox.sh --outdated"
 ai_sandbox_finish_offer() {
     local d name project why n=0 answer="" rc=0
     local -a running=()

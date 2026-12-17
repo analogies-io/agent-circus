@@ -209,9 +209,13 @@ ensure_ssh_access() {   # <remote url>
     # Without a terminal ssh-add would read the passphrase from whatever stdin
     # is and could wait forever on an open pipe; /dev/null makes an encrypted
     # key fail at once (unencrypted keys and an askpass GUI still work).
+    # AI_KNOWLEDGE_SSH_NO_LIFETIME: set by a run that started the agent itself and stops it at its end
+    # (create-ai-sandbox.sh --outdated), so the key outlives no run and the passphrase is asked once.
+    local lifetime=(-t 3600)
+    [ -z "${AI_KNOWLEDGE_SSH_NO_LIFETIME:-}" ] || lifetime=()
     add_keys() {
-        if [ -t 0 ]; then ssh-add -t 3600 "${keys[@]+"${keys[@]}"}"
-        else ssh-add -t 3600 "${keys[@]+"${keys[@]}"}" </dev/null
+        if [ -t 0 ]; then ssh-add "${lifetime[@]+"${lifetime[@]}"}" "${keys[@]+"${keys[@]}"}"
+        else ssh-add "${lifetime[@]+"${lifetime[@]}"}" "${keys[@]+"${keys[@]}"}" </dev/null
         fi
     }
     rc=0; ssh-add -l >/dev/null 2>&1 || rc=$?
