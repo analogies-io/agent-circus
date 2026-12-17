@@ -134,7 +134,7 @@ else
                     echo "$NAME: no hosting remote is set. Add it, then run this again:"
                     echo "    git --git-dir=$SRC remote add origin <url>"
                     case ${clone_origin%% *} in
-                        userinfo) echo "The origin of the clone $clone_top has a user part (or a password), so it is not taken; it is not shown here." ;;
+                        userinfo) echo "The origin of the clone $clone_top may hold a user part or a password, so it is not taken; it is not shown here." ;;
                         local) echo "The origin of the clone $clone_top is a local path or a file:// URL; a local source is fetched only through the confined git:"
                                echo "    $NAME --from $clone_top" ;;
                     esac

@@ -6,10 +6,13 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 . "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"
 
-INSTALL="$REPO_ROOT/bin/ai/ai-sandbox-install"
+# The installer runs from a copy without .git: it reads the .git/config of the tree it runs from
+# (first install), so the suite's result must not depend on the checkout it is run in.
+T=$(mktemp -d)
+mkdir -p "$T/tree/bin"; cp -a "$REPO_ROOT/bin/ai" "$T/tree/bin/ai"
+INSTALL="$T/tree/bin/ai/ai-sandbox-install"
 ROOTS=(bin/ai tools tests/ai-sandbox verify-ai-sandbox-on-host.sh)
 REAL_GIT=$(command -v git)
-T=$(mktemp -d)
 
 new_home() {   # a fresh HOME with the stub docker, the host's git identity, no prompt
     fake_home >/dev/null

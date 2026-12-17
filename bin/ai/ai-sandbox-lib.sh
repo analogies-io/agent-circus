@@ -932,7 +932,7 @@ ai_sandbox_rev_installed() {   # <installed/rev/<commit> directory>
 # Only https and ssh are taken, by strict character classes: the URL reaches the host's git.
 ai_sandbox_origin_url_kind() {   # <url>
     local u=$1 a up
-    local hostc='[A-Za-z0-9.-]+' pathc='[A-Za-z0-9._~%+/@-]+'
+    local hostc='[A-Za-z0-9][A-Za-z0-9.-]*' pathc='[A-Za-z0-9._~%+/@-]+'
     case $u in ''|*[[:space:]]*|*[[:cntrl:]]*|-*) echo other; return 0 ;; esac
     if [[ $u = https://* ]]; then
         a=${u#https://}; a=${a%%/*}
@@ -941,14 +941,14 @@ ai_sandbox_origin_url_kind() {   # <url>
     elif [[ $u = ssh://* ]]; then
         a=${u#ssh://}; a=${a%%/*}
         case $a in *@*) up=${a%@*}; case $up in *:*) echo userinfo; return 0 ;; esac ;; esac
-        [[ $u =~ ^ssh://([A-Za-z0-9._-]+@)?$hostc(:[0-9]+)?/$pathc$ ]] && echo ssh || echo other
+        [[ $u =~ ^ssh://([A-Za-z0-9][A-Za-z0-9._-]*@)?$hostc(:[0-9]+)?/$pathc$ ]] && echo ssh || echo other
     elif [[ $u = file://* || $u = /* || $u = ./* || $u = ../* || $u = '~'* ]]; then
         echo local
     elif [[ $u = *://* || $u = *::* ]]; then
         echo other
     else
         case $u in *@*) up=${u%%@*}; case $up in *:*) echo userinfo; return 0 ;; esac ;; esac
-        if [[ $u =~ ^([A-Za-z0-9._-]+@)?$hostc:$pathc$ ]]; then echo ssh
+        if [[ $u =~ ^([A-Za-z0-9][A-Za-z0-9._-]*@)?$hostc:$pathc$ ]]; then echo ssh
         elif [[ $u != *:* ]]; then echo local
         else echo other; fi
     fi

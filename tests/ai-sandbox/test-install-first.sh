@@ -54,6 +54,18 @@ for url in https://example.test/o/r.git ssh://git@example.test/o/r.git git@examp
     assert_eq "$url: the screen shows them above the revision" "$(grep -n -E 'Hosting remote|Revision to install' "$T/out" | sed -E 's/^[0-9]+:(Hosting remote|Revision to install).*/\1/' | tr '\n' '|')" "Hosting remote|Revision to install|"
 done
 
+# --- the classifier's edges (Q-2) ----------------------------------------------------------------------
+kind() { ai_sandbox_origin_url_kind "$1"; }
+assert_eq "an @ in an https path is a path character" "$(kind https://example.test/o/r@v.git)" https
+assert_eq "https with a port and user-looking host:port@ is a user part" "$(kind https://host:443@evil/x)" userinfo
+assert_eq "scp-like host:path@x reads as a user part (fails closed)" "$(kind github.com:o/r@v.git)" userinfo
+assert_eq "an IPv6 literal is not taken" "$(kind 'https://[::1]/o/r')" other
+assert_eq "a non-ASCII host is not taken" "$(kind 'https://exämple.test/o/r')" other
+assert_eq "a host that starts with a dash is not taken (ssh://)" "$(kind ssh://-oProxyCommand/x)" other
+assert_eq "a host that starts with a dash is not taken (scp-like)" "$(kind user@-host:x)" other
+assert_eq "known case: a plain ssh URL" "$(kind ssh://host/x)" ssh
+assert_eq "known case: a plain scp-like URL" "$(kind git@host:o/r.git)" ssh
+
 # --- a decline stores nothing -------------------------------------------------------------------
 fresh; C="$T/c"; rm -rf "$C"; mkclone "$C" https://example.test/o/r.git; redirect https://example.test/o/r.git
 rc=$(ANS=n run "$C")
@@ -78,7 +90,7 @@ refused "https user and password" "https://user:secret456@example.test/o/r.git" 
 refused "ssh user part with a colon" "ssh://user:secret789@example.test/o/r.git" secret789 "user part"
 refused "scp-like user part with a colon" "user:secret012@example.test:o/r.git" secret012 "user part"
 refused "git://" "git://example.test/o/r.git" example.test ""
-refused "ext transport" "ext::sh -c touch% /tmp/pwned" pwned ""
+refused "ext transport" "ext::sh" "ext::sh" ""
 refused "a space in the URL" "https://example.test/o r.git" "o r.git" ""
 # local path and file://: today's message plus --from <top>
 for url in "$ORIGIN" "file://$ORIGIN"; do
