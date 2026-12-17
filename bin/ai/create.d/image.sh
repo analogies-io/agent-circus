@@ -156,9 +156,7 @@ BUILD_HASH=$(image_build_hash)
 need_build="no"
 if [ "$FORCE_REBUILD" = "yes" ]; then
     need_build="yes"
-elif ! docker image inspect "$IMAGE_NAME" >/dev/null 2>&1; then
-    need_build="yes"
-elif [ ! -f "$IMAGE_STAMP" ] || [ "$(cat "$IMAGE_STAMP")" != "$BUILD_HASH" ]; then
+elif ! image_is_current; then
     need_build="yes"
 fi
 

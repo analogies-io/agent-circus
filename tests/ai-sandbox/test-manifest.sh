@@ -108,19 +108,22 @@ manifest_report() {
             esac
             case $cmd in
                 mount)   manifest_covered "$root" mount "$res/" || echo "$file:$n: $res/ is mounted into the sandbox and not listed as mount" ;;
-                source)  manifest_covered "$root" source "$res" || echo "$file:$n: $res is sourced and not listed as source" ;;
+                source)  manifest_covered "$root" source "$res" || echo "$file:$n: $res is sourced and not listed as source"
+                         # a file create's own code sources decides whether a sandbox is outdated
+                         case $file in
+                             bin/ai/create-ai-sandbox.sh|bin/ai/ai-sandbox-lib.sh|bin/ai/create.d/*)
+                                 manifest_covered "$root" generation "$res" || echo "$file:$n: $res is sourced by create and not listed as generation" ;;
+                         esac ;;
                 copy)    manifest_covered "$root" image "$res"  || echo "$file:$n: $res is copied into the build context and not listed as image" ;;
                 install) manifest_covered "$root" any "$res"    || echo "$file:$n: $res is installed and not listed" ;;
             esac
         done < "$root/$file"
     done < <(cd "$root" && find bin/ai -type f ! -path 'bin/ai/image/*' ! -path 'bin/ai/knowledge-seed/*' ! -name MANIFEST | LC_ALL=C sort)
-    # generation (C-RECREATE): what create sources and what it copies into the image decides
-    # whether a sandbox is outdated, so each is listed under the kind
+    # generation (C-RECREATE): what create copies into the image decides whether a sandbox is
+    # outdated, so each image file is listed under the kind (what it sources: in the loop above)
     while IFS= read -r p; do
-        [ -n "$p" ] || continue
         manifest_covered "$root" generation "$p" || echo "bin/ai/MANIFEST: $p is read by create and not listed as generation"
-    done < <({ sed -n 's|^\. "\$SCRIPT_DIR/\(.*\)"$|bin/ai/\1|p' "$root/bin/ai/create-ai-sandbox.sh"
-               awk '$1 == "image" {print $2}' "$root/bin/ai/MANIFEST"; } | LC_ALL=C sort -u)
+    done < <(awk '$1 == "image" {print $2}' "$root/bin/ai/MANIFEST" | LC_ALL=C sort -u)
 }
 
 # --- the manifest of the tree
@@ -187,12 +190,18 @@ rm -rf "$t/p"; copy_tree "$t/p"
 grep -v '^generation bin/ai/create.d/$' "$REPO_ROOT/bin/ai/MANIFEST" > "$t/p/bin/ai/MANIFEST"
 r=$(manifest_report "$t/p")
 assert_contains "the generation line for create.d removed: a sourced create file is reported" "$r" \
-    'bin/ai/create.d/options.sh is read by create and not listed as generation'
+    'bin/ai/create.d/options.sh is sourced by create and not listed as generation'
 rm -rf "$t/p"; copy_tree "$t/p"
 printf 'image bin/ai/ai-sandbox-stop\n' >> "$t/p/bin/ai/MANIFEST"
 r=$(manifest_report "$t/p")
 assert_contains "an image file the generation kind does not list is reported" "$r" \
     'bin/ai/ai-sandbox-stop is read by create and not listed as generation'
+r=$(plant source-in-create-d bin/ai/create.d/options.sh '    . "$SCRIPT_DIR/ai-sandbox-stop"')
+assert_contains "an indented source in a create.d file, not listed as generation, is reported" "$r" \
+    'bin/ai/ai-sandbox-stop is sourced by create and not listed as generation'
+r=$(plant source-in-lib bin/ai/ai-sandbox-lib.sh 'source "$SCRIPT_DIR/ai-sandbox-stop"')
+assert_contains "a source in the lib, not listed as generation, is reported" "$r" \
+    'bin/ai/ai-sandbox-stop is sourced by create and not listed as generation'
 rm -rf "$t"
 
 finish

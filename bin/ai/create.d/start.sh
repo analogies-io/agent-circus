@@ -5,12 +5,15 @@
 # C-RECREATE "Stored": create's last write in the sandbox directory, and only when the sandbox's
 # image exists with this revision's build hash, so a create that built or started nothing
 # leaves the sandbox outdated and the next bulk run takes it. The image is asked about before
-# the last docker call of a start (the tests read 'up' as the last one), the write comes after.
+# the last docker calls of a start (the tests read 'up' as the last one); the write is the last
+# one into the sandbox directory, made just before 'up' (see start_run).
 generation_check() {
     GENERATION_HASH=""
     image_is_current || return 0
     GENERATION_HASH=$(ai_sandbox_generation_hash "$SCRIPT_DIR/../..") || GENERATION_HASH=""
 }
+# reads-outside: .env is the compose service's env_file; docker compose hashes it into the container's
+# configuration, so this write must come before 'up' (PROJECT_MAP.md, coupling register).
 generation_record() {
     [ -z "$GENERATION_HASH" ] || ai_sandbox_env_set "$SANDBOX_DIR" "$AI_SANDBOX_GENERATION_KEY" "$GENERATION_HASH"
 }
@@ -66,8 +69,10 @@ if ! ai_sandbox_caches_check "$SANDBOX_DIR" "$CONTAINER_NAME" 2>/dev/null; then
     ai_sandbox_caches_repair "$SANDBOX_DIR" "$CONTAINER_NAME"
 fi
 ai_sandbox_caches_reset "$SANDBOX_DIR"
-docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d
+# Before 'up': .env is the service's env_file, which compose hashes into the container's
+# configuration, so a key written after 'up' would make the next start replace the container.
 generation_record
+docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d
 exec {CACHES_LOCK_FD}>&-
 
 if [ "$KNOWLEDGE" = "yes" ]; then

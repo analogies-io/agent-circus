@@ -259,14 +259,6 @@ ai_sandbox_generation_hash() {   # [<revision root>]: prints the hash; 1 when th
         done <<<"$files"
     } | sha256sum | cut -d' ' -f1
 }
-# Removes <key> from <sandbox dir>/.env, as ai_sandbox_env_set rewrites it; nothing when there is no file.
-ai_sandbox_env_unset() {   # <sandbox dir> <key>
-    local tmp="$1/.env.tmp.$$"
-    [ -f "$1/.env" ] || return 0
-    { { grep -v "^$2=" "$1/.env" || true; } > "$tmp" \
-        && { chmod --reference="$1/.env" "$tmp" 2>/dev/null || true; } \
-        && mv -f "$tmp" "$1/.env"; } || { rm -f "$tmp"; return 1; }
-}
 # Prints "outdated: ..." when the key is absent or differs from the installed revision's hash, else
 # nothing. Nothing too when the installed revision cannot be hashed: nothing is known to be wrong.
 ai_sandbox_outdated_reason() {   # <sandbox dir>
@@ -1793,13 +1785,23 @@ ai_sandbox_seed_log_logins() {   # <sandbox dir>
     return 0
 }
 
-# Sets <key> in <sandbox dir>/.env: the whole file is rebuilt beside it and renamed over it, so a
-# failure leaves .env as it was.
-ai_sandbox_env_set() {   # <sandbox dir> <key> <value>
+# The one writer of the managed .env: <key> is dropped and, given a value, appended; the whole file is
+# rebuilt beside it and renamed over it, so a failure leaves .env as it was. Nothing when there is no
+# file and no value to write.
+ai_sandbox_env_rewrite() {   # <sandbox dir> <key> [<value>]
     local tmp="$1/.env.tmp.$$"
-    { { grep -v "^$2=" "$1/.env" 2>/dev/null || true; printf '%s=%s\n' "$2" "$3"; } > "$tmp" \
+    [ -f "$1/.env" ] || [ $# -ge 3 ] || return 0
+    { { grep -v "^$2=" "$1/.env" 2>/dev/null || true; [ $# -lt 3 ] || printf '%s=%s\n' "$2" "$3"; } > "$tmp" \
         && { chmod --reference="$1/.env" "$tmp" 2>/dev/null || true; } \
         && mv -f "$tmp" "$1/.env"; } || { rm -f "$tmp"; return 1; }
+}
+# Sets <key> in <sandbox dir>/.env.
+ai_sandbox_env_set() {   # <sandbox dir> <key> <value>
+    ai_sandbox_env_rewrite "$1" "$2" "$3"
+}
+# Removes <key> from <sandbox dir>/.env; nothing when there is no file.
+ai_sandbox_env_unset() {   # <sandbox dir> <key>
+    ai_sandbox_env_rewrite "$1" "$2"
 }
 
 # Copies the files and directories at the given sandbox paths into a host directory, entering

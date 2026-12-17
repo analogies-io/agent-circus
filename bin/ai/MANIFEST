@@ -5,7 +5,8 @@
 #         image   a file copied into the image's build context
 #         mount   a directory mounted into sandboxes, read-only
 #         generation  a file whose content decides whether a sandbox is outdated (SANDBOX_GENERATION):
-#                 everything create reads, sources or copies into the image; host-only code stays out
+#                 what create sources and what it copies into the image (test-manifest.sh checks both);
+#                 the commands it runs and host-only code stay out (C-RECREATE)
 #   path  relative to the repository root; a path ending in '/' covers every file below it.
 #   A path may appear under several kinds, one line each. Every listed path exists.
 

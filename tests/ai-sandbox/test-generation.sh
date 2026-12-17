@@ -32,13 +32,17 @@ assert_eq "a change in a host command outside the kind does not" "$(ai_sandbox_g
 # --- a full create writes the key, last ---------------------------------------------------------
 bash "$CREATE" --display=none "$proj" >"$tmp/out" 2>&1 || { echo "create failed:"; tail -20 "$tmp/out"; }
 assert_eq "a create that started it records the hash" "$(ai_sandbox_env_value "$dir" SANDBOX_GENERATION)" "$want"
+# .env is the container's env_file: compose hashes it into the container's config, so a key written
+# after 'up' would make the next start replace the container. It must be there when 'up' runs.
+assert_eq "the key is already in .env when compose up runs (no re-creation at the next start)" \
+    "$(sed -n 's/^SANDBOX_GENERATION=//p' "$DOCKER_STUB_LOG.up-env")" "$want"
 assert_eq "it is not outdated" "$(ai_sandbox_outdated_reason "$dir")" ""
 assert_eq "and needs no re-creation" "$(ai_sandbox_recreate_reason "$dir")" ""
 
 # --- a different installed hash: outdated -----------------------------------------------------
 ai_sandbox_env_set "$dir" SANDBOX_GENERATION 0123abcd
 assert_contains "a key that differs is outdated" "$(ai_sandbox_outdated_reason "$dir")" "outdated"
-assert_contains "and the reason names the re-creation command" "$(ai_sandbox_recreate_reason "$dir")" "outdated"
+assert_contains "the combined reason says outdated too" "$(ai_sandbox_recreate_reason "$dir")" "outdated"
 ai_sandbox_env_unset "$dir" SANDBOX_GENERATION
 assert_contains "no key is outdated" "$(ai_sandbox_outdated_reason "$dir")" "outdated"
 assert_eq "the key is gone from .env" "$(grep -c '^SANDBOX_GENERATION=' "$dir/.env")" 0

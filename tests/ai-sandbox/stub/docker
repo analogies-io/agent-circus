@@ -146,14 +146,20 @@ JSON
         # The container name comes from the compose file's own
         # 'container_name:' line, so down/stop/rm and up/start track the same
         # name 'docker container inspect' is later asked about.
-        file="" sub="" prev=""
+        file="" sub="" prev="" envf=""
         for a in "$@"; do
             [ "$prev" = "-f" ] && file="$a"
+            [ "$prev" = "--env-file" ] && envf="$a"
             case "$a" in
                 down|stop|rm|up|start) [ -n "$sub" ] || sub="$a" ;;
             esac
             prev="$a"
         done
+        # What the env_file holds when 'up' runs (compose folds it into the config hash), kept
+        # beside the log so the log's own order stays as it was.
+        if [ "$sub" = up ] && [ -n "$envf" ]; then
+            cp "$envf" "${DOCKER_STUB_LOG:-/dev/null}.up-env" 2>/dev/null || true
+        fi
         name=""
         if [ -n "$file" ] && [ -f "$file" ]; then
             name=$(sed -n 's/^[[:space:]]*container_name:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}.*/\1/p' "$file" | head -1)
