@@ -1099,6 +1099,42 @@ ai_sandbox_container_running() {
     [ "$(docker container inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = "true" ]
 }
 
+# The host prerequisites of create and of the doctor (C-DOCTOR check 2), defined once here.
+# Prints one line per missing or unusable item, "<what>|<the command that fixes it>", and
+# nothing when all is present; always returns 0, so the caller decides what a finding costs.
+# An apt line is named only where apt-get exists.
+ai_sandbox_prerequisite_findings() {
+    local apt=no fix
+    command -v apt-get >/dev/null 2>&1 && apt=yes
+    pkg_fix() {   # <package> <what to do without apt>
+        if [ "$apt" = yes ]; then printf 'sudo apt install %s' "$1"; else printf '%s' "$2"; fi
+    }
+    local cmd pkg
+    for cmd in git rsync python3; do
+        command -v "$cmd" >/dev/null 2>&1 && continue
+        pkg=$cmd
+        fix=$(pkg_fix "$pkg" "install $cmd with your package manager")
+        printf "'%s' is not installed|%s\n" "$cmd" "$fix"
+    done
+    if ! command -v docker >/dev/null 2>&1; then
+        printf "'docker' is not installed|install Docker Engine: https://docs.docker.com/engine/install/\n"
+        return 0
+    fi
+    if ! docker info >/dev/null 2>&1; then
+        if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+            printf "docker does not answer (is the daemon running?)|sudo systemctl start docker\n"
+        else
+            printf "docker is installed but this user cannot use it|sudo usermod -aG docker \"\$USER\" (then log in again)\n"
+        fi
+        return 0
+    fi
+    docker compose version >/dev/null 2>&1 \
+        || printf "'docker compose' (v2 plugin) is not installed|%s\n" "$(pkg_fix docker-compose-plugin "install the Docker Compose v2 plugin")"
+    docker buildx version >/dev/null 2>&1 \
+        || printf "'docker buildx' (BuildKit) is required: the image build uses cache mounts|%s\n" "$(pkg_fix docker-buildx-plugin "install the Docker Buildx plugin")"
+    return 0
+}
+
 # The one rule for every memory size: a whole number of GB, at least 1, no
 # sign, no unit, no leading zero (bash would read 010 as octal). The budget,
 # the remembered SANDBOX_MEMORY_GB and --memory all go through it.

@@ -34,12 +34,15 @@ project_prerequisites() {
 # ---------------------------------------------------------------------------
 
 step "Checking host prerequisites"
-require git
-require docker "Install Docker Engine and ensure your user can run it."
-require rsync
-require python3
-docker compose version >/dev/null 2>&1 || die "'docker compose' (v2 plugin) is required."
-docker buildx version >/dev/null 2>&1 || die "'docker buildx' (BuildKit) is required: the image build uses cache mounts. Install the docker-buildx-plugin package."
+# The check itself is the lib's (the doctor reads the same one); create stops when any is missing.
+local findings line
+findings=$(ai_sandbox_prerequisite_findings)
+if [ -n "$findings" ]; then
+    while IFS= read -r line; do
+        printf '  missing: %s\n    fix: %s\n' "${line%%|*}" "${line#*|}" >&2
+    done <<<"$findings"
+    die "host prerequisites are missing (listed above)."
+fi
 log "ok"
 }
 
