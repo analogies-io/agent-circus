@@ -1328,8 +1328,6 @@ ai_sandbox_caches_opts() {
         "$3" "$1" "$2" "$1" "$2"
 }
 
-# <sandbox dir> -> 0 when this sandbox was created with the build-caches
-# stamp (D7). Every other caches function is a no-op otherwise (I8).
 # The per-sandbox lock (C-RECREATE): every host path that starts or re-creates a sandbox's container
 # holds it from before its checks of the sandbox's files until its last write, also for a sandbox
 # without build caches. Sets CACHES_LOCK_FD, which a child that outlives the caller must not inherit
@@ -1348,6 +1346,8 @@ ai_sandbox_unlock_sandbox() {
     unset CACHES_LOCK_FD
 }
 
+# <sandbox dir> -> 0 when this sandbox was created with the build-caches
+# stamp (D7). Every other caches function is a no-op otherwise (I8).
 ai_sandbox_caches_enabled() {
     [ "$(ai_sandbox_env_value "$1" SANDBOX_BUILD_CACHES)" = "1" ]
 }

@@ -17,7 +17,13 @@ assert_eq "the sandbox has no build caches" "$(ai_sandbox_caches_enabled "$dir" 
 lock="$dir/build-caches/.lock"; mkdir -p "$dir/build-caches"
 
 # hold the lock for a while, as the bulk run does for a sandbox it re-creates
-hold() { flock "$lock" sleep "$1" & HOLDER=$!; sleep 0.5; }
+# The holder writes a marker once it holds the lock; the test polls for it (no fixed wait).
+hold() {
+    rm -f "$tmp/held"
+    flock "$lock" bash -c ': > "$1"; sleep "$2"' _ "$tmp/held" "$1" & HOLDER=$!
+    local i; for i in $(seq 1 100); do [ -e "$tmp/held" ] && return 0; sleep 0.1; done
+    echo "hold: the lock was not taken" >&2; return 1
+}
 
 # --- ai-sandbox -------------------------------------------------------------------------------
 : > "$DOCKER_STUB_LOG"; hold 4
@@ -50,6 +56,14 @@ assert_eq "restart waits for a held lock: no compose down yet" "$(grep -c ' down
 wait $HOLDER; wait $RP
 assert_eq "and restarts once it is free" "$(grep -c ' down' "$DOCKER_STUB_LOG")" 1
 assert_eq "with its compose up" "$(grep -c ' up' "$DOCKER_STUB_LOG")" 1
+
+# --- create's start ---------------------------------------------------------------------------
+: > "$DOCKER_STUB_LOG"; hold 4
+( DOCKER_STUB_RUNNING=false bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$proj" >"$tmp/c2.out" 2>&1 ) & CP=$!
+sleep 1.5
+assert_eq "create waits for a held lock: no compose up yet" "$(grep -c ' up' "$DOCKER_STUB_LOG")" 0
+wait $HOLDER; wait $CP
+assert_eq "and starts once it is free" "$(grep -c ' up' "$DOCKER_STUB_LOG")" 1
 
 # --- the lock does not outlive a start (no descriptor left to a child) ----------------------------
 assert_eq "after the starts the lock is free" "$(flock -n "$lock" true && echo free || echo held)" free
