@@ -52,8 +52,7 @@ ai_sandbox_finish_budget() {
             echo "'$answer' is not a whole number of GB (at least 1)."
         done
     fi
-    echo "Write the line yourself (the last such line wins):"
-    echo "    echo 'AI_SANDBOX_MEMORY_BUDGET_GB=$suggestion' >> $AI_SANDBOX_CONFIG"
+    echo "The budget is still missing: run ai-sandbox-install at a terminal to set it."
 }
 
 # The knowledge render with this revision's renderer (no network), when knowledge is configured.
@@ -81,10 +80,10 @@ ai_sandbox_finish() {
 
 # The legacy path: the installed revision has no doctor, so the running installer writes the three entries
 # itself, checks them with its own table, and says the revision has no finish.
-ai_sandbox_finish_legacy() {
+ai_sandbox_finish_legacy() {   # [why the finish of the installed revision was not used]
     ai_sandbox_finish_entries
     echo "Checks of what was written:"
     ai_sandbox_host_checks_print "${AI_SANDBOX_HOST_CHECKS_LEGACY[@]}"
-    echo "The installed revision has no finish and no doctor (no bin/ai/ai-sandbox-doctor); install a newer revision for them."
+    echo "${1:-The installed revision has no finish and no doctor (no bin/ai/ai-sandbox-doctor)}; install a newer revision for them."
     ai_sandbox_finish_verdict
 }

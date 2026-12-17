@@ -58,6 +58,7 @@ assert_eq "check lines 1 to 5, no sixth" "$(grep -c -E '^[1-6]\. ' "$T/out")" 5
 # --- O-PIN: --finish fetches, exports and switches nothing -------------------------------------------------
 before_cur=$(readlink "$INSTD/current"); before_revs=$(ls -A "$INSTD/rev" | tr '\n' ' ')
 before_refs=$(git --git-dir="$INSTD/src.git" for-each-ref | sha256sum)
+assert_ne "the install itself fetched (a known case on the same log)" "$(grep -c 'fetch' "$NET_LOG")" 0
 : > "$NET_LOG"
 bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish >"$T/out" 2>"$T/err"; rc=$?
 assert_eq "--finish run directly: exit 0 on a whole host" "$rc" 0
@@ -100,6 +101,46 @@ rc=$(inst main)
 assert_eq "no revision installed, fetch fails: exit 1" "$rc" 1
 assert_eq "no repair is announced" "$(cat "$T/out" "$T/err" | grep -c 'Repairing')" 0
 assert_no_file "no bin link" "$AI_SANDBOX_ROOT/bin"
+# a fetch cut short by the timeout (124) is repaired too, and keeps its status
+fresh_install
+slow="$T/slow"; mkdir -p "$slow"
+printf '#!/bin/sh\ncase " $* " in *" fetch "*) exec sleep 10 ;; esac\nexec %s "$@"\n' "$(command -v git)" > "$slow/git"; chmod +x "$slow/git"
+rm -f "${AI_SANDBOX_ROOT:?}/bin"
+rc=$(PATH="$slow:$PATH" AI_SANDBOX_GIT_TIMEOUT=1 inst main)
+assert_eq "a fetch that times out: status 124 kept" "$rc" 124
+assert_contains "the repair ran" "$(cat "$T/out")" "Repairing the host entries"
+assert_eq "the link is repaired" "$(readlink "$AI_SANDBOX_ROOT/bin")" "installed/current/bin/ai"
+# a refused fetch (no hosting remote to take): the installed revision's finish still runs, status 1
+git --git-dir="$INSTD/src.git" remote remove origin; rm -f "${AI_SANDBOX_ROOT:?}/bin"
+rc=$(inst main)
+assert_eq "no hosting remote with a whole revision installed: status 1 kept" "$rc" 1
+assert_contains "the message is today's" "$(cat "$T/err")" "no hosting remote is set"
+assert_contains "the repair ran" "$(cat "$T/out")" "Repairing the host entries"
+assert_eq "the link is repaired" "$(readlink "$AI_SANDBOX_ROOT/bin")" "installed/current/bin/ai"
+# an installed revision whose --finish ends otherwise than 0 or 4 (it holds the doctor but no finish, or the
+# child is killed): the running installer writes the entries itself and reports the child's status, exit 4
+for st in 2 137; do
+    new_home; INSTD=$(INST)
+    X="$T/mid$st"; rm -rf "${X:?}"; git init -q "$X"; mkdir -p "$X/bin/ai" "$X/tools/pkg" "$X/tests/ai-sandbox"
+    printf '#!/bin/sh\nexit %s\n' "$st" > "$X/bin/ai/ai-sandbox-install"; chmod 755 "$X/bin/ai/ai-sandbox-install"
+    printf '#!/bin/sh\n' > "$X/bin/ai/ai-sandbox-doctor"; chmod 755 "$X/bin/ai/ai-sandbox-doctor"
+    printf 'pkg\n' > "$X/tools/pkg/m.py"; printf '#!/bin/sh\n' > "$X/tests/ai-sandbox/run-tests.sh"; printf '#!/bin/sh\n' > "$X/verify-ai-sandbox-on-host.sh"
+    git -C "$X" add -A && git -C "$X" commit -q -m mid
+    git init -q --bare "$INSTD/src.git"; git --git-dir="$INSTD/src.git" remote add origin "$X"
+    rc=$(inst main)
+    assert_eq "a finish that ends with status $st: exit 4" "$rc" 4
+    assert_contains "the child's status is reported" "$(cat "$T/out") $(cat "$T/err")" "status $st"
+    assert_eq "the link was written by the installer" "$(readlink "$AI_SANDBOX_ROOT/bin")" "installed/current/bin/ai"
+    assert_eq "and the block" "$(bashrc_has && echo yes)" yes
+    assert_file "and the settings" "$HOME/.claude/settings.json"
+done
+# a writable ~/.bashrc linked into a directory the user cannot write cannot be replaced by a rename: refused before the screen
+new_home; INSTD=$(INST); mkdir -p "$T/ro"; printf 'x\n' > "$T/ro/real"; chmod 555 "$T/ro"; ln -s "$T/ro/real" "$HOME/.bashrc"
+git init -q --bare "$INSTD/src.git"; git --git-dir="$INSTD/src.git" remote add origin "$T/origin.git"
+rc=$(inst main)
+chmod 755 "$T/ro"
+assert_eq "~/.bashrc in a directory that cannot be written: exit 1, nothing installed" "$rc/$(ls "$INSTD/rev" 2>/dev/null | wc -l | tr -d ' ')" "1/0"
+assert_contains "it says why" "$(cat "$T/err")" "cannot read and write"
 
 # --- exit 4: a finding of checks 1 to 5 is left; the budget question -------------------------------------------
 fresh_install
@@ -107,14 +148,16 @@ printf 'MemTotal:       16777216 kB\n' > "$T/meminfo"; export AI_SANDBOX_MEMINFO
 rm -f "${AI_SANDBOX_ROOT:?}/config"
 rc=$(ANS= inst main); out=$(cat "$T/out")
 assert_eq "no budget, no terminal: exit 4" "$rc" 4
-assert_contains "the line to write names the suggestion (16 GiB: half, 8)" "$out" "echo 'AI_SANDBOX_MEMORY_BUDGET_GB=8' >> $AI_SANDBOX_CONFIG"
+assert_contains "without a terminal it names ai-sandbox-install at a terminal" "$out" "run ai-sandbox-install at a terminal"
+assert_eq "and prints no hand-written line (R-HAND)" "$(grep -c "echo 'AI_SANDBOX_MEMORY_BUDGET_GB" "$T/out")" 0
 assert_contains "the finding is the doctor's check 3" "$out" "memory budget is not set"
 assert_contains "it counts" "$out" "finding(s) the install could not repair"
 assert_no_file "nothing was written to the config" "$AI_SANDBOX_CONFIG"
 for pair in "2097152 2 warn" "5242880 2 nowarn" "10485760 5 nowarn" "4194304 2 nowarn" "3145728 2 warn"; do
-    set -- $pair; printf 'MemTotal: %s kB\n' "$1" > "$T/meminfo"
-    ANS= inst main >/dev/null; out=$(cat "$T/out")
-    assert_contains "MemTotal $1 kB suggests $2" "$out" "AI_SANDBOX_MEMORY_BUDGET_GB=$2' >>"
+    set -- $pair; printf 'MemTotal: %s kB\n' "$1" > "$T/meminfo"; rm -f "${AI_SANDBOX_CONFIG:?}"
+    python3 "$PTY" --prompt "Memory budget in GB" --answer "" -- bash "$INSTALL" main >"$T/out" 2>&1
+    assert_contains "MemTotal $1 kB suggests $2 (the prompt and what Enter wrote)" "$(cat "$T/out") $(cat "$AI_SANDBOX_CONFIG")" "[$2]: "
+    assert_eq "MemTotal $1 kB: Enter wrote the suggestion" "$(cat "$AI_SANDBOX_CONFIG")" "AI_SANDBOX_MEMORY_BUDGET_GB=$2"
     assert_eq "MemTotal $1 kB: the small-host warning is $3" "$(grep -c 'less than 4 GiB' "$T/out")" "$([ "$3" = warn ] && echo 1 || echo 0)"
 done
 printf 'AI_SANDBOX_MEMORY_BUDGET_GB=lots\n' > "$AI_SANDBOX_CONFIG"
@@ -147,6 +190,20 @@ bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$proj" >"$T/c.out"
 ai_sandbox_env_set "$(ai_sandbox_dir_for "$proj")" SANDBOX_PROJECT_DIR "$T/work/gone"$'\001'"evil"
 ANS= inst main >/dev/null
 assert_eq "no control character in the install's output" "$(LC_ALL=C tr -d '\n\t' < "$T/out" | LC_ALL=C grep -c '[[:cntrl:]]')" 0
+
+# --- the knowledge render, when configured -------------------------------------------------------------
+fresh_install
+mkdir -p "$AI_KNOWLEDGE_ROOT/main/rules" "$AI_KNOWLEDGE_ROOT/main/roles" "$AI_KNOWLEDGE_ROOT/main/skills/s"
+printf '# Rules\n\n- be brief\n' > "$AI_KNOWLEDGE_ROOT/main/rules/global.md"
+printf -- '---\nname: s\ndescription: d\n---\nskill\n' > "$AI_KNOWLEDGE_ROOT/main/skills/s/SKILL.md"
+printf 'REMOTE=x\nINTEGRATOR=\n' > "$AI_KNOWLEDGE_CONFIG"
+assert_no_file "no render yet" "$AI_KNOWLEDGE_RENDER"
+ANS= inst main >/dev/null
+assert_file "the finish rendered the knowledge" "$AI_KNOWLEDGE_RENDER/skills/s/SKILL.md"
+assert_eq "the render failure message is absent" "$(grep -c 'knowledge render failed' "$T/err")" 0
+rm -rf "${AI_KNOWLEDGE_ROOT:?}/main/rules"; ln -s "$T" "$AI_KNOWLEDGE_ROOT/main/rules"
+ANS= inst main >/dev/null
+assert_contains "a render that fails is named, with its command" "$(cat "$T/err")" "the knowledge render failed; run: ai-knowledge render"
 
 # --- O-OLD: an installed revision with no doctor: the legacy steps from the running installer ---------------------
 new_home; INSTD=$(INST)

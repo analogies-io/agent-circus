@@ -1069,7 +1069,9 @@ AI_SANDBOX_BASHRC_BEGIN='# >>> dev-tools ai-sandbox helpers >>>'
 AI_SANDBOX_BASHRC_END='# <<< dev-tools ai-sandbox helpers <<<'
 # Whether the writer below can read and rewrite <bashrc file>, or create it.
 ai_sandbox_bashrc_usable() {   # <bashrc file>
-    if [ -e "$1" ]; then [ -r "$1" ] && [ -w "$1" ]; else [ -w "$(dirname -- "$1")" ]; fi
+    # the writer replaces the file by a rename in the directory of the resolved file, so that must be writable too
+    if [ -e "$1" ]; then [ -r "$1" ] && [ -w "$1" ] && [ -w "$(dirname -- "$(readlink -f -- "$1")")" ]
+    else [ -w "$(dirname -- "$1")" ]; fi
 }
 # A file the user owns is replaced, never truncated in place (C-BOOT "Failure, interruption, retry"): the
 # text goes to a temporary file beside the resolved file (a link stays a link), takes its mode and is

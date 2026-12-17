@@ -117,7 +117,13 @@ run_finish() {
         "$cur/bin/ai/ai-sandbox-install" --finish {INSTALL_LOCK_FD}>&- || finish_rc=$?
         case $finish_rc in
             0|4) ;;
-            *) echo "$NAME: the finish of the installed revision failed (status $finish_rc); run ai-sandbox-doctor" >&2; finish_rc=4 ;;
+            *)
+                # Refused, killed, or a revision with the doctor but no --finish: this installer writes
+                # the three entries itself and checks them, and the run still ends with 4.
+                echo "$NAME: the finish of the installed revision ended with status $finish_rc" >&2
+                load_finish
+                ai_sandbox_finish_legacy "The finish of the installed revision ended with status $finish_rc, so this installer wrote the entries" || true
+                finish_rc=4 ;;
         esac
     else
         load_finish
@@ -193,6 +199,7 @@ else
                                echo "    $NAME --from $clone_top" ;;
                     esac
                 } >&2
+                finish_after_failed_fetch
                 exit 1 ;;
         esac
     fi
