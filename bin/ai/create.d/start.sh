@@ -2,6 +2,19 @@
 # Sourced by create-ai-sandbox.sh, never run: definitions only; the entry calls the
 # stage functions in order and they set the script's globals.
 
+# C-RECREATE "Stored": create's last write in the sandbox directory, and only when the sandbox's
+# image exists with this revision's build hash, so a create that built or started nothing
+# leaves the sandbox outdated and the next bulk run takes it. The image is asked about before
+# the last docker call of a start (the tests read 'up' as the last one), the write comes after.
+generation_check() {
+    GENERATION_HASH=""
+    image_is_current || return 0
+    GENERATION_HASH=$(ai_sandbox_generation_hash "$SCRIPT_DIR/../..") || GENERATION_HASH=""
+}
+generation_record() {
+    [ -z "$GENERATION_HASH" ] || ai_sandbox_env_set "$SANDBOX_DIR" "$AI_SANDBOX_GENERATION_KEY" "$GENERATION_HASH"
+}
+
 start_gate() {
 # ---------------------------------------------------------------------------
 # Build and start
@@ -10,6 +23,8 @@ start_gate() {
 if [ "$NO_START" = "yes" ]; then
     step "Done (--no-start)"
     log "Configuration written. Start it with: ai-sandbox"
+    generation_check
+    generation_record
     ai_sandbox_say_host_logins "$SANDBOX_DIR"
     exit 0
 fi
@@ -27,6 +42,7 @@ fi
 
 start_run() {
 step "Starting $CONTAINER_NAME"
+generation_check
 # D5/D2: under a lock, so two terminals starting this sandbox at once cannot
 # rename an upper while the other's mount is being made, repair any build-cache
 # volume whose options differ, then reset (D4) before 'up' recreates it. I10's
@@ -51,6 +67,7 @@ if ! ai_sandbox_caches_check "$SANDBOX_DIR" "$CONTAINER_NAME" 2>/dev/null; then
 fi
 ai_sandbox_caches_reset "$SANDBOX_DIR"
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d
+generation_record
 exec {CACHES_LOCK_FD}>&-
 
 if [ "$KNOWLEDGE" = "yes" ]; then

@@ -62,7 +62,7 @@ manifest_report() {
         n=$((n + 1))
         case $text in ''|'#'*) continue ;; esac
         read -r k p <<<"$text"
-        case $k in entry|source|image|mount) ;; *) echo "bin/ai/MANIFEST:$n: unknown kind '$k'"; continue ;; esac
+        case $k in entry|source|image|mount|generation) ;; *) echo "bin/ai/MANIFEST:$n: unknown kind '$k'"; continue ;; esac
         [ -n "$p" ] || { echo "bin/ai/MANIFEST:$n: no path"; continue; }
         [ -e "$root/$p" ] || echo "bin/ai/MANIFEST:$n: $p does not exist"
     done < "$root/bin/ai/MANIFEST"
@@ -114,6 +114,13 @@ manifest_report() {
             esac
         done < "$root/$file"
     done < <(cd "$root" && find bin/ai -type f ! -path 'bin/ai/image/*' ! -path 'bin/ai/knowledge-seed/*' ! -name MANIFEST | LC_ALL=C sort)
+    # generation (C-RECREATE): what create sources and what it copies into the image decides
+    # whether a sandbox is outdated, so each is listed under the kind
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        manifest_covered "$root" generation "$p" || echo "bin/ai/MANIFEST: $p is read by create and not listed as generation"
+    done < <({ sed -n 's|^\. "\$SCRIPT_DIR/\(.*\)"$|bin/ai/\1|p' "$root/bin/ai/create-ai-sandbox.sh"
+               awk '$1 == "image" {print $2}' "$root/bin/ai/MANIFEST"; } | LC_ALL=C sort -u)
 }
 
 # --- the manifest of the tree
@@ -176,6 +183,16 @@ r=$(manifest_report "$t/p")
 assert_contains "the mount line removed: the compose writer's tools mount is reported" "$r" \
     'bin/ai/create.d/compose.sh:'
 assert_contains "and named" "$r" 'tools/ is mounted into the sandbox and not listed as mount'
+rm -rf "$t/p"; copy_tree "$t/p"
+grep -v '^generation bin/ai/create.d/$' "$REPO_ROOT/bin/ai/MANIFEST" > "$t/p/bin/ai/MANIFEST"
+r=$(manifest_report "$t/p")
+assert_contains "the generation line for create.d removed: a sourced create file is reported" "$r" \
+    'bin/ai/create.d/options.sh is read by create and not listed as generation'
+rm -rf "$t/p"; copy_tree "$t/p"
+printf 'image bin/ai/ai-sandbox-stop\n' >> "$t/p/bin/ai/MANIFEST"
+r=$(manifest_report "$t/p")
+assert_contains "an image file the generation kind does not list is reported" "$r" \
+    'bin/ai/ai-sandbox-stop is read by create and not listed as generation'
 rm -rf "$t"
 
 finish

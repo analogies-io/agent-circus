@@ -132,6 +132,11 @@ log "source    $PROJECT_ABS_DIR"
 log "sandbox   $SANDBOX_DIR"
 log "container $CONTAINER_NAME"
 
+# C-RECREATE: from here a half-made sandbox must read as outdated, so the key goes before this
+# run's first write in the sandbox directory (the stages before only check) and comes back last.
+ai_sandbox_env_unset "$SANDBOX_DIR" "$AI_SANDBOX_GENERATION_KEY" \
+    || die "cannot update $ENV_FILE"
+
 mkdir -p "$SANDBOX_DIR"
 chmod 700 "$SANDBOX_DIR"                # holds OAuth tokens and API keys
 

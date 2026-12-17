@@ -234,6 +234,60 @@ ai_sandbox_require_image() {   # <sandbox dir>
     return 1
 }
 
+# C-RECREATE: a sandbox is outdated when the generation hash stored in its .env differs from the
+# hash of the installed revision's create files. The files are the ones bin/ai/MANIFEST lists under
+# the kind `generation` (create, the lib, create.d/, the image files), so the list lives there only.
+# Hashed by content, like ai_sandbox_build_hash; a host-only file outside the kind marks no sandbox.
+AI_SANDBOX_GENERATION_KEY=SANDBOX_GENERATION
+ai_sandbox_generation_files() {   # [<revision root>]: the listed files, one per line, relative to the root, sorted
+    local root=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)} k p
+    [ -f "$root/bin/ai/MANIFEST" ] || return 1
+    while read -r k p; do
+        [ "$k" = generation ] || continue
+        case $p in
+            */) ( cd "$root" && find "${p%/}" -type f ) ;;
+            *)  printf '%s\n' "$p" ;;
+        esac
+    done < "$root/bin/ai/MANIFEST" | LC_ALL=C sort -u
+}
+ai_sandbox_generation_hash() {   # [<revision root>]: prints the hash; 1 when the root lists no files
+    local root=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)} f files
+    files=$(ai_sandbox_generation_files "$root") && [ -n "$files" ] || return 1
+    {
+        while IFS= read -r f; do
+            printf '%s\0%s\0' "$f" "$(sha256sum < "$root/$f" | cut -d' ' -f1)"
+        done <<<"$files"
+    } | sha256sum | cut -d' ' -f1
+}
+# Removes <key> from <sandbox dir>/.env, as ai_sandbox_env_set rewrites it; nothing when there is no file.
+ai_sandbox_env_unset() {   # <sandbox dir> <key>
+    local tmp="$1/.env.tmp.$$"
+    [ -f "$1/.env" ] || return 0
+    { { grep -v "^$2=" "$1/.env" || true; } > "$tmp" \
+        && { chmod --reference="$1/.env" "$tmp" 2>/dev/null || true; } \
+        && mv -f "$tmp" "$1/.env"; } || { rm -f "$tmp"; return 1; }
+}
+# Prints "outdated: ..." when the key is absent or differs from the installed revision's hash, else
+# nothing. Nothing too when the installed revision cannot be hashed: nothing is known to be wrong.
+ai_sandbox_outdated_reason() {   # <sandbox dir>
+    local want have
+    want=$(ai_sandbox_generation_hash "$AI_SANDBOX_INSTALLED/current" 2>/dev/null) || return 0
+    have=$(ai_sandbox_env_value "$1" "$AI_SANDBOX_GENERATION_KEY")
+    [ "$have" != "$want" ] || return 0
+    if [ -z "$have" ]; then
+        echo "outdated: it records no generation, so it was not made by the installed revision's create"
+    else
+        echo "outdated: it was made by another revision's create than the installed one"
+    fi
+}
+# What makes a sandbox worth re-creating, said once: stale (today's reasons) takes precedence over outdated.
+ai_sandbox_recreate_reason() {   # <sandbox dir>
+    local why
+    why=$(ai_sandbox_stale_reason "$1")
+    [ -n "$why" ] || why=$(ai_sandbox_outdated_reason "$1")
+    printf '%s' "$why"
+}
+
 # A running sandbox is entered whatever its stamp; this is what the host says
 # about one that is not current (nothing is executed in it).
 ai_sandbox_say_recreate() {   # <sandbox dir>
