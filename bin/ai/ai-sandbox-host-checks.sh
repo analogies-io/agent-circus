@@ -195,7 +195,7 @@ ai_sandbox_hostcheck_sandboxes() {
 
 # Runs the rows named in "$@" (numbers; none = all) and prints the report: one line per check with its
 # status, its findings and info lines indented below it. Sets AI_SANDBOX_HOST_FINDINGS to the number of
-# findings. Text that came from a sandbox directory is the caller's to pass through ai_sandbox_display_clean.
+# findings, so run it in the current shell, not inside $(...). Text that came from a sandbox directory is the caller's to pass through ai_sandbox_display_clean.
 ai_sandbox_host_checks_report() {   # [check number...]
     local row num name fn trigger line kind what fix status want
     local -a lines
