@@ -1330,6 +1330,24 @@ ai_sandbox_caches_opts() {
 
 # <sandbox dir> -> 0 when this sandbox was created with the build-caches
 # stamp (D7). Every other caches function is a no-op otherwise (I8).
+# The per-sandbox lock (C-RECREATE): every host path that starts or re-creates a sandbox's container
+# holds it from before its checks of the sandbox's files until its last write, also for a sandbox
+# without build caches. Sets CACHES_LOCK_FD, which a child that outlives the caller must not inherit
+# (close it with {CACHES_LOCK_FD}>&-). With "nowait" it returns 1 at once when the lock is held.
+ai_sandbox_lock_sandbox() {   # <sandbox dir> [nowait]
+    mkdir -p "$1/build-caches" || return 1
+    exec {CACHES_LOCK_FD}>"$1/build-caches/.lock" || return 1
+    if [ "${2:-}" = nowait ]; then
+        flock -n "$CACHES_LOCK_FD" || { ai_sandbox_unlock_sandbox; return 1; }
+    else
+        flock "$CACHES_LOCK_FD"
+    fi
+}
+ai_sandbox_unlock_sandbox() {
+    [ -z "${CACHES_LOCK_FD:-}" ] || exec {CACHES_LOCK_FD}>&-
+    unset CACHES_LOCK_FD
+}
+
 ai_sandbox_caches_enabled() {
     [ "$(ai_sandbox_env_value "$1" SANDBOX_BUILD_CACHES)" = "1" ]
 }

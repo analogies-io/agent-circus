@@ -53,9 +53,7 @@ generation_check
 # first thing under the lock: a container started by someone else (an
 # 'ai-sandbox' that raced this run) is refused exactly as I10 refuses above,
 # rather than reset or repaired out from under it.
-mkdir -p "$SANDBOX_DIR/build-caches"
-exec {CACHES_LOCK_FD}>"$SANDBOX_DIR/build-caches/.lock"
-flock "$CACHES_LOCK_FD"
+ai_sandbox_lock_sandbox "$SANDBOX_DIR"
 if ai_sandbox_container_running "$CONTAINER_NAME"; then
     die "$CONTAINER_NAME is running. Stop it first: ai-sandbox-stop"
 fi
@@ -73,7 +71,7 @@ ai_sandbox_caches_reset "$SANDBOX_DIR"
 # configuration, so a key written after 'up' would make the next start replace the container.
 generation_record
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d
-exec {CACHES_LOCK_FD}>&-
+ai_sandbox_unlock_sandbox
 
 if [ "$KNOWLEDGE" = "yes" ]; then
     BRAIN_SUMMARY="$AI_KNOWLEDGE_RENDER/GLOBAL.md  (Claude Code, codex; agy: $AI_KNOWLEDGE_RENDER/agy/GEMINI.md, the head, with the rest read by path; rendered from the knowledge repository; ~/knowledge is this sandbox's clone)"
