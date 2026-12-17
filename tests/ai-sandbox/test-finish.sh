@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# The install's finish (C-BOOT "Finish", O-FINISH, O-OLD, O-PIN): after the switch, on "already installed" and
+# after a failed fetch; it installs nothing; the budget question; exit 4; the legacy path for a revision with
+# no doctor; the bashrc block written by a rename.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
+. "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"
+
+T=$(mktemp -d)
+mkdir -p "$T/tree/bin"; cp -a "$REPO_ROOT/bin/ai" "$T/tree/bin/ai"
+INSTALL="$T/tree/bin/ai/ai-sandbox-install"
+PTY="$REPO_ROOT/tests/ai-sandbox/pty-run.py"
+# git and ssh wrappers that log every call: "fetches nothing" is a fact of the log
+mkdir -p "$T/wrap"; export NET_LOG="$T/net.log"; : > "$NET_LOG"
+for c in git ssh; do
+    printf '#!/bin/sh\nprintf "%s %%s\\n" "$*" >> "$NET_LOG"\nexec %s "$@"\n' "$c" "$(command -v $c)" > "$T/wrap/$c"; chmod +x "$T/wrap/$c"
+done
+
+new_home() {
+    fake_home >/dev/null; . "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"   # its paths follow AI_SANDBOX_ROOT
+    rm -rf "${AI_SANDBOX_ROOT:?}/installed" "${AI_SANDBOX_ROOT:?}/bin"
+    export PATH="$T/wrap:$PATH"
+    git config --global user.email t@example.com; git config --global user.name t
+    git config --global init.defaultBranch main
+    export DOCKER_STUB_IMAGES="ai-sandbox:base-u$(id -u) ai-sandbox:base-gui-u$(id -u) ai-sandbox:docker-u$(id -u) ai-sandbox:docker-gui-u$(id -u)"
+    unset AI_SANDBOX_MEMINFO
+}
+inst() { printf '%s' "${ANS-y}" | bash "$INSTALL" "$@" >"$T/out" 2>"$T/err"; echo $?; }
+INST() { printf '%s/installed' "$AI_SANDBOX_ROOT"; }
+# a repository holding this tree's own roots (so the revision holds the doctor and the finish), and one origin
+mkreal() {   # <dir>
+    git init -q "$1"; mkdir -p "$1/bin" "$1/tests"
+    cp -a "$REPO_ROOT/bin/ai" "$1/bin/ai"; cp -a "$REPO_ROOT/tools" "$1/tools"
+    cp -a "$REPO_ROOT/tests/ai-sandbox" "$1/tests/ai-sandbox"; cp "$REPO_ROOT/verify-ai-sandbox-on-host.sh" "$1/"
+    git -C "$1" add -A && git -C "$1" commit -q -m real && git -C "$1" rev-parse HEAD
+}
+fresh_install() {   # a host with the real revision installed and the origin set
+    new_home; INSTD=$(INST)
+    W="$T/real"; rm -rf "${W:?}" "${T:?}/origin.git"; r1=$(mkreal "$W"); git clone -q --bare "$W" "$T/origin.git"
+    git init -q --bare "$INSTD/src.git"; git --git-dir="$INSTD/src.git" remote add origin "$T/origin.git"
+    ANS=y inst main >/dev/null
+}
+bashrc_has() { grep -qF -- "$AI_SANDBOX_BASHRC_BEGIN" "$HOME/.bashrc"; }
+
+# --- after the switch: the finish runs, in order, and exit 0 on a whole host --------------------------------
+new_home; INSTD=$(INST)
+W="$T/real"; r1=$(mkreal "$W"); git clone -q --bare "$W" "$T/origin.git"
+git init -q --bare "$INSTD/src.git"; git --git-dir="$INSTD/src.git" remote add origin "$T/origin.git"
+rc=$(inst main); out=$(cat "$T/out")
+assert_eq "a first install of a revision with the doctor: exit 0" "$rc" 0
+assert_contains "it ran the finish's checks" "$out" "Checks 1 to 5 of ai-sandbox-doctor:"
+assert_eq "the bin link is set" "$(readlink "$AI_SANDBOX_ROOT/bin")" "installed/current/bin/ai"
+assert_eq "the bashrc block is written" "$(bashrc_has && echo yes)" yes
+assert_contains "the settings entries are written" "$(cat "$HOME/.claude/settings.json")" "context-statusline"
+assert_eq "the revision is not described as having no finish" "$(grep -c 'no finish and no doctor' "$T/out")" 0
+assert_eq "check lines 1 to 5, no sixth" "$(grep -c -E '^[1-6]\. ' "$T/out")" 5
+
+# --- O-PIN: --finish fetches, exports and switches nothing -------------------------------------------------
+before_cur=$(readlink "$INSTD/current"); before_revs=$(ls -A "$INSTD/rev" | tr '\n' ' ')
+before_refs=$(git --git-dir="$INSTD/src.git" for-each-ref | sha256sum)
+: > "$NET_LOG"
+bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish >"$T/out" 2>"$T/err"; rc=$?
+assert_eq "--finish run directly: exit 0 on a whole host" "$rc" 0
+assert_eq "current is unchanged" "$(readlink "$INSTD/current")" "$before_cur"
+assert_eq "no revision was exported or removed" "$(ls -A "$INSTD/rev" | tr '\n' ' ')" "$before_revs"
+assert_eq "src.git's refs are unchanged" "$(git --git-dir="$INSTD/src.git" for-each-ref | sha256sum)" "$before_refs"
+assert_eq "no fetch, clone, ls-remote, push, pull or ssh call" "$(grep -c -E 'fetch|clone|ls-remote|push|pull|^ssh' "$NET_LOG")" 0
+assert_eq "--finish with a revision: usage, exit 2" "$(bash "$INSTALL" --finish main >/dev/null 2>&1; echo $?)" 2
+# it takes no lock of its own: it runs while another run holds it
+( exec 9>"$INSTD/.lock"; flock -n 9 && bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish >"$T/out" 2>&1; echo $? > "$T/held.rc" )
+assert_eq "--finish under a held lock runs (the caller's lock is its)" "$(cat "$T/held.rc")" 0
+# the doctor and the finish are in one revision
+assert_file "the revision holds the doctor" "$INSTD/current/bin/ai/ai-sandbox-doctor"
+assert_file "and the finish code" "$INSTD/current/bin/ai/ai-sandbox-finish.sh"
+assert_eq "and the finish code is a MANIFEST source line" "$(grep -c -x 'source bin/ai/ai-sandbox-finish.sh' "$REPO_ROOT/bin/ai/MANIFEST")" 1
+assert_contains "the header names --finish as internal" "$(bash "$INSTALL" --help)" "ai-sandbox-install --finish"
+
+# --- already installed: the entries are repaired, the checks run, exit 0 ----------------------------------------
+rm -f "${AI_SANDBOX_ROOT:?}/bin"; : > "$HOME/.bashrc"; rm -f "${HOME:?}/.claude/settings.json"
+rc=$(ANS= inst main); out=$(cat "$T/out")
+assert_eq "already installed: exit 0" "$rc" 0
+assert_contains "it says so" "$out" "already installed"
+assert_eq "and asks nothing" "$(grep -c 'Install it?' "$T/out")" 0
+assert_eq "the link is back" "$(readlink "$AI_SANDBOX_ROOT/bin")" "installed/current/bin/ai"
+assert_eq "the block is back" "$(bashrc_has && echo yes)" yes
+assert_file "the settings are back" "$HOME/.claude/settings.json"
+
+# --- a failed fetch: the entries are repaired offline and the fetch's status stays ---------------------------------
+git --git-dir="$INSTD/src.git" remote set-url origin "$T/nowhere.git"
+rm -f "${AI_SANDBOX_ROOT:?}/bin"
+rc=$(inst main); out=$(cat "$T/out")$(cat "$T/err")
+assert_eq "an unreachable origin: the fetch's status 1" "$rc" 1
+assert_contains "the repair is announced" "$out" "Repairing the host entries"
+assert_eq "the link is repaired" "$(readlink "$AI_SANDBOX_ROOT/bin")" "installed/current/bin/ai"
+assert_eq "current is unchanged" "$(readlink "$INSTD/current")" "$before_cur"
+git --git-dir="$INSTD/src.git" remote set-url origin "$T/origin.git"
+# with no revision installed there is nothing to repair
+new_home; INSTD=$(INST); git init -q --bare "$INSTD/src.git"; git --git-dir="$INSTD/src.git" remote add origin "$T/nowhere.git"
+rc=$(inst main)
+assert_eq "no revision installed, fetch fails: exit 1" "$rc" 1
+assert_eq "no repair is announced" "$(cat "$T/out" "$T/err" | grep -c 'Repairing')" 0
+assert_no_file "no bin link" "$AI_SANDBOX_ROOT/bin"
+
+# --- exit 4: a finding of checks 1 to 5 is left; the budget question -------------------------------------------
+fresh_install
+printf 'MemTotal:       16777216 kB\n' > "$T/meminfo"; export AI_SANDBOX_MEMINFO="$T/meminfo"
+rm -f "${AI_SANDBOX_ROOT:?}/config"
+rc=$(ANS= inst main); out=$(cat "$T/out")
+assert_eq "no budget, no terminal: exit 4" "$rc" 4
+assert_contains "the line to write names the suggestion (16 GiB: half, 8)" "$out" "echo 'AI_SANDBOX_MEMORY_BUDGET_GB=8' >> $AI_SANDBOX_CONFIG"
+assert_contains "the finding is the doctor's check 3" "$out" "memory budget is not set"
+assert_contains "it counts" "$out" "finding(s) the install could not repair"
+assert_no_file "nothing was written to the config" "$AI_SANDBOX_CONFIG"
+for pair in "2097152 2 warn" "5242880 2 nowarn" "10485760 5 nowarn" "4194304 2 nowarn" "3145728 2 warn"; do
+    set -- $pair; printf 'MemTotal: %s kB\n' "$1" > "$T/meminfo"
+    ANS= inst main >/dev/null; out=$(cat "$T/out")
+    assert_contains "MemTotal $1 kB suggests $2" "$out" "AI_SANDBOX_MEMORY_BUDGET_GB=$2' >>"
+    assert_eq "MemTotal $1 kB: the small-host warning is $3" "$(grep -c 'less than 4 GiB' "$T/out")" "$([ "$3" = warn ] && echo 1 || echo 0)"
+done
+printf 'AI_SANDBOX_MEMORY_BUDGET_GB=lots\n' > "$AI_SANDBOX_CONFIG"
+rc=$(ANS= inst main)
+assert_eq "an invalid line, no terminal: exit 4" "$rc" 4
+assert_contains "the invalid value is shown" "$(cat "$T/out")" "is 'lots', not a whole number of GB"
+assert_eq "and the file is as it was" "$(cat "$AI_SANDBOX_CONFIG")" "AI_SANDBOX_MEMORY_BUDGET_GB=lots"
+# at a terminal: Enter takes the suggestion, a number is taken, an invalid answer asks again
+printf 'MemTotal: 16777216 kB\n' > "$T/meminfo"
+rm -f "${AI_SANDBOX_CONFIG:?}"
+python3 "$PTY" --prompt "Memory budget in GB" --answer "" -- bash "$INSTALL" main >"$T/out" 2>&1; rc=$?
+assert_eq "terminal, Enter: exit 0" "$rc" 0
+assert_eq "Enter took the suggestion" "$(cat "$AI_SANDBOX_CONFIG")" "AI_SANDBOX_MEMORY_BUDGET_GB=8"
+printf 'AI_SANDBOX_MEMORY_BUDGET_GB=lots\nOTHER=1\n' > "$AI_SANDBOX_CONFIG"
+python3 "$PTY" --prompt "Memory budget in GB" --answer $'abc\n6' -- bash "$INSTALL" main >"$T/out" 2>&1; rc=$?
+assert_eq "terminal, a wrong answer then 6: exit 0" "$rc" 0
+assert_contains "the wrong answer was refused" "$(cat "$T/out")" "'abc' is not a whole number of GB"
+assert_eq "the invalid line is replaced, the user's other line kept" "$(cat "$AI_SANDBOX_CONFIG")" "OTHER=1
+AI_SANDBOX_MEMORY_BUDGET_GB=6"
+assert_eq "a set budget is not asked again" "$(ANS= inst main >/dev/null; grep -c 'Memory budget in GB' "$T/out")" 0
+# a finding of check 4 also gives 4: an unwritable ~/.claude
+rm -f "${HOME:?}/.claude/settings.json"; chmod 555 "$HOME/.claude"
+rc=$(ANS= inst main); chmod 755 "$HOME/.claude"
+assert_eq "an unwritable ~/.claude: exit 4" "$rc" 4
+assert_contains "named with its command" "$(cat "$T/out")" 'sudo chown -R "$USER":'
+# the finish's report is the doctor's, cleaned once: a control character in a project path never reaches the terminal
+fresh_install
+proj="$T/work/p"; mkdir -p "$proj"
+bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$proj" >"$T/c.out" 2>&1 || cat "$T/c.out"
+ai_sandbox_env_set "$(ai_sandbox_dir_for "$proj")" SANDBOX_PROJECT_DIR "$T/work/gone"$'\001'"evil"
+ANS= inst main >/dev/null
+assert_eq "no control character in the install's output" "$(LC_ALL=C tr -d '\n\t' < "$T/out" | LC_ALL=C grep -c '[[:cntrl:]]')" 0
+
+# --- O-OLD: an installed revision with no doctor: the legacy steps from the running installer ---------------------
+new_home; INSTD=$(INST)
+OW="$T/old"; git init -q "$OW"; mkdir -p "$OW/bin/ai" "$OW/tools/pkg" "$OW/tests/ai-sandbox"
+printf '#!/bin/sh\n' > "$OW/bin/ai/ai-sandbox-install"; chmod 755 "$OW/bin/ai/ai-sandbox-install"; printf 'pkg\n' > "$OW/tools/pkg/m.py"
+printf '#!/bin/sh\n' > "$OW/tests/ai-sandbox/run-tests.sh"; printf '#!/bin/sh\n' > "$OW/verify-ai-sandbox-on-host.sh"
+git -C "$OW" add -A && git -C "$OW" commit -q -m old; git clone -q --bare "$OW" "$T/oldorigin.git"
+git init -q --bare "$INSTD/src.git"; git --git-dir="$INSTD/src.git" remote add origin "$T/oldorigin.git"
+rc=$(inst main); out=$(cat "$T/out")
+assert_eq "a revision with no doctor: exit 0" "$rc" 0
+assert_contains "the running installer says the revision has no finish" "$out" "The installed revision has no finish and no doctor"
+assert_eq "it set the link" "$(readlink "$AI_SANDBOX_ROOT/bin")" "installed/current/bin/ai"
+assert_eq "wrote the block" "$(bashrc_has && echo yes)" yes
+assert_file "wrote the settings" "$HOME/.claude/settings.json"
+assert_contains "it ran its own checks of the three" "$out" "1. Install: "
+assert_eq "and not the doctor's other checks" "$(grep -c -E '^[2356]\. ' "$T/out")" 0
+printf '{ not json' > "$HOME/.claude/settings.json"; rm -f "${AI_SANDBOX_ROOT:?}/bin"
+rc=$(ANS= inst main)
+assert_eq "legacy, settings the installer cannot fix: exit 4" "$rc" 4
+assert_contains "the finding names the file and the by-hand fix" "$(cat "$T/out")" "by hand, then ai-sandbox-install"
+assert_eq "the link was still repaired" "$(readlink "$AI_SANDBOX_ROOT/bin")" "installed/current/bin/ai"
+
+# --- the bashrc block is written by a rename: mode kept, a link kept, no temporary file left -----------------
+new_home; mkdir -p "$T/rc"; rm -f "${HOME:?}/.bashrc"
+printf 'export KEEP=1\n' > "$T/rc/real"; chmod 600 "$T/rc/real"; ln -s "$T/rc/real" "$HOME/.bashrc"
+ino=$(stat -c %i "$T/rc/real")
+ai_sandbox_write_bashrc_block "$HOME/.bashrc"
+assert_eq "a linked ~/.bashrc stays a link" "$([ -L "$HOME/.bashrc" ] && echo link)" link
+assert_eq "the target keeps its mode" "$(stat -c %a "$T/rc/real")" 600
+assert_eq "the target was replaced by a rename (a new inode)" "$([ "$(stat -c %i "$T/rc/real")" != "$ino" ] && echo yes)" yes
+assert_contains "the user's lines are kept" "$(cat "$T/rc/real")" "export KEEP=1"
+assert_eq "the block is in it" "$(grep -c -F -- "$AI_SANDBOX_BASHRC_BEGIN" "$T/rc/real")" 1
+assert_eq "no temporary file is left beside it" "$(ls -A "$T/rc" | grep -c -v '^real$')" 0
+before=$(stat -c %i "$T/rc/real"); ai_sandbox_write_bashrc_block "$HOME/.bashrc"
+assert_eq "a second run rewrites nothing" "$(stat -c %i "$T/rc/real")" "$before"
+
+chmod -R u+w "${T:?}" 2>/dev/null; rm -rf "${T:?}"
+finish

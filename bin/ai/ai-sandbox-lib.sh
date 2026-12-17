@@ -946,6 +946,66 @@ ai_sandbox_rev_installed() {   # <installed/rev/<commit> directory>
     [ -f "$1/bin/ai/ai-sandbox-install" ] && [ -d "$1/tools" ]
 }
 
+# A link replaced by a rename, so it always names something whole.
+ai_sandbox_switch_link() {   # <target> <link>
+    rm -f -- "$2.new"
+    ln -s -- "$1" "$2.new"
+    mv -T -- "$2.new" "$2"
+}
+
+# C-BOOT "Finish": $AI_SANDBOX_ROOT/bin is a link to AI_SANDBOX_BIN_TARGET. Something else there is moved
+# aside, never deleted. Run by the install's finish (and the legacy steps), so every run re-asserts it.
+ai_sandbox_assert_bin_link() {
+    local bin="$AI_SANDBOX_ROOT/bin" aside
+    if [ -L "$bin" ]; then
+        [ "$(readlink "$bin")" = "$AI_SANDBOX_BIN_TARGET" ] || ai_sandbox_switch_link "$AI_SANDBOX_BIN_TARGET" "$bin"
+    else
+        if [ -e "$bin" ]; then
+            aside="$AI_SANDBOX_ROOT/bin.pre-install"
+            [ ! -e "$aside" ] && [ ! -L "$aside" ] || aside="$aside.$(date +%Y%m%d%H%M%S)"
+            mv -- "$bin" "$aside"
+            echo "Moved the old $bin to $aside (nothing in it is deleted)."
+        fi
+        ai_sandbox_switch_link "$AI_SANDBOX_BIN_TARGET" "$bin"
+    fi
+}
+
+# C-BOOT "Finish": MemTotal in kB, from AI_SANDBOX_MEMINFO (a test's file) or /proc/meminfo; 0 when unreadable.
+ai_sandbox_meminfo_kb() {
+    local kb
+    kb=$(sed -n 's/^MemTotal:[[:space:]]*\([0-9][0-9]*\) kB.*/\1/p' "${AI_SANDBOX_MEMINFO:-/proc/meminfo}" 2>/dev/null | head -1)
+    printf '%s\n' "${kb:-0}"
+}
+# The budget the finish suggests, in whole GB: MemTotal in GiB divided by 2, rounded down, at least 2
+# (the default size of one sandbox).
+ai_sandbox_budget_suggestion_gb() {
+    local gb
+    gb=$(( $(ai_sandbox_meminfo_kb) / 1048576 / 2 ))
+    [ "$gb" -ge 2 ] || gb=2
+    printf '%s\n' "$gb"
+}
+
+# Writes AI_SANDBOX_MEMORY_BUDGET_GB=<gb> to the config, replacing every earlier line of that key and keeping
+# the user's other lines (atomic, like the bashrc block). <gb> has passed ai_sandbox_whole_gb.
+ai_sandbox_config_set_budget() {   # <gb>
+    local prog
+    mkdir -p -- "$(dirname -- "$AI_SANDBOX_CONFIG")" || return 1
+    prog=$(cat <<'PYEOF'
+import os, sys
+path, gb = sys.argv[1], sys.argv[2]
+key = "AI_SANDBOX_MEMORY_BUDGET_GB="
+try:
+    lines = open(path, encoding="utf-8", errors="surrogateescape").read().splitlines()
+except FileNotFoundError:
+    lines = []
+lines = [l for l in lines if not l.startswith(key)]
+atomic_write(path, "".join(l + "\n" for l in lines) + key + gb + "\n")
+PYEOF
+)
+    python3 -I -c "$(ai_sandbox_atomic_write_rule_py)
+$prog" "$AI_SANDBOX_CONFIG" "$1"
+}
+
 # C-BOOT "First install": which kind of hosting remote a URL is. Prints one of
 #   https     an https:// URL with no user part
 #   ssh       ssh://[user@]host[:port]/path or scp-like [user@]host:path, no ':' in the user part
@@ -1011,15 +1071,40 @@ AI_SANDBOX_BASHRC_END='# <<< dev-tools ai-sandbox helpers <<<'
 ai_sandbox_bashrc_usable() {   # <bashrc file>
     if [ -e "$1" ]; then [ -r "$1" ] && [ -w "$1" ]; else [ -w "$(dirname -- "$1")" ]; fi
 }
+# A file the user owns is replaced, never truncated in place (C-BOOT "Failure, interruption, retry"): the
+# text goes to a temporary file beside the resolved file (a link stays a link), takes its mode and is
+# renamed over it, so an interrupt leaves the old file or the new one. Python source, defined once, loaded
+# by every program that rewrites a user's file (the bashrc block, the config line).
+ai_sandbox_atomic_write_rule_py() {
+    cat <<'PY'
+import os, shutil, tempfile
+def atomic_write(path, text):
+    real = os.path.realpath(path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(real), prefix="." + os.path.basename(real) + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(text)
+        if os.path.exists(real):
+            shutil.copymode(real, tmp)
+        else:
+            mask = os.umask(0); os.umask(mask)
+            os.chmod(tmp, 0o666 & ~mask)
+        os.replace(tmp, real)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+PY
+}
+
 ai_sandbox_write_bashrc_block() {   # <bashrc file>
-    local helpers='# Helpers for dev-tools/bin/ai/create-ai-sandbox.sh live in ~/.ai-sandbox/bin.
+    local prog helpers='# Helpers for dev-tools/bin/ai/create-ai-sandbox.sh live in ~/.ai-sandbox/bin.
 case ":$PATH:" in
     *":$HOME/.ai-sandbox/bin:"*) ;;
     *) PATH="$HOME/.ai-sandbox/bin:$PATH" ;;
 esac'
     touch -- "$1"
-    SB_BEGIN="$AI_SANDBOX_BASHRC_BEGIN" SB_END="$AI_SANDBOX_BASHRC_END" SB_HELPERS="$helpers" \
-    python3 -I - "$1" <<'PYEOF'
+    prog=$(cat <<'PYEOF'
 import os, re, sys
 path  = sys.argv[1]
 begin = os.environ["SB_BEGIN"]
@@ -1037,8 +1122,12 @@ content = re.sub(r"\n*" + re.escape(begin) + r".*?" + re.escape(end) + r"\n*",
 content = re.sub(r"\n*# Antigravity Sandbox Helper\n.*?\nfunction ai-sandbox-stop\(\)\s*\{.*?\n\}\n",
                  "\n", content, flags=re.DOTALL)
 content = content.rstrip("\n")
-open(path, "w", encoding="utf-8", errors="surrogateescape").write(content + "\n\n" + block + "\n")
+atomic_write(path, content + "\n\n" + block + "\n")
 PYEOF
+)
+    SB_BEGIN="$AI_SANDBOX_BASHRC_BEGIN" SB_END="$AI_SANDBOX_BASHRC_END" SB_HELPERS="$helpers" \
+    python3 -I -c "$(ai_sandbox_atomic_write_rule_py)
+$prog" "$1"
 }
 
 # The Claude Code settings rule, Python source defined once (as ai_sandbox_display_rule_py is): the two

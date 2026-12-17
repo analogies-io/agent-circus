@@ -212,7 +212,8 @@ rc=$(inst "$c2")
 assert_eq "a partial export of the commit is replaced: exit 0" "$rc" 0
 assert_eq "and the result is the commit's files" "$(compare_rev "$INST/src.git" "$c2" "$INST/rev/$c2")" ""
 assert_no_file "no partial directory is left" "$INST/rev/.partial-$c2"
-body=$(sed -n '/^switch_link "rev/,/^$/p;/^switch_link()/,/^}/p' "$INSTALL")
+body=$(sed -n '/^ai_sandbox_switch_link()/,/^}/p' "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh")
+assert_contains "the installer switches current through that function" "$(cat "$INSTALL")" 'ai_sandbox_switch_link "rev/$COMMIT" "$CURRENT_LINK"'
 assert_contains "the switch writes a new link beside current and renames it over" "$body" 'mv -T -- "$2.new" "$2"'
 assert_eq "no step of the export writes into an existing rev/ directory" \
     "$(grep -c 'rm_tree "\$FINAL"\|> "\$FINAL' "$INSTALL")" 0
@@ -400,7 +401,7 @@ assert_eq "current unchanged" "$(readlink "$INST/current")" "rev/$c1"
 assert_no_file "no rev/<commit>" "$INST/rev/$cdup"
 assert_no_file "no partial directory" "$INST/rev/.partial-$cdup"
 # known case for the method: the same tree without the repeat installs
-ok_ai=$(rawtree "$O2" 100644 ai-sandbox-lib.sh "$lib2" 100755 tool "$benign")
+ok_ai=$(rawtree "$O2" 100755 ai-sandbox-install "$benign" 100644 ai-sandbox-lib.sh "$lib2" 100755 tool "$benign")
 ok_bin=$(rawtree "$O2" 40000 ai "$ok_ai"); ok_root=$(rawtree "$O2" 40000 bin "$ok_bin" 40000 tools "$tools2")
 cok=$(gi commit-tree "$ok_root" -p "$c1" -m "single entry"); gi update-ref refs/heads/single "$cok"; gi update-ref -d refs/heads/dup
 rc=$(inst single)
@@ -593,7 +594,7 @@ new_home; mkdir -p "$HOME/.claude"
 printf '{"model": "opus",,}\n' > "$(SETTINGS)"
 before=$(sha256sum "$(SETTINGS)")
 rc=$(set_install)
-assert_eq "invalid JSON: the install still exits 0" "$rc" 0
+assert_eq "invalid JSON: the install is done but the finish names the file: exit 4" "$rc" 4
 assert_eq "invalid JSON: the revision is installed" "$(readlink "$AI_SANDBOX_ROOT/installed/current")" "rev/$(git -C "$S3" rev-parse HEAD)"
 assert_eq "invalid JSON: the file is untouched" "$(sha256sum "$(SETTINGS)")" "$before"
 assert_contains "invalid JSON: the error names the file and says it is not valid JSON" "$(cat "$T/err")" 'not valid JSON'
@@ -601,7 +602,7 @@ assert_eq "invalid JSON: no backup" "$(nbak)" 0
 # a top-level value that is not an object is the same case
 printf '[1]\n' > "$(SETTINGS)"; before=$(sha256sum "$(SETTINGS)")
 rc=$(set_install)
-assert_eq "top-level array: file untouched, install exit 0" "$(sha256sum "$(SETTINGS)")/$rc" "$before/0"
+assert_eq "top-level array: file untouched, finding left: exit 4" "$(sha256sum "$(SETTINGS)")/$rc" "$before/4"
 # hooks of the wrong shape: warned, file untouched for that entry
 new_home; mkdir -p "$HOME/.claude"
 printf '{"hooks": {"SessionStart": "x"}}\n' > "$(SETTINGS)"
@@ -622,7 +623,7 @@ assert_eq "symlinked settings: the target keeps its mode" "$(stat -c %a "$T/link
 new_home; mkdir -p "$HOME/.claude"; printf '{"model": "opus"}\n' > "$(SETTINGS)"
 before=$(sha256sum "$(SETTINGS)"); chmod 555 "$HOME/.claude"
 rc=$(set_install); chmod 755 "$HOME/.claude"
-assert_eq "unwritable settings dir: install exit 0, file untouched" "$(sha256sum "$(SETTINGS)")/$rc" "$before/0"
+assert_eq "unwritable settings dir: file untouched, finding left: exit 4" "$(sha256sum "$(SETTINGS)")/$rc" "$before/4"
 assert_eq "unwritable settings dir: no traceback" "$(grep -c Traceback "$T/err")" 0
 
 # ===========================================================================

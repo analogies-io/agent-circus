@@ -7,7 +7,7 @@ pseudo-terminal, so it is in the terminal's foreground group unless --background
 
 What the terminal showed goes to standard output with the line ends left alone; with --stderr
 pipe, what the command wrote to standard error goes to this program's standard error. --answer (a line) is
-sent after the question mark "[y/N] " appears (with --stdin pipe it is the pipe's whole content,
+sent after the prompt ("[y/N] ", or --prompt) appears (with --stdin pipe it is the pipe's whole content,
 sent at once); --interrupt sends ^C instead. The exit status is the command's, 124 on the timeout."""
 import argparse
 import fcntl
@@ -22,6 +22,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--stdin", choices=("tty", "pipe"), default="tty")
 ap.add_argument("--stderr", choices=("tty", "pipe"), default="tty")
 ap.add_argument("--answer")
+ap.add_argument("--prompt", default="[y/N] ")   # the text after which --answer / --interrupt is sent
 ap.add_argument("--interrupt", action="store_true")
 ap.add_argument("--background", action="store_true")
 ap.add_argument("--timeout", type=float, default=120)
@@ -100,7 +101,7 @@ while rd:
             sys.stderr.buffer.write(data)
             sys.stderr.buffer.flush()
         seen += data
-        if not sent and b"[y/N] " in seen:
+        if not sent and a.prompt.encode() in seen:
             if a.interrupt:
                 os.write(master, b"\x03")
                 sent = True

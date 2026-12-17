@@ -32,6 +32,7 @@ entry verify-ai-sandbox-on-host.sh
 
 source bin/ai/ai-sandbox-lib.sh
 source bin/ai/ai-sandbox-host-checks.sh
+source bin/ai/ai-sandbox-finish.sh
 source bin/ai/create.d/compose.sh
 source bin/ai/create.d/devices.sh
 source bin/ai/create.d/display.sh

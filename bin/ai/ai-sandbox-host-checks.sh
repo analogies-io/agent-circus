@@ -79,15 +79,10 @@ ai_sandbox_hostcheck_budget() {
         || ai_sandbox_hc_finding "the memory budget is not set to a whole number of GB in $AI_SANDBOX_CONFIG" "ai-sandbox-install"
 }
 
-ai_sandbox_hostcheck_hostfiles() {
-    local d bad settings="$HOME/.claude/settings.json" hook out
-    local -a dirs=("$HOME/.claude" "$HOME/.gemini")
-    ai_knowledge_configured && dirs+=("$HOME/.claude/agents" "$HOME/.gemini/config" "$HOME/.gemini/config/skills" "$HOME/.agents/skills")
-    for d in "${dirs[@]}"; do
-        bad=$(ai_sandbox_hc_unusable_dir "$d")
-        [ -z "$bad" ] || ai_sandbox_hc_finding "$bad is not yours or not writable (the toolchain writes $d)" \
-            "sudo chown -R \"\$USER\": $bad, then ai-sandbox-install"
-    done
+# The Claude Code settings file alone: check 4's settings part, which the install's legacy path (an installed
+# revision with no doctor) also runs.
+ai_sandbox_hostcheck_settings() {
+    local settings="$HOME/.claude/settings.json" out kind rest
     if [ ! -f "$settings" ]; then
         ai_sandbox_hc_finding "$settings does not exist (no statusLine, no SessionStart lead-rules-hook)" "ai-sandbox-install"
     else
@@ -117,6 +112,18 @@ elif hook != 'present': print('badshape\t' + hook)" "$settings" 2>/dev/null); th
             esac
         done <<<"$out"
     fi
+}
+
+ai_sandbox_hostcheck_hostfiles() {
+    local d bad hook
+    local -a dirs=("$HOME/.claude" "$HOME/.gemini")
+    ai_knowledge_configured && dirs+=("$HOME/.claude/agents" "$HOME/.gemini/config" "$HOME/.gemini/config/skills" "$HOME/.agents/skills")
+    for d in "${dirs[@]}"; do
+        bad=$(ai_sandbox_hc_unusable_dir "$d")
+        [ -z "$bad" ] || ai_sandbox_hc_finding "$bad is not yours or not writable (the toolchain writes $d)" \
+            "sudo chown -R \"\$USER\": $bad, then ai-sandbox-install"
+    done
+    ai_sandbox_hostcheck_settings
     hook="$AI_SANDBOX_ROOT/bin/lead-rules-hook"
     if [ -x "$hook" ]; then
         "$hook" </dev/null >/dev/null 2>&1 || ai_sandbox_hc_finding "the SessionStart hook program $hook does not exit 0" "ai-sandbox-install"
@@ -196,21 +203,38 @@ ai_sandbox_hostcheck_sandboxes() {
     [ "$n" -gt 0 ] || ai_sandbox_hc_info "no sandbox yet: create one with create-ai-sandbox.sh <project dir>"
 }
 
-# Runs the rows named in "$@" (numbers; none = all) and prints the report: one line per check with its
-# status, its findings and info lines indented below it. Sets AI_SANDBOX_HOST_FINDINGS to the number of
-# findings, so run it in the current shell, not inside $(...). The text printed has been through
-# ai_sandbox_display_clean (C-DOCTOR's display rule), whoever calls it: it holds sandbox project paths and
-# reasons read from sandbox directories.
+# The rows the install's legacy path runs for an installed revision that has no finish (C-BOOT "Installing
+# an older revision"): check 1 and check 4's settings part, the three things that path writes.
+AI_SANDBOX_HOST_CHECKS_LEGACY=(
+    "1|Install|ai_sandbox_hostcheck_install|the link and the bashrc block"
+    "4|Host files (settings)|ai_sandbox_hostcheck_settings|the Claude Code settings entries"
+)
+
+# Runs the rows named in "$@" (numbers; none = all) and prints the report.
 ai_sandbox_host_checks_report() {   # [check number...]
-    local row num name fn trigger line kind what fix status want out=""
-    local -a lines
-    AI_SANDBOX_HOST_FINDINGS=0
+    local row num want status
+    local -a rows=()
     for row in "${AI_SANDBOX_HOST_CHECKS[@]}"; do
-        IFS='|' read -r num name fn trigger <<<"$row"
+        IFS='|' read -r num _ <<<"$row"
         if [ $# -gt 0 ]; then
             want=no; for status in "$@"; do [ "$status" != "$num" ] || want=yes; done
             [ "$want" = yes ] || continue
         fi
+        rows+=("$row")
+    done
+    ai_sandbox_host_checks_print "${rows[@]}"
+}
+
+# Prints the report of the rows given: one line per check with its status, its findings and info lines
+# indented below it. Sets AI_SANDBOX_HOST_FINDINGS to the number of findings, so run it in the current
+# shell, not inside $(...). The text printed has been through ai_sandbox_display_clean (C-DOCTOR's display
+# rule), whoever calls it: it holds sandbox project paths and reasons read from sandbox directories.
+ai_sandbox_host_checks_print() {   # <row>...
+    local row num name fn trigger line kind what fix status out=""
+    local -a lines
+    AI_SANDBOX_HOST_FINDINGS=0
+    for row in "$@"; do
+        IFS='|' read -r num name fn trigger <<<"$row"
         mapfile -t lines < <("$fn")
         status=ok
         for line in "${lines[@]}"; do
