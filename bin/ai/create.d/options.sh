@@ -84,6 +84,15 @@ Options:
                    shared by every project, so other sandboxes pick up the new
                    one on their next start.
   --no-start       Generate configuration but do not build or start anything.
+  --outdated       Re-create, in one run, every stopped sandbox that is stale or
+                   outdated (made by another revision's create than the
+                   installed one), each with its remembered options, and leave
+                   it stopped. Takes no project and no other option. A running
+                   sandbox, or one whose lock another command holds, is named
+                   and left alone: stop it, then run this again. With knowledge
+                   configured the ssh passphrase is asked at most once.
+                   Exit 0 when every sandbox taken was re-created, 1 when one
+                   failed.
   -h, --help       Show this message.
 
 Options marked "Remembered" persist per project: re-running with no flags keeps
@@ -221,11 +230,17 @@ for arg in "$@"; do
         --language=*) USER_LANGUAGE="${arg#*=}"; USER_LANGUAGE_EXPLICIT="yes" ;;
         --rebuild)    FORCE_REBUILD="yes" ;;
         --no-start)   NO_START="yes" ;;
+        --outdated)   OUTDATED="yes" ;;
         -h|--help)    usage; exit 0 ;;
         -*)           echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
         *)            PROJECT_ARG="$arg" ;;
     esac
 done
+
+if [ "$OUTDATED" = "yes" ] && [ "$#" -ne 1 ]; then
+    echo "--outdated takes no project and no other option: each sandbox keeps its remembered options." >&2
+    exit 2
+fi
 
 # Last-one-wins would silently pick a Docker setting the user did not intend.
 seen_with="no"; seen_without="no"; seen_audio="no"; seen_noaudio="no"

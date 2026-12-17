@@ -39,6 +39,7 @@ source bin/ai/create.d/display.sh
 source bin/ai/create.d/image.sh
 source bin/ai/create.d/install.sh
 source bin/ai/create.d/options.sh
+source bin/ai/create.d/outdated.sh
 source bin/ai/create.d/project.sh
 source bin/ai/create.d/resources.sh
 source bin/ai/create.d/rules.sh

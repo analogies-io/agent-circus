@@ -240,5 +240,45 @@ assert_eq "no temporary file is left beside it" "$(ls -A "$T/rc" | grep -c -v '^
 before=$(stat -c %i "$T/rc/real"); ai_sandbox_write_bashrc_block "$HOME/.bashrc"
 assert_eq "a second run rewrites nothing" "$(stat -c %i "$T/rc/real")" "$before"
 
+# --- O-OFFER: the offer of the bulk re-creation (C-RECREATE "Offered") ------------------------------------------------------------
+fresh_install
+CRE="$INSTD/current/bin/ai/create-ai-sandbox.sh"
+op="$T/offer-proj"; mkdir -p "$op"
+bash "$CRE" --display=none --no-start "$op" >/dev/null 2>&1 || echo "offer: create failed"
+od=$(ai_sandbox_dir_for "$op"); on=$(basename "$od")
+assert_contains "setup: the sandbox is outdated (no image was built, so no generation)" "$(ai_sandbox_outdated_reason "$od")" "outdated"
+: > "$DOCKER_STUB_LOG"; : > "$DOCKER_STUB_LOG.stopped"; echo "$on" >> "$DOCKER_STUB_LOG.stopped"
+bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish >"$T/out" 2>"$T/err" </dev/null; rc=$?
+out=$(cat "$T/out")
+assert_eq "an outdated sandbox is no finding: exit 0" "$rc" 0
+assert_contains "the stopped outdated sandbox is listed" "$out" "$on: outdated"
+assert_contains "the offer says that files kept only in a container are lost" "$out" "files kept only inside a container are lost"
+assert_contains "without a terminal it names the command" "$out" "run: create-ai-sandbox.sh --outdated"
+assert_eq "and re-creates nothing" "$(grep -c 'FROM\|build ' "$DOCKER_STUB_LOG")" 0
+# at a terminal: a no (and Enter) re-creates nothing; a yes does, and says so
+python3 "$PTY" --prompt "[y/N] " --answer n -- bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish >"$T/out" 2>&1; rc=$?
+assert_eq "a no: exit 0" "$rc" 0
+assert_contains "a no names the command" "$(cat "$T/out")" "run: create-ai-sandbox.sh --outdated"
+assert_eq "a no re-creates nothing" "$(grep -c 're-created, left stopped' "$T/out")" 0
+python3 "$PTY" --prompt "[y/N] " --answer y -- bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish >"$T/out" 2>&1; rc=$?
+assert_eq "a yes: exit 0" "$rc" 0
+assert_contains "a yes runs the bulk re-creation" "$(cat "$T/out")" "$on: re-created, left stopped"
+assert_eq "and starts nothing" "$(grep -c ' up -d' "$DOCKER_STUB_LOG")" 0
+# a failing re-creation does not change the exit
+ai_sandbox_env_unset "$od" SANDBOX_GENERATION; rm -f "$AI_SANDBOX_ROOT"/image/*.stamp   # the image is to be built again
+python3 "$PTY" --prompt "[y/N] " --answer y -- env DOCKER_STUB_BUILD_FAIL=1 bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish >"$T/out" 2>&1; rc=$?
+assert_eq "a failed re-creation: the install's exit is still 0" "$rc" 0
+assert_contains "and the failure is reported with the command" "$(cat "$T/out")" "reported a failure"
+# a running sandbox is named with its command and is not offered
+rm -f "$DOCKER_STUB_LOG.stopped"; ai_sandbox_env_unset "$od" SANDBOX_GENERATION
+out=$(DOCKER_STUB_RUNNING=true bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish 2>&1 </dev/null); rc=$?
+assert_eq "a running outdated sandbox: exit 0" "$rc" 0
+assert_contains "it is named with its create command" "$out" "$on: create-ai-sandbox.sh $op"
+assert_eq "and no re-creation is offered for it" "$(printf '%s' "$out" | grep -c 'files kept only inside a container')" 0
+# a current host has nothing to offer
+rm -rf "${od:?}"
+out=$(bash "$INSTD/current/bin/ai/ai-sandbox-install" --finish 2>&1 </dev/null)
+assert_eq "no sandbox, no offer" "$(printf '%s' "$out" | grep -c 'create-ai-sandbox.sh --outdated')" 0
+
 chmod -R u+w "${T:?}" 2>/dev/null; rm -rf "${T:?}"
 finish

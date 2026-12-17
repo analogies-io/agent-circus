@@ -219,6 +219,8 @@ JSON
         exec env -i HOME="$HOME" PATH="$PATH" SANDBOX_STATUS_DIR="$d/status" SANDBOX_KNOWLEDGE_ORIGIN="$d/knowledge-origin.git" \
             SANDBOX_KNOWLEDGE_CLONE="$d/knowledge" bash "$(dirname "$(readlink -f "$0")")/../../../bin/ai/image/sandbox-knowledge-sync"
         ;;
-    build|rename|rm|rmi|images|inspect) exit 0 ;;
+    # DOCKER_STUB_BUILD_FAIL: an image build fails (a create that gets as far as the image step fails there).
+    build) [ -z "${DOCKER_STUB_BUILD_FAIL:-}" ] || { echo "stub: the build fails" >&2; exit 1; }; exit 0 ;;
+    rename|rm|rmi|images|inspect) exit 0 ;;
 esac
 exit 0

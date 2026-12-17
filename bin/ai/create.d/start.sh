@@ -32,6 +32,10 @@ if [ "$NO_START" = "yes" ]; then
     exit 0
 fi
 
+# A re-creation of the bulk run (create.d/outdated.sh) builds but starts nothing: no capacity
+# check, no display start.
+[ -z "${AI_SANDBOX_BULK_CHILD:-}" ] || return 0
+
 # Before the image build: a full host should cost a message, not a build.
 ai_sandbox_check_capacity "$CONTAINER_NAME" "$MEMORY_GB" || exit 1
 
@@ -44,7 +48,7 @@ fi
 }
 
 start_run() {
-step "Starting $CONTAINER_NAME"
+if [ -n "${AI_SANDBOX_BULK_CHILD:-}" ]; then step "Finishing $CONTAINER_NAME (left stopped)"; else step "Starting $CONTAINER_NAME"; fi
 generation_check
 # D5/D2: under a lock, so two terminals starting this sandbox at once cannot
 # rename an upper while the other's mount is being made, repair any build-cache
@@ -53,7 +57,8 @@ generation_check
 # first thing under the lock: a container started by someone else (an
 # 'ai-sandbox' that raced this run) is refused exactly as I10 refuses above,
 # rather than reset or repaired out from under it.
-ai_sandbox_lock_sandbox "$SANDBOX_DIR"
+# The bulk run holds this lock for the whole child (create.d/outdated.sh), so the child takes none.
+[ -n "${AI_SANDBOX_BULK_CHILD:-}" ] || ai_sandbox_lock_sandbox "$SANDBOX_DIR"
 if ai_sandbox_container_running "$CONTAINER_NAME"; then
     die "$CONTAINER_NAME is running. Stop it first: ai-sandbox-stop"
 fi
@@ -70,6 +75,10 @@ ai_sandbox_caches_reset "$SANDBOX_DIR"
 # Before 'up': .env is the service's env_file, which compose hashes into the container's
 # configuration, so a key written after 'up' would make the next start replace the container.
 generation_record
+if [ -n "${AI_SANDBOX_BULK_CHILD:-}" ]; then
+    log "Configuration written and the image current; the sandbox is left stopped."
+    return 0
+fi
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d
 ai_sandbox_unlock_sandbox
 
