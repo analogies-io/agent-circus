@@ -63,9 +63,9 @@ The install reads the clone's `origin`, shows it with the revision it would inst
 Hosting remote:      https://github.com/analogies-io/agent-circus.git
                      (the origin of the clone /home/you/agent-circus; stored after your yes)
 Revision to install: main (from the hosting remote origin)
-                     fddcff6 2026-12-17 <subject of the newest commit>
+                     <short id> <date> <subject of the newest commit>
 Installed now:       nothing
-Files:               5
+Files:               <count>
 Install it? [y/N]
 ```
 
