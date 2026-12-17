@@ -15,6 +15,7 @@
 # them read-only as installed/rev/<commit>, and switches installed/current to
 # it. ~/.ai-sandbox/bin is a link to installed/current/bin/ai.
 #
+# First install: with no origin in src.git, the one the clone names is used (https or ssh only).
 # One run at a time: installed/.lock is taken without waiting and held to the end;
 # a second run changes nothing and exits 1. git, python3 and flock are checked first.
 # A revision directory counts as installed only when ai_sandbox_rev_installed says so;
@@ -111,7 +112,7 @@ check_from() {   # <directory as given> <directory, links resolved>
     done
 }
 
-rc=0
+rc=0; first_url=""; clone_top=""
 if [ -n "$from" ]; then
     [ -d "$from" ] || die "no such directory: $from"
     from_real=$(readlink -f -- "$from")
@@ -120,20 +121,47 @@ if [ -n "$from" ]; then
     ai_sandbox_confined_fetch "$SRC" "refs/from/$id" "$from_real" . 'refs/heads/*' {INSTALL_LOCK_FD}>&- || rc=$?
     prefix="refs/from/$id/heads"
 else
+    origin_src=origin
     if ! g config --get remote.origin.url >/dev/null 2>&1; then
-        {
-            echo "$NAME: no hosting remote is set. Add it, then run this again:"
-            echo "    git --git-dir=$SRC remote add origin <url>"
-        } >&2
-        exit 1
+        # First install (C-BOOT): the clone this installer runs from names the hosting remote.
+        # It is stored after the yes, so a failed fetch or a decline leaves src.git without one.
+        clone_top=$(readlink -f -- "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")
+        clone_origin=$(ai_sandbox_clone_origin "$clone_top" {INSTALL_LOCK_FD}>&-) || clone_origin=""
+        case ${clone_origin%% *} in
+            https|ssh) first_url=${clone_origin#* }; origin_src=$first_url ;;
+            *)
+                {
+                    echo "$NAME: no hosting remote is set. Add it, then run this again:"
+                    echo "    git --git-dir=$SRC remote add origin <url>"
+                    case ${clone_origin%% *} in
+                        userinfo) echo "The origin of the clone $clone_top has a user part (or a password), so it is not taken; it is not shown here." ;;
+                        local) echo "The origin of the clone $clone_top is a local path or a file:// URL; a local source is fetched only through the confined git:"
+                               echo "    $NAME --from $clone_top" ;;
+                    esac
+                } >&2
+                exit 1 ;;
+        esac
     fi
-    g fetch -q --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*' || rc=$?
+    g fetch -q --no-tags --prune "$origin_src" '+refs/heads/*:refs/remotes/origin/*' || rc=$?
     prefix="refs/remotes/origin"
 fi
 case $rc in
     0) ;;
     3|124|125) exit "$rc" ;;
-    *) die "the fetch failed (status $rc); nothing was installed" ;;
+    *)
+        # An ssh remote fetches with BatchMode: no prompt for a passphrase or a host key.
+        if [ -z "$from" ]; then
+            fetch_url=${first_url:-$(g config --get remote.origin.url 2>/dev/null || true)}
+            if [ "$(ai_sandbox_origin_url_kind "$fetch_url")" = ssh ]; then
+                echo "$NAME: the fetch could not authenticate without a prompt: load your ssh key into an ssh-agent, or set another URL:" >&2
+                if [ -n "$first_url" ]; then
+                    echo "    git -C $clone_top remote set-url origin <url>" >&2
+                else
+                    echo "    git --git-dir=$SRC remote set-url origin <url>" >&2
+                fi
+            fi
+        fi
+        die "the fetch failed (status $rc); nothing was installed" ;;
 esac
 
 if [[ $revision =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
@@ -172,6 +200,10 @@ list_range() {
     [ "$total" -le 50 ] || echo "  ... and $((total - 50)) older commits not shown"
 }
 {
+    if [ -n "$first_url" ]; then
+        echo "Hosting remote:      $first_url"
+        echo "                     (the origin of the clone $clone_top; stored after your yes)"
+    fi
     echo "Revision to install: $revision (from $source_desc)"
     echo "                     $(brief "$COMMIT")"
     if [ -n "$installed_commit" ]; then
@@ -204,6 +236,8 @@ printf 'Install it? [y/N] '
 reply=""
 read -r reply || true
 case $reply in y|Y) ;; *) echo "Cancelled."; exit 1 ;; esac
+# Stored before the export and the switch, so no state has the new revision current without it.
+if [ -n "$first_url" ]; then g remote add origin "$first_url" || die "cannot store the hosting remote in $SRC"; fi
 
 # ---------------------------------------------------------------------------
 # Export: the commit's bytes and executable bits, read from the object database, no

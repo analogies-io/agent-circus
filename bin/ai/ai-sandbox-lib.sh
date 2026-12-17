@@ -923,6 +923,55 @@ ai_sandbox_rev_installed() {   # <installed/rev/<commit> directory>
     [ -f "$1/bin/ai/ai-sandbox-install" ] && [ -d "$1/tools" ]
 }
 
+# C-BOOT "First install": which kind of hosting remote a URL is. Prints one of
+#   https     an https:// URL with no user part
+#   ssh       ssh://[user@]host[:port]/path or scp-like [user@]host:path, no ':' in the user part
+#   userinfo  a user part of an https URL, or a ':' in an ssh user part (a password may follow)
+#   local     a path or file:// (fetched only through the confined git, I3a)
+#   other     anything else (git://, ext::, a space or control character, a leading '-')
+# Only https and ssh are taken, by strict character classes: the URL reaches the host's git.
+ai_sandbox_origin_url_kind() {   # <url>
+    local u=$1 a up
+    local hostc='[A-Za-z0-9.-]+' pathc='[A-Za-z0-9._~%+/@-]+'
+    case $u in ''|*[[:space:]]*|*[[:cntrl:]]*|-*) echo other; return 0 ;; esac
+    if [[ $u = https://* ]]; then
+        a=${u#https://}; a=${a%%/*}
+        case $a in *@*) echo userinfo; return 0 ;; esac
+        [[ $u =~ ^https://$hostc(:[0-9]+)?/$pathc$ ]] && echo https || echo other
+    elif [[ $u = ssh://* ]]; then
+        a=${u#ssh://}; a=${a%%/*}
+        case $a in *@*) up=${a%@*}; case $up in *:*) echo userinfo; return 0 ;; esac ;; esac
+        [[ $u =~ ^ssh://([A-Za-z0-9._-]+@)?$hostc(:[0-9]+)?/$pathc$ ]] && echo ssh || echo other
+    elif [[ $u = file://* || $u = /* || $u = ./* || $u = ../* || $u = '~'* ]]; then
+        echo local
+    elif [[ $u = *://* || $u = *::* ]]; then
+        echo other
+    else
+        case $u in *@*) up=${u%%@*}; case $up in *:*) echo userinfo; return 0 ;; esac ;; esac
+        if [[ $u =~ ^([A-Za-z0-9._-]+@)?$hostc:$pathc$ ]]; then echo ssh
+        elif [[ $u != *:* ]]; then echo local
+        else echo other; fi
+    fi
+}
+
+# The hosting remote a clone names (C-BOOT "First install"). <top> is the directory holding
+# bin/ai. Returns 1, printing nothing, when <top> is not a plain clone: .git a directory (not a
+# gitdir: file), .git/config a regular file, neither of them, resolved, a place a sandbox can
+# write, no remote.origin.url. Else prints "<kind> <url>" (the URL only for https and ssh, so a
+# refused one is never printed). No git process runs in the clone: the file is read with
+# 'git config --file' from /, which discovers no repository and follows no include.
+ai_sandbox_clone_origin() {   # <top>
+    local top=$1 cfg url kind
+    [ -d "$top/.git" ] && [ ! -L "$top/.git" ] && [ -f "$top/.git/config" ] || return 1
+    ai_sandbox_writable_path "$top/.git" && return 1
+    cfg=$(readlink -f -- "$top/.git/config") || return 1
+    [ -f "$cfg" ] && ! ai_sandbox_writable_path "$cfg" || return 1
+    url=$(ai_sandbox_host_git - config --file "$cfg" --no-includes --get remote.origin.url 2>/dev/null) || return 1
+    [ -n "$url" ] || return 1
+    kind=$(ai_sandbox_origin_url_kind "$url")
+    case $kind in https|ssh) printf '%s %s\n' "$kind" "$url" ;; *) printf '%s\n' "$kind" ;; esac
+}
+
 # Whether <sandbox dir>'s compose file mounts the installed revision's tools, as
 # create-ai-sandbox.sh writes it: C-INSTALL's `current`, not a path of any one tree.
 ai_sandbox_mounts_install_root() {   # <sandbox dir>
