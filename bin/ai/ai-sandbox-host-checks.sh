@@ -84,7 +84,7 @@ ai_sandbox_hostcheck_budget() {
 ai_sandbox_hostcheck_settings() {
     local settings="$HOME/.claude/settings.json" out kind rest
     if [ ! -f "$settings" ]; then
-        ai_sandbox_hc_finding "$settings does not exist (no statusLine, no SessionStart lead-rules-hook)" "ai-sandbox-install"
+        ai_sandbox_hc_finding "$settings does not exist (no statusLine, no SessionStart lead-rules-hook, no Stop or UserPromptSubmit idle-handover)" "ai-sandbox-install"
     else
         # The predicate is the writer's (ai_sandbox_claude_settings_rule_py): a shape it keeps is fixed by hand.
         if ! command -v python3 >/dev/null 2>&1; then out="unchecked"   # check 2 reports the missing python3
@@ -95,17 +95,20 @@ try:
     data = settings_load(path)
 except (ValueError, OSError) as e:
     print('invalid\t%s' % e); sys.exit(0)
-status, hook = settings_state(data)
+status, states = settings_state(data)
 if status == 'missing': print('missing\tstatusLine')
 elif status == 'other': print('otherstatus')
-if hook == 'missing': print('missing\tSessionStart lead-rules-hook')
-elif hook != 'present': print('badshape\t' + hook)" "$settings" 2>/dev/null); then :
+shown = set()
+for event, state in states.items():
+    if state == 'missing': print('missing\t%s %s' % (event, HOOKS[event][0]))
+    elif state != 'present' and (state == 'bad-list' or state not in shown):   # bad-hooks is one finding, not three
+        shown.add(state); print('badshape\t%s (%s)' % (state, event))" "$settings" 2>/dev/null); then :
         else out="crashed"; fi
         while IFS=$'\t' read -r kind rest; do
             case $kind in
                 invalid) ai_sandbox_hc_finding "$settings is not valid JSON ($rest); the installer leaves it untouched" "fix $settings by hand, then ai-sandbox-install" ;;
                 missing) ai_sandbox_hc_finding "$settings has no $rest entry" "ai-sandbox-install" ;;
-                badshape) ai_sandbox_hc_finding "$settings has a $rest shape the installer keeps (it adds no SessionStart entry to it)" "fix $settings by hand, then ai-sandbox-install" ;;
+                badshape) ai_sandbox_hc_finding "$settings has a $rest shape the installer keeps (it adds no hook entry to it)" "fix $settings by hand, then ai-sandbox-install" ;;
                 crashed) ai_sandbox_hc_finding "the settings check could not read $settings (the program failed)" "fix $settings by hand, then ai-sandbox-install" ;;
                 unchecked) ai_sandbox_hc_info "$settings could not be checked (see check 2 for python3)" ;;
                 otherstatus) ai_sandbox_hc_info "$settings has a statusLine of your own; the installer keeps it" ;;
@@ -129,6 +132,13 @@ ai_sandbox_hostcheck_hostfiles() {
         "$hook" </dev/null >/dev/null 2>&1 || ai_sandbox_hc_finding "the SessionStart hook program $hook does not exit 0" "ai-sandbox-install"
     else
         ai_sandbox_hc_finding "the SessionStart hook program $hook is not there or not executable" "ai-sandbox-install"
+    fi
+    hook="$AI_SANDBOX_ROOT/bin/idle-handover"
+    if [ -x "$hook" ]; then
+        # empty stdin: the program must end 0 and silent (a hook never blocks the lead), whatever the subcommand
+        "$hook" stop </dev/null >/dev/null 2>&1 || ai_sandbox_hc_finding "the Stop and UserPromptSubmit hook program $hook does not exit 0" "ai-sandbox-install"
+    else
+        ai_sandbox_hc_finding "the Stop and UserPromptSubmit hook program $hook is not there or not executable" "ai-sandbox-install"
     fi
 }
 
