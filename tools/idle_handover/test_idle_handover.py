@@ -232,6 +232,7 @@ class StopTests(Env):
         self.assertIn("process note", ih.HANDOVER_WAKE)
         self.assertIn("no remarks", ih.HANDOVER_WAKE)
         self.assertIn("concrete event", ih.HANDOVER_WAKE)
+        self.assertIn("already wrote the handover", ih.HANDOVER_WAKE)
         self.assertLess(
             ih.HANDOVER_WAKE.index("process note"),
             ih.HANDOVER_WAKE.index("2. Then write"),

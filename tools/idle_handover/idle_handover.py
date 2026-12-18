@@ -62,6 +62,7 @@ HANDOVER_WAKE = """\
 The user has been silent for the idle period and your context is at or above the handover threshold. Your cache is warm now; a cold resume later costs about twice as much. Do this now, before anything else:
 1. Assess whether anything in the process could be improved. Write a short process note in its own section at the top of the handover. Each point names a concrete event of this session (what happened, where). If there is no such event, write one sentence saying there are no remarks. Do not run a process report or write proposals; the human decides whether to turn the note into proposals.
 2. Then write and check the handover as the skill handover states.
+If you already wrote the handover after the user's last message (for example when the last agent reported) and nothing changed since, say so in one line instead of writing it again.
 Do not start other work.
 """
 
