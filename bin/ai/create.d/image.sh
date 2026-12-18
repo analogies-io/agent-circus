@@ -3,7 +3,7 @@
 # stage functions in order and they set the script's globals.
 
 # Pinned upstream versions. Bump deliberately; do not float.
-readonly ANTIGRAVITY_CLI_VERSION='1.4.0-5281842794987520'
+readonly ANTIGRAVITY_CLI_VERSION='1.6.0-6289397793030144'
 readonly ANTIGRAVITY_HUB_VERSION='2.24.0-5780333019398144'
 readonly ANTIGRAVITY_IDE_VERSION='2.5.5-4923483625488384'
 readonly COMBY_VERSION='1.8.1'
