@@ -138,17 +138,25 @@ unset _arg
 log "Dockerfile and helper scripts written to $BUILD_DIR"
 }
 
+# What the image build depends on, hashed once here: image_build and the generation record read it.
+image_build_hash() {
+    ai_sandbox_build_hash "$BUILD_DIR" "$HOST_UID" "$HOST_GID" "$HOST_USER" "$CONTAINER_HOME" "$IMAGE_VARIANT"
+}
+
+# 0 when the sandbox's image exists in docker and was stamped with this revision's build hash.
+image_is_current() {
+    docker image inspect "$IMAGE_NAME" >/dev/null 2>&1 \
+        && [ -f "$IMAGE_STAMP" ] && [ "$(cat "$IMAGE_STAMP")" = "$(image_build_hash)" ]
+}
+
 image_build() {
 step "Image"
-BUILD_HASH=$(ai_sandbox_build_hash "$BUILD_DIR" \
-             "$HOST_UID" "$HOST_GID" "$HOST_USER" "$CONTAINER_HOME" "$IMAGE_VARIANT")
+BUILD_HASH=$(image_build_hash)
 
 need_build="no"
 if [ "$FORCE_REBUILD" = "yes" ]; then
     need_build="yes"
-elif ! docker image inspect "$IMAGE_NAME" >/dev/null 2>&1; then
-    need_build="yes"
-elif [ ! -f "$IMAGE_STAMP" ] || [ "$(cat "$IMAGE_STAMP")" != "$BUILD_HASH" ]; then
+elif ! image_is_current; then
     need_build="yes"
 fi
 

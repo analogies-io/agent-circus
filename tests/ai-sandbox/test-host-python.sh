@@ -31,7 +31,7 @@ for f, n in sorted(rows):
 ' "$dir"
 }
 
-tmp=$(mktemp -d); trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d); trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"; _home_guard_check || exit 1' EXIT
 
 # --- the tree: no host Python without -I
 assert_eq "no host Python call without -I in bin/ai" "$(reports "$REPO_ROOT/bin/ai" | command grep -c .)" 0

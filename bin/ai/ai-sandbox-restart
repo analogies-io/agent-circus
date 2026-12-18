@@ -5,8 +5,14 @@ ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
 ai_sandbox_require_ctx || exit 1
 # No knowledge sync here: create-ai-sandbox.sh and an explicit
 # 'ai-knowledge sync' are the only places that run it.
+# D5/D2, C-RECREATE: hold the per-sandbox lock from before the checks until 'up' has returned,
+# all the way across 'down' -- a release in between would let a concurrent start reset the
+# upper while this restart is still working on the same container; it is taken also without
+# build caches, so the bulk re-creation and this restart never work on one sandbox together.
+ai_sandbox_lock_sandbox "$AI_SANDBOX_DIR" || exit 1
 # Before 'down' and before the display: a refused restart must leave the sandbox
-# running, not stopped, and no display process behind.
+# running, not stopped, and no display process behind (this script only checks and
+# never repairs, I9).
 ai_sandbox_require_current "$AI_SANDBOX_DIR" || exit 1
 ai_sandbox_memory_budget_gb >/dev/null || exit 1
 ai_sandbox_check_capacity "$AI_SANDBOX_NAME" "$(ai_sandbox_memory_gb "$AI_SANDBOX_DIR")" || exit 1
@@ -14,15 +20,6 @@ ai_sandbox_require_image "$AI_SANDBOX_DIR" || exit 1
 CACHES_ENABLED=0
 ai_sandbox_caches_enabled "$AI_SANDBOX_DIR" && CACHES_ENABLED=1
 if [ "$CACHES_ENABLED" -eq 1 ]; then
-    # D5/D2: hold the lock from before the check until 'up' has returned, all
-    # the way across 'down' -- a release in between would let a concurrent
-    # start reset the upper while this restart is still working on the same
-    # container. Checked first, like 'require_current' above: a refused
-    # restart must leave the sandbox running, not stopped (this script only
-    # checks and never repairs, I9).
-    mkdir -p "$AI_SANDBOX_DIR/build-caches"
-    exec {CACHES_LOCK_FD}>"$AI_SANDBOX_DIR/build-caches/.lock"
-    flock "$CACHES_LOCK_FD"
     ai_sandbox_caches_check "$AI_SANDBOX_DIR" "$AI_SANDBOX_NAME" || exit 1
 fi
 # After every refusal, before 'down'. start-display.sh can launch long-lived
@@ -30,11 +27,7 @@ fi
 # closed for it, or they would inherit it and keep the flock held long after
 # this script closes its own copy, hanging every later start.
 if [ -x "$AI_SANDBOX_DIR/start-display.sh" ]; then
-    if [ "$CACHES_ENABLED" -eq 1 ]; then
-        "$AI_SANDBOX_DIR/start-display.sh" {CACHES_LOCK_FD}>&- || exit 1
-    else
-        "$AI_SANDBOX_DIR/start-display.sh" || exit 1
-    fi
+    "$AI_SANDBOX_DIR/start-display.sh" {CACHES_LOCK_FD}>&- || exit 1
 fi
 ai_sandbox_compose down
 # D4: reset upper/work, still under the same lock, before 'up' recreates it.
@@ -42,7 +35,5 @@ if [ "$CACHES_ENABLED" -eq 1 ]; then
     ai_sandbox_caches_reset "$AI_SANDBOX_DIR"
 fi
 ai_sandbox_compose up -d
-if [ "$CACHES_ENABLED" -eq 1 ]; then
-    exec {CACHES_LOCK_FD}>&-
-fi
+ai_sandbox_unlock_sandbox
 ai_sandbox_say_host_logins "$AI_SANDBOX_DIR"

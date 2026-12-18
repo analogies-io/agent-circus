@@ -146,14 +146,20 @@ JSON
         # The container name comes from the compose file's own
         # 'container_name:' line, so down/stop/rm and up/start track the same
         # name 'docker container inspect' is later asked about.
-        file="" sub="" prev=""
+        file="" sub="" prev="" envf=""
         for a in "$@"; do
             [ "$prev" = "-f" ] && file="$a"
+            [ "$prev" = "--env-file" ] && envf="$a"
             case "$a" in
                 down|stop|rm|up|start) [ -n "$sub" ] || sub="$a" ;;
             esac
             prev="$a"
         done
+        # What the env_file holds when 'up' runs (compose folds it into the config hash), kept
+        # beside the log so the log's own order stays as it was.
+        if [ "$sub" = up ] && [ -n "$envf" ]; then
+            cp "$envf" "${DOCKER_STUB_LOG:-/dev/null}.up-env" 2>/dev/null || true
+        fi
         name=""
         if [ -n "$file" ] && [ -f "$file" ]; then
             name=$(sed -n 's/^[[:space:]]*container_name:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}.*/\1/p' "$file" | head -1)
@@ -213,6 +219,19 @@ JSON
         exec env -i HOME="$HOME" PATH="$PATH" SANDBOX_STATUS_DIR="$d/status" SANDBOX_KNOWLEDGE_ORIGIN="$d/knowledge-origin.git" \
             SANDBOX_KNOWLEDGE_CLONE="$d/knowledge" bash "$(dirname "$(readlink -f "$0")")/../../../bin/ai/image/sandbox-knowledge-sync"
         ;;
-    build|rename|rm|rmi|images|inspect) exit 0 ;;
+    # DOCKER_STUB_BUILD_FAIL: an image build fails (a create that gets as far as the image step fails there).
+    build)
+        # DOCKER_STUB_LOCK_PROBE: record, for every per-sandbox lock, whether another process holds it and how many
+        # descriptors on a .lock file this build process inherited (a bulk run's child must have none).
+        if [ -n "${DOCKER_STUB_LOCK_PROBE:-}" ]; then
+            for l in "${AI_SANDBOX_ROOT:-$HOME/.ai-sandbox}"/*-agent/build-caches/.lock; do
+                [ -e "$l" ] || continue
+                if ( exec 9<"$l"; flock -n 9 ); then st=free; else st=held; fi
+                printf '%s %s inherited-fds=%s\n' "$(basename "$(dirname "$(dirname "$l")")")" "$st" \
+                    "$(ls -l /proc/self/fd 2>/dev/null | grep -c '\.lock$')" >> "${DOCKER_STUB_LOG:-/dev/null}.lockprobe"
+            done
+        fi
+        [ -z "${DOCKER_STUB_BUILD_FAIL:-}" ] || { echo "stub: the build fails" >&2; exit 1; }; exit 0 ;;
+    rename|rm|rmi|images|inspect) exit 0 ;;
 esac
 exit 0

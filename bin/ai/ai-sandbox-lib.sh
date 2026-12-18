@@ -15,16 +15,23 @@ AI_SANDBOX_SCHEMA_VERSION=2
 # Claude Code statusLine setting names context-statusline there, and every sandbox's compose
 # file mounts installed/current/tools; change them only with ai-sandbox-install.
 AI_SANDBOX_INSTALLED="$AI_SANDBOX_ROOT/installed"   # C-INSTALL's root, defined once
+AI_SANDBOX_BIN_TARGET="installed/current/bin/ai"    # what $AI_SANDBOX_ROOT/bin links to; the installer sets it, the doctor checks it
 # Host-wide settings, shell-style KEY=VALUE lines. AI_SANDBOX_MEMORY_BUDGET_GB, the RAM
-# in GB that all running sandboxes together may use, is written by the user by hand (the
-# file's only reader outside this repository is the user) and has no default.
+# in GB that all running sandboxes together may use, is asked for and written by ai-sandbox-install
+# (the user may edit the file; its only reader outside this repository is the user) and has no default.
 AI_SANDBOX_CONFIG="$AI_SANDBOX_ROOT/config"     # defined once, in the lib
 
 # The shared knowledge repository (see ai-knowledge). Configured when the config
 # file exists; every knowledge feature is inert otherwise.
 AI_KNOWLEDGE_ROOT="$AI_SANDBOX_ROOT/knowledge"
 AI_KNOWLEDGE_CONFIG="$AI_KNOWLEDGE_ROOT/config"
+AI_KNOWLEDGE_MAIN="$AI_KNOWLEDGE_ROOT/main"   # the host-owned checkout; ai-knowledge works in it, the doctor reads it
 AI_KNOWLEDGE_RENDER="$AI_SANDBOX_ROOT/shared/knowledge"
+# reads-outside: agy (the host's Antigravity) reads the skill copies ai-knowledge places; the next render reads the
+# record of the names it placed (one per line, a plain host file anyone may edit). ai-knowledge writes it, the
+# doctor reads it; the name pattern is the one a recorded name must match before it is acted on.
+AI_KNOWLEDGE_AGY_PLACED="$AI_KNOWLEDGE_ROOT/agy-config-skills.placed"
+AI_KNOWLEDGE_AGY_SKILL_NAME_RE='^[a-z0-9][a-z0-9-]{0,63}$'
 # C-STATUS: where a sandbox sees <sandbox dir>/status, read-only. Defined once here;
 # the compose file binds it and passes it on as SANDBOX_STATUS_DIR.
 AI_SANDBOX_STATUS_MOUNT=/run/ai-sandbox/status
@@ -33,6 +40,17 @@ AI_SANDBOX_STATUS_MOUNT=/run/ai-sandbox/status
 # here; create binds it, ai-knowledge refreshes it.
 AI_SANDBOX_ORIGIN_MOUNT=/run/ai-sandbox/knowledge-origin.git
 ai_knowledge_configured() { [ -f "$AI_KNOWLEDGE_CONFIG" ]; }
+# One KEY=VALUE line of the knowledge config (ai-knowledge's load_config and the doctor read it here).
+ai_knowledge_read_config() { sed -n "s/^$1=//p" "$AI_KNOWLEDGE_CONFIG" | head -1; }
+# The integrator record: one marker line in README.md on origin/main, as last fetched (local clone, no
+# network). ai-knowledge's record_integrator writes it (the marker, the identity "<host>:<integrator dir>");
+# the doctor's check 5 reads it. Read and parse here, so a change of the format meets one place.
+ai_knowledge_origin_readme() { ai_sandbox_host_git "$1" show refs/remotes/origin/main:README.md 2>/dev/null || true; }   # <knowledge main clone>
+ai_knowledge_integrator_marker() { printf '<!-- ai-knowledge integrator: %s -->\n' "$1"; }   # <identity>
+ai_knowledge_recorded_integrator() {   # README text on stdin; prints the identity, nothing when none
+    sed -n 's/^<!-- ai-knowledge integrator: \(.*\) -->$/\1/p' | head -1
+}
+ai_knowledge_integrator_identity() { printf '%s:%s' "$(hostname)" "$1"; }   # <integrator dir>
 
 # Lowercase, replace every non-alphanumeric with '-', collapse runs, trim both
 # ends. Trimming the trailing end matters: 'foo.' would otherwise yield 'foo-',
@@ -178,10 +196,15 @@ ai_sandbox_knowledge_state() {
 
 # The one repair, told with the project dir: the stamped one, else the path
 # file of a sandbox from before stamps.
-ai_sandbox_recreate_command() {   # <sandbox dir>
+ai_sandbox_project_dir() {   # <sandbox dir>
     local project
     project=$(ai_sandbox_env_value "$1" SANDBOX_PROJECT_DIR)
     if [ -z "$project" ] && [ -f "$1/project-path" ]; then project=$(head -1 "$1/project-path"); fi
+    printf '%s\n' "$project"
+}
+ai_sandbox_recreate_command() {   # <sandbox dir>
+    local project
+    project=$(ai_sandbox_project_dir "$1")
     echo "create-ai-sandbox.sh ${project:-<project dir>}"
 }
 
@@ -232,6 +255,55 @@ ai_sandbox_require_image() {   # <sandbox dir>
         echo "    $(ai_sandbox_recreate_command "$1")"
     } >&2
     return 1
+}
+
+# C-RECREATE: a sandbox is outdated when the generation hash stored in its .env differs from the
+# hash of the installed revision's create files. The files are the ones bin/ai/MANIFEST lists under
+# the kind `generation` (create, the lib, create.d/, the image files), so the list lives there only.
+# Hashed by content, like ai_sandbox_build_hash; a host-only file outside the kind marks no sandbox.
+AI_SANDBOX_GENERATION_KEY=SANDBOX_GENERATION
+ai_sandbox_generation_files() {   # [<revision root>]: the listed files, one per line, relative to the root, sorted
+    local root=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)} k p
+    [ -f "$root/bin/ai/MANIFEST" ] || return 1
+    while read -r k p; do
+        [ "$k" = generation ] || continue
+        case $p in
+            */) ( cd "$root" && find "${p%/}" -type f ) ;;
+            *)  printf '%s\n' "$p" ;;
+        esac
+    done < "$root/bin/ai/MANIFEST" | LC_ALL=C sort -u
+}
+ai_sandbox_generation_hash() {   # [<revision root>]: prints the hash; 1 when the root lists no files
+    local root=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)} f files
+    files=$(ai_sandbox_generation_files "$root") && [ -n "$files" ] || return 1
+    {
+        while IFS= read -r f; do
+            printf '%s\0%s\0' "$f" "$(sha256sum < "$root/$f" | cut -d' ' -f1)"
+        done <<<"$files"
+    } | sha256sum | cut -d' ' -f1
+}
+# Prints "outdated: ..." when the key is absent or differs from the installed revision's hash, else
+# nothing. Nothing too when the installed revision cannot be hashed: nothing is known to be wrong.
+ai_sandbox_outdated_reason() {   # <sandbox dir>
+    local want have
+    want=$(ai_sandbox_generation_hash "$AI_SANDBOX_INSTALLED/current" 2>/dev/null) || return 0
+    have=$(ai_sandbox_env_value "$1" "$AI_SANDBOX_GENERATION_KEY")
+    [ "$have" != "$want" ] || return 0
+    if [ -z "$have" ]; then
+        echo "outdated: it records no generation, so it was not made by the installed revision's create"
+    else
+        echo "outdated: it was made by another revision's create than the installed one"
+    fi
+}
+# The bulk re-creation's command as the host names it to the user (C-RECREATE); one definition for the doctor,
+# the install's finish and create's own messages.
+AI_SANDBOX_BULK_COMMAND="create-ai-sandbox.sh --outdated"
+# What makes a sandbox worth re-creating, said once: stale (today's reasons) takes precedence over outdated.
+ai_sandbox_recreate_reason() {   # <sandbox dir>
+    local why
+    why=$(ai_sandbox_stale_reason "$1")
+    [ -n "$why" ] || why=$(ai_sandbox_outdated_reason "$1")
+    printf '%s' "$why"
 }
 
 # A running sandbox is entered whatever its stamp; this is what the host says
@@ -870,6 +942,122 @@ ai_sandbox_refuse_writable_self() {   # <own path>
     return 3
 }
 
+# Whether <rev dir> counts as an installed revision (C-BOOT "Repair"): it holds the two anchors
+# the commands need, the installer and tools/ (create refuses without current/tools). The one
+# test, read by the installer before any reuse of a rev/<commit> and by the doctor's check 1.
+ai_sandbox_rev_installed() {   # <installed/rev/<commit> directory>
+    [ -f "$1/bin/ai/ai-sandbox-install" ] && [ -d "$1/tools" ]
+}
+
+# A link replaced by a rename, so it always names something whole.
+ai_sandbox_switch_link() {   # <target> <link>
+    rm -f -- "$2.new"
+    ln -s -- "$1" "$2.new"
+    mv -T -- "$2.new" "$2"
+}
+
+# C-BOOT "Finish": $AI_SANDBOX_ROOT/bin is a link to AI_SANDBOX_BIN_TARGET. Something else there is moved
+# aside, never deleted. Run by the install's finish (and the legacy steps), so every run re-asserts it.
+ai_sandbox_assert_bin_link() {
+    local bin="$AI_SANDBOX_ROOT/bin" aside
+    if [ -L "$bin" ]; then
+        [ "$(readlink "$bin")" = "$AI_SANDBOX_BIN_TARGET" ] || ai_sandbox_switch_link "$AI_SANDBOX_BIN_TARGET" "$bin"
+    else
+        if [ -e "$bin" ]; then
+            aside="$AI_SANDBOX_ROOT/bin.pre-install"
+            [ ! -e "$aside" ] && [ ! -L "$aside" ] || aside="$aside.$(date +%Y%m%d%H%M%S)"
+            mv -- "$bin" "$aside"
+            echo "Moved the old $bin to $aside (nothing in it is deleted)."
+        fi
+        ai_sandbox_switch_link "$AI_SANDBOX_BIN_TARGET" "$bin"
+    fi
+}
+
+# C-BOOT "Finish": MemTotal in kB, from AI_SANDBOX_MEMINFO (a test's file) or /proc/meminfo; 0 when unreadable.
+ai_sandbox_meminfo_kb() {
+    local kb
+    kb=$(sed -n 's/^MemTotal:[[:space:]]*\([0-9][0-9]*\) kB.*/\1/p' "${AI_SANDBOX_MEMINFO:-/proc/meminfo}" 2>/dev/null | head -1)
+    printf '%s\n' "${kb:-0}"
+}
+# The budget the finish suggests, in whole GB: MemTotal in GiB divided by 2, rounded down, at least 2
+# (the default size of one sandbox).
+ai_sandbox_budget_suggestion_gb() {
+    local gb
+    gb=$(( $(ai_sandbox_meminfo_kb) / 1048576 / 2 ))
+    [ "$gb" -ge 2 ] || gb=2
+    printf '%s\n' "$gb"
+}
+
+# Writes AI_SANDBOX_MEMORY_BUDGET_GB=<gb> to the config, replacing every earlier line of that key and keeping
+# the user's other lines (atomic, like the bashrc block). <gb> has passed ai_sandbox_whole_gb.
+ai_sandbox_config_set_budget() {   # <gb>
+    local prog
+    mkdir -p -- "$(dirname -- "$AI_SANDBOX_CONFIG")" || return 1
+    prog=$(cat <<'PYEOF'
+import os, sys
+path, gb = sys.argv[1], sys.argv[2]
+key = "AI_SANDBOX_MEMORY_BUDGET_GB="
+try:
+    lines = open(path, encoding="utf-8", errors="surrogateescape").read().splitlines()
+except FileNotFoundError:
+    lines = []
+lines = [l for l in lines if not l.startswith(key)]
+atomic_write(path, "".join(l + "\n" for l in lines) + key + gb + "\n")
+PYEOF
+)
+    python3 -I -c "$(ai_sandbox_atomic_write_rule_py)
+$prog" "$AI_SANDBOX_CONFIG" "$1"
+}
+
+# C-BOOT "First install": which kind of hosting remote a URL is. Prints one of
+#   https     an https:// URL with no user part
+#   ssh       ssh://[user@]host[:port]/path or scp-like [user@]host:path, no ':' in the user part
+#   userinfo  a user part of an https URL, or a ':' in an ssh user part (a password may follow)
+#   local     a path or file:// (fetched only through the confined git, I3a)
+#   other     anything else (git://, ext::, a space or control character, a leading '-')
+# Only https and ssh are taken, by strict character classes: the URL reaches the host's git.
+ai_sandbox_origin_url_kind() {   # <url>
+    local u=$1 a up
+    local hostc='[A-Za-z0-9][A-Za-z0-9.-]*' pathc='[A-Za-z0-9._~%+/@-]+'
+    case $u in ''|*[[:space:]]*|*[[:cntrl:]]*|-*) echo other; return 0 ;; esac
+    if [[ $u = https://* ]]; then
+        a=${u#https://}; a=${a%%/*}
+        case $a in *@*) echo userinfo; return 0 ;; esac
+        [[ $u =~ ^https://$hostc(:[0-9]+)?/$pathc$ ]] && echo https || echo other
+    elif [[ $u = ssh://* ]]; then
+        a=${u#ssh://}; a=${a%%/*}
+        case $a in *@*) up=${a%@*}; case $up in *:*) echo userinfo; return 0 ;; esac ;; esac
+        [[ $u =~ ^ssh://([A-Za-z0-9][A-Za-z0-9._-]*@)?$hostc(:[0-9]+)?/$pathc$ ]] && echo ssh || echo other
+    elif [[ $u = file://* || $u = /* || $u = ./* || $u = ../* || $u = '~'* ]]; then
+        echo local
+    elif [[ $u = *://* || $u = *::* ]]; then
+        echo other
+    else
+        case $u in *@*) up=${u%%@*}; case $up in *:*) echo userinfo; return 0 ;; esac ;; esac
+        if [[ $u =~ ^([A-Za-z0-9][A-Za-z0-9._-]*@)?$hostc:$pathc$ ]]; then echo ssh
+        elif [[ $u != *:* ]]; then echo local
+        else echo other; fi
+    fi
+}
+
+# The hosting remote a clone names (C-BOOT "First install"). <top> is the directory holding
+# bin/ai. Returns 1, printing nothing, when <top> is not a plain clone: .git a directory (not a
+# gitdir: file), .git/config a regular file, neither of them, resolved, a place a sandbox can
+# write, no remote.origin.url. Else prints "<kind> <url>" (the URL only for https and ssh, so a
+# refused one is never printed). No git process runs in the clone: the file is read with
+# 'git config --file' from /, which discovers no repository and follows no include.
+ai_sandbox_clone_origin() {   # <top>
+    local top=$1 cfg url kind
+    [ -d "$top/.git" ] && [ ! -L "$top/.git" ] && [ -f "$top/.git/config" ] || return 1
+    ai_sandbox_writable_path "$top/.git" && return 1
+    cfg=$(readlink -f -- "$top/.git/config") || return 1
+    [ -f "$cfg" ] && ! ai_sandbox_writable_path "$cfg" || return 1
+    url=$(ai_sandbox_host_git - config --file "$cfg" --no-includes --get remote.origin.url 2>/dev/null) || return 1
+    [ -n "$url" ] || return 1
+    kind=$(ai_sandbox_origin_url_kind "$url")
+    case $kind in https|ssh) printf '%s %s\n' "$kind" "$url" ;; *) printf '%s\n' "$kind" ;; esac
+}
+
 # Whether <sandbox dir>'s compose file mounts the installed revision's tools, as
 # create-ai-sandbox.sh writes it: C-INSTALL's `current`, not a path of any one tree.
 ai_sandbox_mounts_install_root() {   # <sandbox dir>
@@ -884,17 +1072,44 @@ AI_SANDBOX_BASHRC_BEGIN='# >>> dev-tools ai-sandbox helpers >>>'
 AI_SANDBOX_BASHRC_END='# <<< dev-tools ai-sandbox helpers <<<'
 # Whether the writer below can read and rewrite <bashrc file>, or create it.
 ai_sandbox_bashrc_usable() {   # <bashrc file>
-    if [ -e "$1" ]; then [ -r "$1" ] && [ -w "$1" ]; else [ -w "$(dirname -- "$1")" ]; fi
+    # the writer replaces the file by a rename in the directory of the resolved file, so that must be writable too
+    if [ -e "$1" ]; then [ -r "$1" ] && [ -w "$1" ] && [ -w "$(dirname -- "$(readlink -f -- "$1")")" ]
+    else [ -w "$(dirname -- "$1")" ]; fi
 }
+# A file the user owns is replaced, never truncated in place (C-BOOT "Failure, interruption, retry"): the
+# text goes to a temporary file beside the resolved file (a link stays a link), takes its mode and is
+# renamed over it, so an interrupt leaves the old file or the new one. Python source, defined once, loaded
+# by every program that rewrites a user's file (the bashrc block, the config line).
+ai_sandbox_atomic_write_rule_py() {
+    cat <<'PY'
+import os, shutil, tempfile
+def atomic_write(path, text):
+    real = os.path.realpath(path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(real), prefix="." + os.path.basename(real) + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(text)
+        if os.path.exists(real):
+            shutil.copymode(real, tmp)
+        else:
+            mask = os.umask(0); os.umask(mask)
+            os.chmod(tmp, 0o666 & ~mask)
+        os.replace(tmp, real)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+PY
+}
+
 ai_sandbox_write_bashrc_block() {   # <bashrc file>
-    local helpers='# Helpers for dev-tools/bin/ai/create-ai-sandbox.sh live in ~/.ai-sandbox/bin.
+    local prog helpers='# Helpers for dev-tools/bin/ai/create-ai-sandbox.sh live in ~/.ai-sandbox/bin.
 case ":$PATH:" in
     *":$HOME/.ai-sandbox/bin:"*) ;;
     *) PATH="$HOME/.ai-sandbox/bin:$PATH" ;;
 esac'
     touch -- "$1"
-    SB_BEGIN="$AI_SANDBOX_BASHRC_BEGIN" SB_END="$AI_SANDBOX_BASHRC_END" SB_HELPERS="$helpers" \
-    python3 -I - "$1" <<'PYEOF'
+    prog=$(cat <<'PYEOF'
 import os, re, sys
 path  = sys.argv[1]
 begin = os.environ["SB_BEGIN"]
@@ -912,8 +1127,46 @@ content = re.sub(r"\n*" + re.escape(begin) + r".*?" + re.escape(end) + r"\n*",
 content = re.sub(r"\n*# Antigravity Sandbox Helper\n.*?\nfunction ai-sandbox-stop\(\)\s*\{.*?\n\}\n",
                  "\n", content, flags=re.DOTALL)
 content = content.rstrip("\n")
-open(path, "w", encoding="utf-8", errors="surrogateescape").write(content + "\n\n" + block + "\n")
+atomic_write(path, content + "\n\n" + block + "\n")
 PYEOF
+)
+    SB_BEGIN="$AI_SANDBOX_BASHRC_BEGIN" SB_END="$AI_SANDBOX_BASHRC_END" SB_HELPERS="$helpers" \
+    python3 -I -c "$(ai_sandbox_atomic_write_rule_py)
+$prog" "$1"
+}
+
+# The Claude Code settings rule, Python source defined once (as ai_sandbox_display_rule_py is): the two
+# entries, how a file is read and what its state is. The writer below acts on it and the doctor's check 4
+# reports from it, so what the doctor calls fixable by ai-sandbox-install is what the writer fixes.
+# settings_state(data) -> (statusLine: missing | other | ours, SessionStart hook: missing | present |
+# bad-hooks | bad-sessionstart); a "bad" shape is kept by the writer and has to be fixed by hand.
+ai_sandbox_claude_settings_rule_py() {
+    cat <<'PY'
+import json
+STATUS = {"type": "command", "command": "~/.ai-sandbox/bin/context-statusline", "refreshInterval": 10}
+HOOK_CMD = "~/.ai-sandbox/bin/lead-rules-hook"
+# the user may spell the path absolute or with $HOME; the same program, so not added twice
+HOOK_SUFFIX = "/.ai-sandbox/bin/lead-rules-hook"
+HOOK = {"hooks": [{"type": "command", "command": HOOK_CMD}]}
+def settings_load(path):
+    """The settings object of an existing file; an empty file is {}. ValueError or OSError otherwise."""
+    raw = open(path, encoding="utf-8").read()
+    data = json.loads(raw) if raw.strip() else {}
+    if not isinstance(data, dict):
+        raise ValueError("the top level is not an object")
+    return data
+def settings_state(data):
+    if "statusLine" not in data: status = "missing"
+    elif data["statusLine"] != STATUS: status = "other"
+    else: status = "ours"
+    if "hooks" in data and not isinstance(data["hooks"], dict): return status, "bad-hooks"
+    lst = data.get("hooks", {}).get("SessionStart", [])
+    if not isinstance(lst, list): return status, "bad-sessionstart"
+    present = any(isinstance(e, dict) and isinstance(e.get("hooks"), list)
+                  and any(isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"].endswith(HOOK_SUFFIX) for h in e["hooks"])
+                  for e in lst)
+    return status, "present" if present else "missing"
+PY
 }
 
 # The host's Claude Code settings: adds the statusLine entry and the SessionStart
@@ -923,25 +1176,18 @@ PYEOF
 # rename and checked by reading it back.
 # reads-outside: ~/.claude/settings.json is read by Claude Code, which runs the two commands.
 ai_sandbox_write_claude_settings() {   # <settings file>
+    local prog
     mkdir -p -- "$(dirname -- "$1")" || return 1
-    python3 -I - "$1" <<'PYEOF'
-import json, os, shutil, sys, tempfile, time
+    prog=$(cat <<'PYEOF'
+import os, shutil, sys, tempfile, time
 path = os.path.realpath(sys.argv[1])
-STATUS = {"type": "command", "command": "~/.ai-sandbox/bin/context-statusline", "refreshInterval": 10}
-HOOK_CMD = "~/.ai-sandbox/bin/lead-rules-hook"
-# the user may spell the path absolute or with $HOME; the same program, so not added twice
-HOOK_SUFFIX = "/.ai-sandbox/bin/lead-rules-hook"
-HOOK = {"hooks": [{"type": "command", "command": HOOK_CMD}]}
 say = lambda m: print("ai-sandbox-install: " + m)
 warn = lambda m: print("ai-sandbox-install: warning: " + m, file=sys.stderr)
 
 exists = os.path.exists(path)
 if exists:
     try:
-        raw = open(path, encoding="utf-8").read()
-        data = json.loads(raw) if raw.strip() else {}
-        if not isinstance(data, dict):
-            raise ValueError("the top level is not an object")
+        data = settings_load(path)
     except (ValueError, OSError) as e:
         warn("%s is not valid JSON (%s); it was left untouched and no settings entry was added" % (path, e))
         sys.exit(1)
@@ -949,28 +1195,20 @@ else:
     data = {}
 
 changes = []
-if "statusLine" not in data:
+status, hook = settings_state(data)
+if status == "missing":
     data["statusLine"] = STATUS
     changes.append("statusLine")
-elif data["statusLine"] != STATUS:
+elif status == "other":
     warn("%s already has a different statusLine; kept (to use ours: %s)" % (path, json.dumps(STATUS)))
-
-hooks = data.setdefault("hooks", {}) if "hooks" not in data or isinstance(data["hooks"], dict) else None
-if hooks is None:
+if hook == "bad-hooks":
     warn("%s: hooks is not an object; the SessionStart entry was not added" % path)
-else:
-    lst = hooks.get("SessionStart", [])
-    if not isinstance(lst, list):
-        warn("%s: hooks.SessionStart is not a list; kept, the SessionStart entry was not added" % path)
-    else:
-        present = any(isinstance(e, dict) and isinstance(e.get("hooks"), list)
-                      and any(isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"].endswith(HOOK_SUFFIX) for h in e["hooks"])
-                      for e in lst)
-        if not present:
-            hooks["SessionStart"] = lst + [HOOK]
-            changes.append("SessionStart lead-rules-hook")
-    if not hooks:
-        del data["hooks"]
+elif hook == "bad-sessionstart":
+    warn("%s: hooks.SessionStart is not a list; kept, the SessionStart entry was not added" % path)
+elif hook == "missing":
+    hooks = data.setdefault("hooks", {})
+    hooks["SessionStart"] = hooks.get("SessionStart", []) + [HOOK]
+    changes.append("SessionStart lead-rules-hook")
 
 if not changes:
     sys.exit(0)
@@ -998,6 +1236,9 @@ except Exception as e:
     sys.exit(1)
 say("%s: added %s%s" % (path, " and ".join(changes), "; the old file is " + backup if backup else ""))
 PYEOF
+)
+    python3 -I -c "$(ai_sandbox_claude_settings_rule_py)
+$prog" "$1"
 }
 
 # C-GIT, confined side: git run on a tree a sandbox can write, inside a
@@ -1099,6 +1340,42 @@ ai_sandbox_container_running() {
     [ "$(docker container inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = "true" ]
 }
 
+# The host prerequisites of create and of the doctor (C-DOCTOR check 2), defined once here.
+# Prints one line per missing or unusable item, "<what>|<the command that fixes it>", and
+# nothing when all is present; always returns 0, so the caller decides what a finding costs.
+# An apt line is named only where apt-get exists.
+ai_sandbox_prerequisite_findings() {
+    local apt=no fix
+    command -v apt-get >/dev/null 2>&1 && apt=yes
+    pkg_fix() {   # <package> <what to do without apt>
+        if [ "$apt" = yes ]; then printf 'sudo apt install %s' "$1"; else printf '%s' "$2"; fi
+    }
+    local cmd pkg
+    for cmd in git rsync python3; do
+        command -v "$cmd" >/dev/null 2>&1 && continue
+        pkg=$cmd
+        fix=$(pkg_fix "$pkg" "install $cmd with your package manager")
+        printf "'%s' is not installed|%s\n" "$cmd" "$fix"
+    done
+    if ! command -v docker >/dev/null 2>&1; then
+        printf "'docker' is not installed|install Docker Engine: https://docs.docker.com/engine/install/\n"
+        return 0
+    fi
+    if ! docker info >/dev/null 2>&1; then
+        if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+            printf "docker does not answer (is the daemon running?)|sudo systemctl start docker\n"
+        else
+            printf "docker is installed but this user cannot use it|sudo usermod -aG docker \"\$USER\" (then log in again)\n"
+        fi
+        return 0
+    fi
+    docker compose version >/dev/null 2>&1 \
+        || printf "'docker compose' (v2 plugin) is not installed|%s\n" "$(pkg_fix docker-compose-plugin "install the Docker Compose v2 plugin")"
+    docker buildx version >/dev/null 2>&1 \
+        || printf "'docker buildx' (BuildKit) is required: the image build uses cache mounts|%s\n" "$(pkg_fix docker-buildx-plugin "install the Docker Buildx plugin")"
+    return 0
+}
+
 # The one rule for every memory size: a whole number of GB, at least 1, no
 # sign, no unit, no leading zero (bash would read 010 as octal). The budget,
 # the remembered SANDBOX_MEMORY_GB and --memory all go through it.
@@ -1119,8 +1396,9 @@ ai_sandbox_memory_budget_gb() {   # prints the budget; 1 + refusal on stderr whe
             else
                 echo "No memory budget is configured for this host: AI_SANDBOX_MEMORY_BUDGET_GB is '$gb' in $AI_SANDBOX_CONFIG, not a whole number of GB."
             fi
-            echo "Write the RAM, in GB, that all running sandboxes together may use, for example:"
-            echo "    echo 'AI_SANDBOX_MEMORY_BUDGET_GB=18' >> $AI_SANDBOX_CONFIG"
+            echo "It is the RAM, in GB, that all running sandboxes together may use. Run, at a terminal:"
+            echo "    ai-sandbox-install"
+            echo "which asks for it (suggesting half of this host's RAM) and writes it to $AI_SANDBOX_CONFIG."
         } >&2
         return 1
     fi
@@ -1244,6 +1522,24 @@ ai_sandbox_caches_volume() {
 ai_sandbox_caches_opts() {
     printf 'lowerdir=%s,upperdir=%s/build-caches/%s/upper,workdir=%s/build-caches/%s/work' \
         "$3" "$1" "$2" "$1" "$2"
+}
+
+# The per-sandbox lock (C-RECREATE): every host path that starts or re-creates a sandbox's container
+# holds it from before its checks of the sandbox's files until its last write, also for a sandbox
+# without build caches. Sets CACHES_LOCK_FD, which a child that outlives the caller must not inherit
+# (close it with {CACHES_LOCK_FD}>&-). With "nowait" it returns 1 at once when the lock is held.
+ai_sandbox_lock_sandbox() {   # <sandbox dir> [nowait]
+    mkdir -p "$1/build-caches" || return 1
+    exec {CACHES_LOCK_FD}>"$1/build-caches/.lock" || return 1
+    if [ "${2:-}" = nowait ]; then
+        flock -n "$CACHES_LOCK_FD" || { ai_sandbox_unlock_sandbox; return 1; }
+    else
+        flock "$CACHES_LOCK_FD"
+    fi
+}
+ai_sandbox_unlock_sandbox() {
+    [ -z "${CACHES_LOCK_FD:-}" ] || exec {CACHES_LOCK_FD}>&-
+    unset CACHES_LOCK_FD
 }
 
 # <sandbox dir> -> 0 when this sandbox was created with the build-caches
@@ -1703,13 +1999,23 @@ ai_sandbox_seed_log_logins() {   # <sandbox dir>
     return 0
 }
 
-# Sets <key> in <sandbox dir>/.env: the whole file is rebuilt beside it and renamed over it, so a
-# failure leaves .env as it was.
-ai_sandbox_env_set() {   # <sandbox dir> <key> <value>
+# The one writer of the managed .env: <key> is dropped and, given a value, appended; the whole file is
+# rebuilt beside it and renamed over it, so a failure leaves .env as it was. Nothing when there is no
+# file and no value to write.
+ai_sandbox_env_rewrite() {   # <sandbox dir> <key> [<value>]
     local tmp="$1/.env.tmp.$$"
-    { { grep -v "^$2=" "$1/.env" 2>/dev/null || true; printf '%s=%s\n' "$2" "$3"; } > "$tmp" \
+    [ -f "$1/.env" ] || [ $# -ge 3 ] || return 0
+    { { grep -v "^$2=" "$1/.env" 2>/dev/null || true; [ $# -lt 3 ] || printf '%s=%s\n' "$2" "$3"; } > "$tmp" \
         && { chmod --reference="$1/.env" "$tmp" 2>/dev/null || true; } \
         && mv -f "$tmp" "$1/.env"; } || { rm -f "$tmp"; return 1; }
+}
+# Sets <key> in <sandbox dir>/.env.
+ai_sandbox_env_set() {   # <sandbox dir> <key> <value>
+    ai_sandbox_env_rewrite "$1" "$2" "$3"
+}
+# Removes <key> from <sandbox dir>/.env; nothing when there is no file.
+ai_sandbox_env_unset() {   # <sandbox dir> <key>
+    ai_sandbox_env_rewrite "$1" "$2"
 }
 
 # Copies the files and directories at the given sandbox paths into a host directory, entering

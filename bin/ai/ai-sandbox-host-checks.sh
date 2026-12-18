@@ -1,0 +1,253 @@
+# Host-only checks of the host's own state (C-DOCTOR), sourced by ai-sandbox-doctor and, from T07,
+# by the install's finish. Outside the MANIFEST kind 'generation' on purpose: nothing here is read by
+# create, so editing it marks no sandbox outdated (a test hashes the tree with this file changed).
+# Needs ai-sandbox-lib.sh sourced first. Changes nothing, makes no network call, asks docker only
+# 'info', 'ps', 'image inspect' and the client-side 'compose version' / 'buildx version'.
+#
+# The table: one row per check, "<number>|<name>|<function>|<what triggers it>". A check function
+# prints one line per result, tab separated: "finding<TAB><what><TAB><the one command that fixes it>",
+# "info<TAB><text>" or "ok<TAB><text>"; nothing printed is an ok. The order of the rows is the order
+# of the output. B1H adds its optional rows here, B1K completes check 5's integrator wording.
+
+AI_SANDBOX_HOST_CHECKS=(
+    "1|Install|ai_sandbox_hostcheck_install|C-INSTALL: current, the anchors, the bin link, the bashrc block"
+    "2|Prerequisites|ai_sandbox_hostcheck_prerequisites|project_prerequisites (the lib): git, docker, compose, buildx, rsync, python3"
+    "3|Memory budget|ai_sandbox_hostcheck_budget|the budget refusal: unset or invalid"
+    "4|Host files|ai_sandbox_hostcheck_hostfiles|a root-owned ~/.claude or ~/.gemini; the Claude Code settings entries"
+    "5|Shared knowledge|ai_sandbox_hostcheck_knowledge|the render, the agy placement, the integrator record"
+    "6|Sandboxes|ai_sandbox_hostcheck_sandboxes|stale, outdated and orphaned sandboxes"
+)
+
+# Output helpers: one place for the line shapes the runner parses.
+ai_sandbox_hc_finding() { printf 'finding\t%s\t%s\n' "$1" "$2"; }   # <what> <fix command>
+ai_sandbox_hc_info() { printf 'info\t%s\n' "$1"; }
+
+# The directory the toolchain writes, or its deepest existing ancestor, must be the user's and writable.
+# Prints the path that is not, nothing when it is fine.
+ai_sandbox_hc_unusable_dir() {   # <path>
+    local p=$1
+    while [ ! -e "$p" ] && [ "$p" != / ] && [ "$p" != "$HOME" ]; do p=$(dirname -- "$p"); done
+    { [ -O "$p" ] && [ -w "$p" ]; } || printf '%s\n' "$p"
+}
+
+ai_sandbox_hostcheck_install() {
+    local cur target link want=$AI_SANDBOX_BIN_TARGET bashrc="$HOME/.bashrc" origin=""
+    cur="$AI_SANDBOX_INSTALLED/current"
+    if [ ! -L "$cur" ]; then
+        ai_sandbox_hc_finding "no revision is installed ($cur does not exist)" "ai-sandbox-install"
+    else
+        target=$(readlink "$cur")
+        if [ ! -d "$AI_SANDBOX_INSTALLED/$target" ]; then
+            ai_sandbox_hc_finding "installed/current names $target, which does not exist" "ai-sandbox-install"
+        elif ! ai_sandbox_rev_installed "$AI_SANDBOX_INSTALLED/$target"; then
+            # The lib decides whether the revision is damaged (the installer reads the same test); the anchors
+            # only choose the words and the fix.
+            if [ ! -f "$AI_SANDBOX_INSTALLED/$target/bin/ai/ai-sandbox-install" ]; then
+                # The origin src.git stores is the one the installer validated; a local read, no network.
+                origin=$(ai_sandbox_host_git "$AI_SANDBOX_INSTALLED/src.git" config --get remote.origin.url 2>/dev/null || true)
+                case $(ai_sandbox_origin_url_kind "$origin") in https|ssh) ;; *) origin="<url>" ;; esac
+                ai_sandbox_hc_finding "the installed revision has no bin/ai/ai-sandbox-install, so no installer is on PATH" \
+                    "git clone $origin <a directory outside every project directory>, then <that directory>/bin/ai/ai-sandbox-install"
+            else
+                ai_sandbox_hc_finding "the installed revision has no tools directory (create refuses without it)" "ai-sandbox-install"
+            fi
+        fi
+    fi
+    link="$AI_SANDBOX_ROOT/bin"
+    if [ "$(readlink "$link" 2>/dev/null)" != "$want" ]; then
+        ai_sandbox_hc_finding "$link does not link to $want" "ai-sandbox-install"
+    fi
+    if ! grep -qF -- "$AI_SANDBOX_BASHRC_BEGIN" "$bashrc" 2>/dev/null; then
+        ai_sandbox_hc_finding "the ai-sandbox block is not in $bashrc" "ai-sandbox-install"
+    fi
+    case ":$PATH:" in
+        *":$AI_SANDBOX_ROOT/bin:"*|*":$HOME/.ai-sandbox/bin:"*) ;;
+        *) ai_sandbox_hc_info "this shell's PATH has no $AI_SANDBOX_ROOT/bin: open a new shell" ;;
+    esac
+}
+
+ai_sandbox_hostcheck_prerequisites() {
+    local what fix
+    while IFS='|' read -r what fix; do
+        [ -n "$what" ] || continue
+        ai_sandbox_hc_finding "$what" "$fix"
+    done < <(ai_sandbox_prerequisite_findings)
+}
+
+ai_sandbox_hostcheck_budget() {
+    ai_sandbox_memory_budget_gb >/dev/null 2>&1 \
+        || ai_sandbox_hc_finding "the memory budget is not set to a whole number of GB in $AI_SANDBOX_CONFIG" "ai-sandbox-install"
+}
+
+# The Claude Code settings file alone: check 4's settings part, which the install's legacy path (an installed
+# revision with no doctor) also runs.
+ai_sandbox_hostcheck_settings() {
+    local settings="$HOME/.claude/settings.json" out kind rest
+    if [ ! -f "$settings" ]; then
+        ai_sandbox_hc_finding "$settings does not exist (no statusLine, no SessionStart lead-rules-hook)" "ai-sandbox-install"
+    else
+        # The predicate is the writer's (ai_sandbox_claude_settings_rule_py): a shape it keeps is fixed by hand.
+        if ! command -v python3 >/dev/null 2>&1; then out="unchecked"   # check 2 reports the missing python3
+        elif out=$(python3 -I -c "$(ai_sandbox_claude_settings_rule_py)
+import sys
+path = sys.argv[1]
+try:
+    data = settings_load(path)
+except (ValueError, OSError) as e:
+    print('invalid\t%s' % e); sys.exit(0)
+status, hook = settings_state(data)
+if status == 'missing': print('missing\tstatusLine')
+elif status == 'other': print('otherstatus')
+if hook == 'missing': print('missing\tSessionStart lead-rules-hook')
+elif hook != 'present': print('badshape\t' + hook)" "$settings" 2>/dev/null); then :
+        else out="crashed"; fi
+        while IFS=$'\t' read -r kind rest; do
+            case $kind in
+                invalid) ai_sandbox_hc_finding "$settings is not valid JSON ($rest); the installer leaves it untouched" "fix $settings by hand, then ai-sandbox-install" ;;
+                missing) ai_sandbox_hc_finding "$settings has no $rest entry" "ai-sandbox-install" ;;
+                badshape) ai_sandbox_hc_finding "$settings has a $rest shape the installer keeps (it adds no SessionStart entry to it)" "fix $settings by hand, then ai-sandbox-install" ;;
+                crashed) ai_sandbox_hc_finding "the settings check could not read $settings (the program failed)" "fix $settings by hand, then ai-sandbox-install" ;;
+                unchecked) ai_sandbox_hc_info "$settings could not be checked (see check 2 for python3)" ;;
+                otherstatus) ai_sandbox_hc_info "$settings has a statusLine of your own; the installer keeps it" ;;
+            esac
+        done <<<"$out"
+    fi
+}
+
+ai_sandbox_hostcheck_hostfiles() {
+    local d bad hook
+    local -a dirs=("$HOME/.claude" "$HOME/.gemini")
+    ai_knowledge_configured && dirs+=("$HOME/.claude/agents" "$HOME/.gemini/config" "$HOME/.gemini/config/skills" "$HOME/.agents/skills")
+    for d in "${dirs[@]}"; do
+        bad=$(ai_sandbox_hc_unusable_dir "$d")
+        [ -z "$bad" ] || ai_sandbox_hc_finding "$bad is not yours or not writable (the toolchain writes $d)" \
+            "sudo chown -R \"\$USER\": $bad, then ai-sandbox-install"
+    done
+    ai_sandbox_hostcheck_settings
+    hook="$AI_SANDBOX_ROOT/bin/lead-rules-hook"
+    if [ -x "$hook" ]; then
+        "$hook" </dev/null >/dev/null 2>&1 || ai_sandbox_hc_finding "the SessionStart hook program $hook does not exit 0" "ai-sandbox-install"
+    else
+        ai_sandbox_hc_finding "the SessionStart hook program $hook is not there or not executable" "ai-sandbox-install"
+    fi
+}
+
+ai_sandbox_hostcheck_knowledge() {
+    local render="$AI_KNOWLEDGE_RENDER" rec=$AI_KNOWLEDGE_AGY_PLACED dest="$HOME/.gemini/config/skills"
+    local f name line existing mine integrator bad chown=""
+    local -A recorded=()
+    if ! ai_knowledge_configured; then
+        ai_sandbox_hc_info "shared knowledge is not configured (optional)"
+        return 0
+    fi
+    [ -d "$AI_KNOWLEDGE_MAIN" ] || ai_sandbox_hc_finding "the knowledge checkout $AI_KNOWLEDGE_MAIN is missing" "ai-sandbox-install"
+    [ -d "$render" ] || { ai_sandbox_hc_finding "the knowledge render $render is missing" "ai-sandbox-install"; return 0; }
+    bad=$(ai_sandbox_hc_unusable_dir "$dest")
+    [ -z "$bad" ] || chown="sudo chown -R \"\$USER\": $bad, then "
+    if [ -f "$rec" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do recorded[$line]=1; done < "$rec"
+    fi
+    for f in "$render"/skills/*/; do
+        [ -d "$f" ] || continue
+        name=$(basename "$f")
+        [[ $name =~ $AI_KNOWLEDGE_AGY_SKILL_NAME_RE ]] || continue
+        if [ ! -e "$dest/$name" ] && [ ! -L "$dest/$name" ]; then
+            ai_sandbox_hc_finding "the skill $name is rendered but not placed for agy ($dest/$name is missing)" "${chown}ai-sandbox-install"
+        elif [ -z "${recorded[$name]:-}" ]; then
+            ai_sandbox_hc_info "$dest/$name is yours (not placed by the render); left as it is"
+        elif [ -L "$dest/$name" ] || ! diff -r -q -- "$f" "$dest/$name" >/dev/null 2>&1; then
+            ai_sandbox_hc_finding "the placed skill $dest/$name differs from the render" "${chown}ai-sandbox-install"
+        fi
+    done
+    integrator=$(ai_knowledge_read_config INTEGRATOR)
+    if [ -n "$integrator" ]; then
+        if [ ! -d "$integrator" ]; then
+            ai_sandbox_hc_info "INTEGRATOR= names $integrator, which is gone; change or clear the INTEGRATOR= line in $AI_KNOWLEDGE_CONFIG"
+        fi
+        existing=$(ai_knowledge_origin_readme "$AI_KNOWLEDGE_MAIN" | ai_knowledge_recorded_integrator)
+        mine=$(ai_knowledge_integrator_identity "$integrator")
+        if [ -n "$existing" ] && [ "$existing" != "$mine" ]; then
+            ai_sandbox_hc_info "the repository's record (as last fetched) names the integrator $existing; this host's config names $mine"
+        fi
+    fi
+}
+
+ai_sandbox_hostcheck_sandboxes() {
+    local d project name state why running="" docker_ok=no n=0
+    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+        docker_ok=yes
+        running=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
+    fi
+    while IFS=$'\t' read -r -u3 d _; do
+        n=$((n + 1))
+        name=$(basename "$d")
+        project=$(ai_sandbox_project_dir "$d")
+        if [ "$docker_ok" = no ]; then state=unknown
+        elif printf '%s\n' "$running" | grep -qxF -- "$name"; then state=running; else state=stopped; fi
+        if [ -n "$project" ] && [ ! -d "$project" ]; then
+            ai_sandbox_hc_info "$name ($state): its project $project is gone (it blocks nothing)"
+            continue
+        fi
+        why=$(ai_sandbox_stale_reason "$d")
+        if [ -n "$why" ]; then
+            ai_sandbox_hc_finding "$name ($state) is $why" "$(ai_sandbox_recreate_command "$d")"
+            continue
+        fi
+        why=$(ai_sandbox_outdated_reason "$d")
+        if [ -n "$why" ]; then
+            ai_sandbox_hc_info "$name ($state) is $why; re-create all with $AI_SANDBOX_BULK_COMMAND"
+        else
+            ai_sandbox_hc_info "$name ($state): current"
+        fi
+    done 3< <(ai_sandbox_list)
+    [ "$n" -gt 0 ] || ai_sandbox_hc_info "no sandbox yet: create one with create-ai-sandbox.sh <project dir>"
+}
+
+# The rows the install's legacy path runs for an installed revision that has no finish (C-BOOT "Installing
+# an older revision"): check 1 and check 4's settings part, the three things that path writes.
+AI_SANDBOX_HOST_CHECKS_LEGACY=(
+    "1|Install|ai_sandbox_hostcheck_install|the link and the bashrc block"
+    "4|Host files (settings)|ai_sandbox_hostcheck_settings|the Claude Code settings entries"
+)
+
+# Runs the rows named in "$@" (numbers; none = all) and prints the report.
+ai_sandbox_host_checks_report() {   # [check number...]
+    local row num want status
+    local -a rows=()
+    for row in "${AI_SANDBOX_HOST_CHECKS[@]}"; do
+        IFS='|' read -r num _ <<<"$row"
+        if [ $# -gt 0 ]; then
+            want=no; for status in "$@"; do [ "$status" != "$num" ] || want=yes; done
+            [ "$want" = yes ] || continue
+        fi
+        rows+=("$row")
+    done
+    ai_sandbox_host_checks_print "${rows[@]}"
+}
+
+# Prints the report of the rows given: one line per check with its status, its findings and info lines
+# indented below it. Sets AI_SANDBOX_HOST_FINDINGS to the number of findings, so run it in the current
+# shell, not inside $(...). The text printed has been through ai_sandbox_display_clean (C-DOCTOR's display
+# rule), whoever calls it: it holds sandbox project paths and reasons read from sandbox directories.
+ai_sandbox_host_checks_print() {   # <row>...
+    local row num name fn trigger line kind what fix status out=""
+    local -a lines
+    AI_SANDBOX_HOST_FINDINGS=0
+    for row in "$@"; do
+        IFS='|' read -r num name fn trigger <<<"$row"
+        mapfile -t lines < <("$fn")
+        status=ok
+        for line in "${lines[@]}"; do
+            case $line in finding$'\t'*) status=FINDING; AI_SANDBOX_HOST_FINDINGS=$((AI_SANDBOX_HOST_FINDINGS + 1)) ;; info$'\t'*) [ "$status" = ok ] && status=info ;; esac
+        done
+        out+=$(printf '%s. %s: %s' "$num" "$name" "$status")$'\n'
+        for line in "${lines[@]}"; do
+            IFS=$'\t' read -r kind what fix <<<"$line"
+            case $kind in
+                finding) out+=$(printf '   finding: %s\n     fix: %s' "$what" "$fix")$'\n' ;;
+                info) out+=$(printf '   info: %s' "$what")$'\n' ;;
+            esac
+        done
+    done
+    printf '%s' "$out" | ai_sandbox_display_clean
+}

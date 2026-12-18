@@ -58,7 +58,7 @@ uncovered() {   # <root>
     done
 }
 
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"; _home_guard_check || exit 1' EXIT
 
 # --- the known case: one start of each form, the exempt forms, a heredoc
 mkdir -p "$tmp/known"

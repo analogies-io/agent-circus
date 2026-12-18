@@ -6,10 +6,13 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 . "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"
 
-INSTALL="$REPO_ROOT/bin/ai/ai-sandbox-install"
+# The installer runs from a copy without .git: it reads the .git/config of the tree it runs from
+# (first install), so the suite's result must not depend on the checkout it is run in.
+T=$(mktemp -d)
+mkdir -p "$T/tree/bin"; cp -a "$REPO_ROOT/bin/ai" "$T/tree/bin/ai"
+INSTALL="$T/tree/bin/ai/ai-sandbox-install"
 ROOTS=(bin/ai tools tests/ai-sandbox verify-ai-sandbox-on-host.sh)
 REAL_GIT=$(command -v git)
-T=$(mktemp -d)
 
 new_home() {   # a fresh HOME with the stub docker, the host's git identity, no prompt
     fake_home >/dev/null
@@ -25,6 +28,7 @@ mkwork() {   # <dir>
     mkdir -p "$1/bin/ai" "$1/tools/pkg" "$1/tests/ai-sandbox" "$1/docs"
     printf 'lib one\n' > "$1/bin/ai/ai-sandbox-lib.sh"
     printf '#!/bin/sh\necho one\n' > "$1/bin/ai/tool"; chmod 0755 "$1/bin/ai/tool"
+    printf '#!/bin/sh\n' > "$1/bin/ai/ai-sandbox-install"; chmod 0755 "$1/bin/ai/ai-sandbox-install"   # an anchor
     printf 'pkg\n' > "$1/tools/pkg/m.py"
     printf '#!/bin/sh\n' > "$1/tests/ai-sandbox/run-tests.sh"; chmod 0755 "$1/tests/ai-sandbox/run-tests.sh"
     printf '#!/bin/sh\n' > "$1/verify-ai-sandbox-on-host.sh"; chmod 0755 "$1/verify-ai-sandbox-on-host.sh"
@@ -208,7 +212,8 @@ rc=$(inst "$c2")
 assert_eq "a partial export of the commit is replaced: exit 0" "$rc" 0
 assert_eq "and the result is the commit's files" "$(compare_rev "$INST/src.git" "$c2" "$INST/rev/$c2")" ""
 assert_no_file "no partial directory is left" "$INST/rev/.partial-$c2"
-body=$(sed -n '/^switch_link "rev/,/^$/p;/^switch_link()/,/^}/p' "$INSTALL")
+body=$(sed -n '/^ai_sandbox_switch_link()/,/^}/p' "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh")
+assert_contains "the installer switches current through that function" "$(cat "$INSTALL")" 'ai_sandbox_switch_link "rev/$COMMIT" "$CURRENT_LINK"'
 assert_contains "the switch writes a new link beside current and renames it over" "$body" 'mv -T -- "$2.new" "$2"'
 assert_eq "no step of the export writes into an existing rev/ directory" \
     "$(grep -c 'rm_tree "\$FINAL"\|> "\$FINAL' "$INSTALL")" 0
@@ -396,7 +401,7 @@ assert_eq "current unchanged" "$(readlink "$INST/current")" "rev/$c1"
 assert_no_file "no rev/<commit>" "$INST/rev/$cdup"
 assert_no_file "no partial directory" "$INST/rev/.partial-$cdup"
 # known case for the method: the same tree without the repeat installs
-ok_ai=$(rawtree "$O2" 100644 ai-sandbox-lib.sh "$lib2" 100755 tool "$benign")
+ok_ai=$(rawtree "$O2" 100755 ai-sandbox-install "$benign" 100644 ai-sandbox-lib.sh "$lib2" 100755 tool "$benign")
 ok_bin=$(rawtree "$O2" 40000 ai "$ok_ai"); ok_root=$(rawtree "$O2" 40000 bin "$ok_bin" 40000 tools "$tools2")
 cok=$(gi commit-tree "$ok_root" -p "$c1" -m "single entry"); gi update-ref refs/heads/single "$cok"; gi update-ref -d refs/heads/dup
 rc=$(inst single)
@@ -589,7 +594,7 @@ new_home; mkdir -p "$HOME/.claude"
 printf '{"model": "opus",,}\n' > "$(SETTINGS)"
 before=$(sha256sum "$(SETTINGS)")
 rc=$(set_install)
-assert_eq "invalid JSON: the install still exits 0" "$rc" 0
+assert_eq "invalid JSON: the install is done but the finish names the file: exit 4" "$rc" 4
 assert_eq "invalid JSON: the revision is installed" "$(readlink "$AI_SANDBOX_ROOT/installed/current")" "rev/$(git -C "$S3" rev-parse HEAD)"
 assert_eq "invalid JSON: the file is untouched" "$(sha256sum "$(SETTINGS)")" "$before"
 assert_contains "invalid JSON: the error names the file and says it is not valid JSON" "$(cat "$T/err")" 'not valid JSON'
@@ -597,7 +602,7 @@ assert_eq "invalid JSON: no backup" "$(nbak)" 0
 # a top-level value that is not an object is the same case
 printf '[1]\n' > "$(SETTINGS)"; before=$(sha256sum "$(SETTINGS)")
 rc=$(set_install)
-assert_eq "top-level array: file untouched, install exit 0" "$(sha256sum "$(SETTINGS)")/$rc" "$before/0"
+assert_eq "top-level array: file untouched, finding left: exit 4" "$(sha256sum "$(SETTINGS)")/$rc" "$before/4"
 # hooks of the wrong shape: warned, file untouched for that entry
 new_home; mkdir -p "$HOME/.claude"
 printf '{"hooks": {"SessionStart": "x"}}\n' > "$(SETTINGS)"
@@ -618,8 +623,92 @@ assert_eq "symlinked settings: the target keeps its mode" "$(stat -c %a "$T/link
 new_home; mkdir -p "$HOME/.claude"; printf '{"model": "opus"}\n' > "$(SETTINGS)"
 before=$(sha256sum "$(SETTINGS)"); chmod 555 "$HOME/.claude"
 rc=$(set_install); chmod 755 "$HOME/.claude"
-assert_eq "unwritable settings dir: install exit 0, file untouched" "$(sha256sum "$(SETTINGS)")/$rc" "$before/0"
+assert_eq "unwritable settings dir: file untouched, finding left: exit 4" "$(sha256sum "$(SETTINGS)")/$rc" "$before/4"
 assert_eq "unwritable settings dir: no traceback" "$(grep -c Traceback "$T/err")" 0
+
+# ===========================================================================
+# O-ANCHOR (C-BOOT "Repair"): one lib test decides whether a rev/<commit> is installed
+# ===========================================================================
+new_home; INST="$AI_SANDBOX_ROOT/installed"
+WA="$T/wa"; mkwork "$WA"; a1=$(commit "$WA" "anchor one"); printf 'x\n' > "$WA/tools/pkg/more.py"; a2=$(commit "$WA" "anchor two")
+OA="$T/origin-a.git"; git clone -q --bare "$WA" "$OA"
+git init -q --bare "$INST/src.git"; git --git-dir="$INST/src.git" remote add origin "$OA"
+rc=$(inst "$a1"); assert_eq "anchors: first install" "$rc" 0
+assert_eq "the lib test accepts a whole export" "$(ai_sandbox_rev_installed "$INST/rev/$a1" && echo yes || echo no)" yes
+assert_eq "and refuses a missing directory" "$(ai_sandbox_rev_installed "$INST/rev/nope" && echo yes || echo no)" no
+for anchor in tools bin/ai/ai-sandbox-install; do
+    chmod -R u+w "$INST/rev/$a1"; rm -rf "$INST/rev/$a1/$anchor"; chmod -R a-w "$INST/rev/$a1"
+    assert_eq "without $anchor the lib test refuses" "$(ai_sandbox_rev_installed "$INST/rev/$a1" && echo yes || echo no)" no
+    # a decline leaves the install root as it was, and the revision is not "already installed"
+    before=$(tree_sum "$INST")
+    rc=$(ANS=n inst "$a1")
+    assert_eq "$anchor missing, declined: exit 1" "$rc" 1
+    assert_eq "$anchor missing: asked, not 'already installed'" "$(grep -c 'Install it?' "$T/out")/$(grep -c 'already installed' "$T/out")" "1/0"
+    assert_eq "$anchor missing, declined: the install root is as it was" "$(tree_sum "$INST")" "$before"
+    rc=$(inst "$a1")
+    assert_eq "$anchor missing, yes: exit 0" "$rc" 0
+    assert_eq "$anchor missing: the revision is whole again" "$(compare_rev "$INST/src.git" "$a1" "$INST/rev/$a1")" ""
+    assert_eq "$anchor missing: one damaged directory beside it" "$(ls -d "$INST"/rev/.damaged-"$a1".* | wc -l | tr -d ' ')" 1
+    assert_eq "$anchor missing: current names the revision" "$(readlink "$INST/current")" "rev/$a1"
+    chmod -R u+w "$INST"/rev/.damaged-*; rm -rf "$INST"/rev/.damaged-*
+done
+# two damages of the same commit within one second get two names
+for i in 1 2; do
+    chmod -R u+w "$INST/rev/$a1"; rm -rf "$INST/rev/$a1/tools"; chmod -R a-w "$INST/rev/$a1"
+    rc=$(inst "$a1"); assert_eq "damage $i of the same commit: exit 0" "$rc" 0
+done
+assert_eq "two damaged directories with distinct names" "$(ls -d "$INST"/rev/.damaged-"$a1".* | wc -l | tr -d ' ')" 2
+chmod -R u+w "$INST"/rev/.damaged-*; rm -rf "$INST"/rev/.damaged-*
+# a damaged revision that is not the current one is not reused either
+rc=$(inst "$a2"); assert_eq "second revision installed" "$rc" 0
+chmod -R u+w "$INST/rev/$a1"; rm -rf "$INST/rev/$a1/tools"; chmod -R a-w "$INST/rev/$a1"
+rc=$(inst "$a1"); assert_eq "a damaged old revision is exported again: exit 0" "$rc" 0
+assert_eq "and whole" "$(compare_rev "$INST/src.git" "$a1" "$INST/rev/$a1")" ""
+
+# ===========================================================================
+# O-LOCKI (C-BOOT "Concurrent runs"): prerequisites before the lock, one install lock
+# ===========================================================================
+new_home; INST="$AI_SANDBOX_ROOT/installed"
+mkdir -p "$INST"; git init -q --bare "$INST/src.git"; git --git-dir="$INST/src.git" remote add origin "$OA"
+BASH_BIN=$(command -v bash)
+for missing in git python3 flock; do
+    pd="$T/path-no-$missing"; mkdir -p "$pd"
+    for c in bash env dirname readlink basename mktemp rm mv ln mkdir apt-get cat sed grep tr id date find sort cut head tail wc sleep touch chmod printf tee stat realpath uname hostname python3 git flock docker; do
+        [ "$c" = "$missing" ] || { p=$(command -v "$c" 2>/dev/null) && ln -sf "$p" "$pd/$c"; }
+    done
+    ln -sf "$REPO_ROOT/tests/ai-sandbox/stub/docker" "$pd/docker"
+    rm -rf "$INST/.lock"
+    before=$(tree_sum "$AI_SANDBOX_ROOT")
+    printf 'y\n' | PATH="$pd" "$BASH_BIN" "$INSTALL" "$a1" >"$T/out" 2>"$T/err"; rc=$?
+    assert_eq "no $missing: exit 1" "$rc" 1
+    assert_contains "no $missing: named" "$(cat "$T/err")" "'$missing'"
+    assert_contains "no $missing: with its package" "$(cat "$T/err")" "apt install"
+    assert_eq "no $missing: nothing changed (no lock file either)" "$(tree_sum "$AI_SANDBOX_ROOT")" "$before"
+done
+# a held lock: a second run changes nothing and exits 1
+before=$(tree_sum "$AI_SANDBOX_ROOT")
+flock "$INST/.lock" sleep 4 & HOLDER=$!
+for _ in $(seq 1 50); do [ -e "$INST/.lock" ] && break; sleep 0.1; done
+sleep 0.3
+rc=$(inst "$a1")
+assert_eq "a held install lock: exit 1" "$rc" 1
+assert_contains "naming the reason" "$(cat "$T/err")" "another ai-sandbox-install is running"
+assert_no_file "and installing nothing" "$INST/current"
+assert_no_file "no revision directory" "$INST/rev/$a1"
+wait $HOLDER
+# the lock is free once the run is over, and a child that outlives the run does not hold it
+cat > "$T/outlive-docker" <<EOS
+#!/usr/bin/env bash
+# a docker whose 'ps' leaves a child behind that outlives the installer
+if [ "\${1:-}" = ps ]; then ( sleep 3 ) >/dev/null 2>&1 & fi
+exec "$REPO_ROOT/tests/ai-sandbox/stub/docker" "\$@"
+EOS
+mkdir -p "$T/outlive"; cp "$T/outlive-docker" "$T/outlive/docker"; chmod +x "$T/outlive/docker"
+mkdir -p "$AI_SANDBOX_ROOT/x-agent"; printf 'services:\n' > "$AI_SANDBOX_ROOT/x-agent/docker-compose.yml"
+rc=$(PATH="$T/outlive:$PATH" inst "$a1")
+assert_eq "an install with a lingering child: exit 0" "$rc" 0
+assert_eq "the lock is free while the child still runs" "$(flock -n "$INST/.lock" true && echo free || echo held)" free
+sleep 3.2
 
 rm -rf "$T"
 finish

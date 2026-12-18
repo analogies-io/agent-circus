@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# ai-sandbox-doctor -- check this host (sandbox-doctor checks a sandbox from inside).
+#
+#   ai-sandbox-doctor
+#
+# One line per check, in order (install, prerequisites, memory budget, host files, shared knowledge,
+# sandboxes), each finding with the one command that fixes it, then one verdict line. Changes nothing
+# and makes no network call; asks docker only read-only questions. The checks are the table in
+# ai-sandbox-host-checks.sh, the same one the install's finish runs.
+#
+# Exit: 0 nothing needs fixing, 1 something does, 2 usage, 3 the refusal to run from a tree a
+# sandbox can write.
+set -uo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-lib.sh"
+ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-host-checks.sh"
+
+usage() { sed -n '2,/^set -/{/^set -/d;s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; }
+case ${1-} in
+    '') ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "ai-sandbox-doctor: takes no argument: $1" >&2; usage >&2; exit 2 ;;
+esac
+[ $# -le 1 ] || { usage >&2; exit 2; }
+
+echo "ai-sandbox-doctor: checking this host (for a sandbox from inside, run sandbox-doctor there)"
+# The report cleans its own text (ai_sandbox_display_clean) and sets the findings count in this shell.
+ai_sandbox_host_checks_report
+if [ "$AI_SANDBOX_HOST_FINDINGS" -eq 0 ]; then
+    echo "Verdict: nothing needs fixing."
+    exit 0
+fi
+echo "Verdict: $AI_SANDBOX_HOST_FINDINGS finding(s) to fix."
+exit 1

@@ -53,18 +53,32 @@ The slow part is Docker building the image, not you.
 ```sh
 git clone https://github.com/analogies-io/agent-circus.git
 cd agent-circus
-bin/ai/ai-sandbox-install   # first run: creates ~/.ai-sandbox/installed/src.git, then says it has no hosting remote
-git --git-dir="$HOME/.ai-sandbox/installed/src.git" remote add origin https://github.com/analogies-io/agent-circus.git
-bin/ai/ai-sandbox-install   # fetches main, shows the branch, short id, date and subject, asks, installs into ~/.ai-sandbox
+bin/ai/ai-sandbox-install
+```
+
+The install reads the clone's `origin`, shows it with the revision it would install, and asks once
+(it takes only an https URL without a user part, or an ssh URL; the answer `y` also stores it as the hosting remote):
+
+```text
+Hosting remote:      https://github.com/analogies-io/agent-circus.git
+                     (the origin of the clone /home/you/agent-circus; stored after your yes)
+Revision to install: main (from the hosting remote origin)
+                     <short id> <date> <subject of the newest commit>
+Installed now:       nothing
+Files:               <count>
+Install it? [y/N]
 ```
 
 `ai-sandbox-install` adds a block to your `~/.bashrc` that puts `~/.ai-sandbox/bin`
-on `PATH`; open a new shell. Tell the toolchain how much RAM all running
-sandboxes together may use (nothing starts until this is set), then create and
-enter a sandbox from your project directory:
+on `PATH`, puts the Claude Code status line and hook into `~/.claude/settings.json`
+and, at a terminal, asks how much RAM all running sandboxes together may use
+(`Memory budget in GB [15]:`, half of this host's RAM is suggested, Enter takes it; nothing
+starts until it is set). The answer goes to `~/.ai-sandbox/config` as
+`AI_SANDBOX_MEMORY_BUDGET_GB`. It then runs the first five checks of
+`ai-sandbox-doctor` (below). Open a new shell, then create and enter a sandbox from your
+project directory:
 
 ```sh
-mkdir -p ~/.ai-sandbox && echo 'AI_SANDBOX_MEMORY_BUDGET_GB=8' >> ~/.ai-sandbox/config
 cd ~/my-project
 create-ai-sandbox.sh      # generates the configuration, builds the image, starts the sandbox
 ai-sandbox                # enter it; with arguments, runs a command inside
@@ -76,6 +90,24 @@ other commands are `ai-sandbox-stop`, `ai-sandbox-restart`, `ai-sandbox-rm`,
 `ai-sandbox-account`, `ai-sandbox-gc` and `ai-sandbox-attach`; `create-ai-sandbox.sh --help`
 documents all of them and every option (`--display`, `--memory`, `--language`, `--with-docker`, ...).
 Update later with `ai-sandbox-install` (default revision: `main`, which may be older than what you run: read the confirmation, which shows the revision and warns when it is older than, not based on, or cannot be compared with the installed one).
+After an update the install lists the stopped sandboxes that are stale or outdated and offers
+`create-ai-sandbox.sh --outdated` on one yes at a terminal; re-creating replaces each container, so files kept
+only inside a container are lost.
+A host that installed a revision from before this finish existed has an installer that knows no finish: its update
+switches the revision and exits 0 without the checks, the memory question or the re-creation offer. Run
+`ai-sandbox-install` once more; the second run says the revision is already installed and then finishes.
+
+## Check and repair
+
+`ai-sandbox-doctor` checks the host and changes nothing: 1 the install and your `~/.bashrc` block, 2 the
+prerequisites (`git`, `rsync`, `python3`, Docker with `compose` and `buildx`), 3 the memory budget, 4 the Claude
+Code settings entries, 5 the shared knowledge, 6 your sandboxes (current, stale, outdated, orphaned). Each
+finding names the command that fixes it; most are `ai-sandbox-install`, which writes the missing entries again
+and asks for a missing budget. The doctor exits 1 when there is a finding; `ai-sandbox-install` ends with checks
+1 to 5 and exits 4 when it could not repair one. An outdated sandbox (made by another revision's create than the
+installed one) is no finding: it starts and works. `create-ai-sandbox.sh --outdated` re-creates every stopped
+stale or outdated sandbox with its options remembered and leaves it stopped; a running one is named, stop it and
+run it again. With a shared knowledge repository it asks for your ssh passphrase at most once.
 
 ## Delegation to agy and codex
 

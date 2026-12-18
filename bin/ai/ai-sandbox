@@ -17,20 +17,10 @@ fi
 
 # No knowledge sync here: create-ai-sandbox.sh and an explicit
 # 'ai-knowledge sync' are the only places that run it.
-# Every refusal of a start comes before the display, so a refused start leaves
-# no display process behind. A running container is entered without them.
-# The build-cache check refuses under the build-caches lock, so for a start
-# that takes it the display is started under the lock, right after that check.
+# A start holds the per-sandbox lock from before its checks until 'up' has returned (D5/D2,
+# C-RECREATE), also without build caches, and every refusal comes under it and before the display,
+# so a refused start leaves no display process behind. A running container is entered without them.
 RUNNING=$(docker container inspect -f '{{.State.Running}}' "$AI_SANDBOX_NAME" 2>/dev/null || true)
-if [ "$RUNNING" != "true" ]; then
-    # A sandbox whose compose file predates the host's knowledge configuration
-    # would mount the rules read-write, so it is refused only here, where it
-    # would come up; a running container is entered whatever its stamp.
-    ai_sandbox_require_current "$AI_SANDBOX_DIR" || exit 1
-    ai_sandbox_memory_budget_gb >/dev/null || exit 1
-    ai_sandbox_check_capacity "$AI_SANDBOX_NAME" "$(ai_sandbox_memory_gb "$AI_SANDBOX_DIR")" || exit 1
-    ai_sandbox_require_image "$AI_SANDBOX_DIR" || exit 1
-fi
 DISPLAY_STARTED=0
 # Must precede 'compose up': Docker would otherwise create the display's mount
 # source itself, as root, and Xephyr could no longer bind its socket. The lock
@@ -46,35 +36,35 @@ start_display() {
         fi
     fi
 }
-if [ "$RUNNING" = "true" ] || ! ai_sandbox_caches_enabled "$AI_SANDBOX_DIR"; then
-    start_display
+if [ "$RUNNING" != "true" ]; then
+    ai_sandbox_lock_sandbox "$AI_SANDBOX_DIR" || exit 1
+    # The inspect above can be stale by the time the lock is free: look again, and a container
+    # found running now is simply entered below, with no check, reset or 'up'.
+    if ai_sandbox_container_running "$AI_SANDBOX_NAME"; then
+        RUNNING=true
+        ai_sandbox_unlock_sandbox
+    fi
 fi
 if [ "$RUNNING" != "true" ]; then
+    # A sandbox whose compose file predates the host's knowledge configuration
+    # would mount the rules read-write, so it is refused only here, where it
+    # would come up; a running container is entered whatever its stamp.
+    ai_sandbox_require_current "$AI_SANDBOX_DIR" || exit 1
+    ai_sandbox_memory_budget_gb >/dev/null || exit 1
+    ai_sandbox_check_capacity "$AI_SANDBOX_NAME" "$(ai_sandbox_memory_gb "$AI_SANDBOX_DIR")" || exit 1
+    ai_sandbox_require_image "$AI_SANDBOX_DIR" || exit 1
     if ai_sandbox_caches_enabled "$AI_SANDBOX_DIR"; then
-        # D5/D2: hold the lock from before the check until 'up' has returned --
-        # releasing it any earlier would let a concurrent start reset the
-        # upper of a container that just came up under this one's nose. The
-        # inspect above can be stale by the time the lock is free, so the
-        # first thing done under it is to look again: a container found
-        # running now is simply entered below, with no check, reset or 'up'.
-        mkdir -p "$AI_SANDBOX_DIR/build-caches"
-        exec {CACHES_LOCK_FD}>"$AI_SANDBOX_DIR/build-caches/.lock"
-        flock "$CACHES_LOCK_FD"
-        if ! ai_sandbox_container_running "$AI_SANDBOX_NAME"; then
-            ai_sandbox_caches_check "$AI_SANDBOX_DIR" "$AI_SANDBOX_NAME" || exit 1
-            start_display
-            ai_sandbox_caches_reset "$AI_SANDBOX_DIR"
-            echo "Starting $AI_SANDBOX_NAME..."
-            ai_sandbox_compose up -d || exit 1
-        fi
-        exec {CACHES_LOCK_FD}>&-
-        # found running under the lock: entered, but it still gets its display
-        [ "$DISPLAY_STARTED" -eq 1 ] || start_display
-    else
-        echo "Starting $AI_SANDBOX_NAME..."
-        ai_sandbox_compose up -d || exit 1
+        ai_sandbox_caches_check "$AI_SANDBOX_DIR" "$AI_SANDBOX_NAME" || exit 1
     fi
+    start_display
+    if ai_sandbox_caches_enabled "$AI_SANDBOX_DIR"; then
+        ai_sandbox_caches_reset "$AI_SANDBOX_DIR"
+    fi
+    echo "Starting $AI_SANDBOX_NAME..."
+    ai_sandbox_compose up -d || exit 1
+    ai_sandbox_unlock_sandbox
 else
+    start_display
     ai_sandbox_say_recreate "$AI_SANDBOX_DIR"
 fi
 

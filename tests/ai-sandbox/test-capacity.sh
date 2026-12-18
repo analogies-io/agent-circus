@@ -150,14 +150,15 @@ assert_eq "--no-start ignores the budget" "$rc" 0
 
 # --- no budget configured: nothing starts, nothing is written ---------------
 missing="AI_SANDBOX_MEMORY_BUDGET_GB is not set in $config"
-howto="echo 'AI_SANDBOX_MEMORY_BUDGET_GB=18' >> $config"
+howto="which asks for it (suggesting half of this host's RAM) and writes it to $config."
 sed -i '/^AI_SANDBOX_MEMORY_BUDGET_GB=/d' "$config"
 : > "$DOCKER_STUB_LOG"
 out=$(cd "$proj" && DOCKER_STUB_PS='' bash "$helper/ai-sandbox" true 2>&1); rc=$?
 assert_ne       "ai-sandbox refuses without a budget"   "$rc" 0
 assert_contains "ai-sandbox names the missing key"      "$out" "No memory budget is configured for this host: $missing"
-assert_contains "ai-sandbox says what the value means"  "$out" 'Write the RAM, in GB, that all running sandboxes together may use, for example:'
+assert_contains "ai-sandbox says what the value means"  "$out" 'It is the RAM, in GB, that all running sandboxes together may use. Run, at a terminal:'
 assert_contains "ai-sandbox says what to write where"   "$out" "$howto"
+assert_contains "ai-sandbox names ai-sandbox-install"   "$out" "    ai-sandbox-install"
 TESTS_RUN=$((TESTS_RUN + 1))
 case "$(stub_docker_log)" in
     *' up -d'*) _fail "no budget: ai-sandbox does not reach compose up" "$(stub_docker_log)" ;;

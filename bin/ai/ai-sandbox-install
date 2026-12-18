@@ -2,6 +2,7 @@
 # ai-sandbox-install -- decide which revision of this repository the host runs.
 #
 #   ai-sandbox-install [<revision>] [--from <directory>]
+#   ai-sandbox-install --finish        (internal: run by the installer itself, under its lock)
 #
 # <revision> is a full object id or a branch name (default: main). Without
 # --from it comes from the hosting remote ('origin' of
@@ -15,10 +16,25 @@
 # them read-only as installed/rev/<commit>, and switches installed/current to
 # it. ~/.ai-sandbox/bin is a link to installed/current/bin/ai.
 #
-# Exit: 0 installed (or already installed; nothing is asked), 1 declined, not
-# found, no hosting remote, fetch or export failed (installed/current stays as
-# it was), 2 usage, 3 the refusal to run from a tree a sandbox can write,
-# 124 / 125 from the confined fetch.
+# The finish (C-BOOT): after the switch, when the revision is already installed, and when the fetch
+# failed but the installed revision is whole, the installed revision's own `ai-sandbox-install --finish`
+# runs. It installs nothing (no fetch, export or switch); in order it re-asserts the ~/.ai-sandbox/bin
+# link, writes the ~/.bashrc block and the Claude Code settings entries, asks for a missing memory budget
+# at a terminal, renders the shared knowledge when configured, and runs ai-sandbox-doctor's checks 1 to 5.
+# An installed revision with no bin/ai/ai-sandbox-doctor gets the same three entries from this installer
+# and its own checks of them (the legacy path).
+#
+# First install: with no origin in src.git, the one the clone names is used (https or ssh only).
+# One run at a time: installed/.lock is taken without waiting and held to the end;
+# a second run changes nothing and exits 1. git, python3 and flock are checked first.
+# A revision directory counts as installed only when ai_sandbox_rev_installed says so;
+# a damaged one is moved to rev/.damaged-<commit>.<timestamp> after the yes.
+#
+# Exit: 0 installed (or already installed; no revision is asked about), 1 declined, not
+# found, no hosting remote, fetch or export failed, a prerequisite missing or
+# another run in progress (installed/current stays as it was), 2 usage, 3 the refusal to run from a tree a sandbox can write,
+# 4 installed (or already installed) but the finish left a finding of ai-sandbox-doctor's checks 1 to 5,
+# 124 / 125 from the confined fetch. After a failed fetch the finish still runs, and the fetch's status stays.
 set -euo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-lib.sh"
 ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
@@ -30,18 +46,46 @@ EXPORT_ROOTS=(bin/ai tools tests/ai-sandbox verify-ai-sandbox-on-host.sh)
 usage() { sed -n '2,/^set -/{/^set -/d;s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; }
 die() { printf '%s: %s\n' "$NAME" "$*" >&2; exit 1; }
 
-revision=""; from=""
+revision=""; from=""; finish_only=no
 while [ $# -gt 0 ]; do
     case $1 in
         -h|--help) usage; exit 0 ;;
         --from)    [ $# -ge 2 ] || { usage >&2; exit 2; }; from=$2; shift 2 ;;
         --from=*)  from=${1#--from=}; shift ;;
+        # reads-outside: `--finish` is called by another revision's installer (run_finish below, in the
+        # revision that switched to this one), so its meaning and exit statuses (0, 4) hold across revisions.
+        --finish)  finish_only=yes; shift ;;
         -*)        echo "$NAME: unknown option: $1" >&2; usage >&2; exit 2 ;;
         *)         [ -z "$revision" ] || { echo "$NAME: a second revision: $1" >&2; usage >&2; exit 2; }
                    revision=$1; shift ;;
     esac
 done
+if [ "$finish_only" = yes ] && { [ -n "$from" ] || [ -n "$revision" ]; }; then
+    echo "$NAME: --finish takes no revision and no --from" >&2; usage >&2; exit 2
+fi
 revision=${revision:-main}
+
+# The installer's own prerequisites, before the lock and before anything is written
+# (without them it would die under set -e with a shell message).
+missing=0
+for pair in git:git python3:python3 flock:util-linux; do
+    command -v "${pair%%:*}" >/dev/null 2>&1 && continue
+    missing=1
+    if command -v apt-get >/dev/null 2>&1; then fix="sudo apt install ${pair#*:}"; else fix="install ${pair#*:} with your package manager"; fi
+    printf "%s: '%s' is not installed: %s\n" "$NAME" "${pair%%:*}" "$fix" >&2
+done
+[ "$missing" -eq 0 ] || exit 1
+
+# The finish's code is sourced from this tree, so the revision that runs it is the one it belongs to.
+HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+load_finish() { . "$HERE/ai-sandbox-host-checks.sh"; . "$HERE/ai-sandbox-finish.sh"; }
+if [ "$finish_only" = yes ]; then
+    # Internal: the installer that switched to this revision runs it under its own lock, which a
+    # child does not take again; nothing here fetches, exports or switches.
+    load_finish
+    rc=0; ai_sandbox_finish || rc=$?
+    exit "$rc"
+fi
 
 INSTALLED=$AI_SANDBOX_INSTALLED
 SRC="$INSTALLED/src.git"
@@ -51,14 +95,55 @@ REVS="$INSTALLED/rev"
 export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}"
 export AI_SANDBOX_GIT_TIMEOUT="${AI_SANDBOX_GIT_TIMEOUT:-120}"
-g() { ai_sandbox_host_git "$SRC" --no-pager --no-replace-objects "$@"; }
 mkdir -p "$INSTALLED"
+# One install lock for the whole run (C-BOOT "Concurrent runs"), taken without waiting. Every
+# child runs with its descriptor closed, so one that outlives the run never keeps it.
+exec {INSTALL_LOCK_FD}>"$INSTALLED/.lock"
+flock -n "$INSTALL_LOCK_FD" || die "another ai-sandbox-install is running; nothing was changed"
+g() { ai_sandbox_host_git "$SRC" --no-pager --no-replace-objects "$@"; } {INSTALL_LOCK_FD}>&-
 # A new src.git checks every object it takes in: a tree that lists one name twice is refused
 # at the fetch (the export refuses it again, for a src.git made before this setting).
 if [ ! -f "$SRC/HEAD" ]; then
-    ai_sandbox_host_git - init -q --bare "$SRC" || die "cannot create $SRC"
+    ai_sandbox_host_git - init -q --bare "$SRC" {INSTALL_LOCK_FD}>&- || die "cannot create $SRC"
     g config transfer.fsckObjects true || die "cannot configure $SRC"
 fi
+
+# C-BOOT "Finish": the installed revision's own finish when it holds the doctor (a revision has a finish
+# exactly when it has bin/ai/ai-sandbox-doctor), else the legacy path from this installer. Sets
+# finish_rc: 0, or 4 when a finding of checks 1 to 5 is left. The lock's descriptor is closed for the child.
+finish_rc=0
+run_finish() {
+    local cur="$INSTALLED/current"
+    finish_rc=0
+    # reads-outside: whether an installed revision has a finish is decided by this file test, which an older
+    # installer also makes about a newer revision; a revision that has the doctor must have `--finish`.
+    if [ -f "$cur/bin/ai/ai-sandbox-doctor" ] && [ -f "$cur/bin/ai/ai-sandbox-install" ]; then
+        "$cur/bin/ai/ai-sandbox-install" --finish {INSTALL_LOCK_FD}>&- || finish_rc=$?
+        case $finish_rc in
+            0|4) ;;
+            *)
+                # Refused, killed, or a revision with the doctor but no --finish: this installer writes
+                # the three entries itself and checks them, and the run still ends with 4.
+                echo "$NAME: the finish of the installed revision ended with status $finish_rc" >&2
+                load_finish
+                ai_sandbox_finish_legacy "The finish of the installed revision ended with status $finish_rc, so this installer wrote the entries" || true
+                finish_rc=4 ;;
+        esac
+    else
+        load_finish
+        ai_sandbox_finish_legacy || finish_rc=$?
+    fi
+}
+# After a failed or refused fetch: the host entries are still repaired, offline, when a revision is
+# installed and whole; the run then ends with the fetch's own status.
+finish_after_failed_fetch() {
+    local target
+    [ -L "$INSTALLED/current" ] || return 0
+    target=$(readlink "$INSTALLED/current")
+    ai_sandbox_rev_installed "$INSTALLED/$target" || return 0
+    echo "Repairing the host entries of the installed revision (nothing is fetched):"
+    run_finish
+}
 
 # ---------------------------------------------------------------------------
 # Fetch and resolve
@@ -91,29 +176,59 @@ check_from() {   # <directory as given> <directory, links resolved>
     done
 }
 
-rc=0
+rc=0; first_url=""; clone_top=""
 if [ -n "$from" ]; then
     [ -d "$from" ] || die "no such directory: $from"
     from_real=$(readlink -f -- "$from")
     check_from "$from" "$from_real"
     id=$(ai_sandbox_project_id "$from_real")
-    ai_sandbox_confined_fetch "$SRC" "refs/from/$id" "$from_real" . 'refs/heads/*' || rc=$?
+    ai_sandbox_confined_fetch "$SRC" "refs/from/$id" "$from_real" . 'refs/heads/*' {INSTALL_LOCK_FD}>&- || rc=$?
     prefix="refs/from/$id/heads"
 else
+    origin_src=origin
     if ! g config --get remote.origin.url >/dev/null 2>&1; then
-        {
-            echo "$NAME: no hosting remote is set. Add it, then run this again:"
-            echo "    git --git-dir=$SRC remote add origin <url>"
-        } >&2
-        exit 1
+        # First install (C-BOOT): the clone this installer runs from names the hosting remote.
+        # It is stored after the yes, so a failed fetch or a decline leaves src.git without one.
+        clone_top=$(readlink -f -- "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")
+        clone_origin=$(ai_sandbox_clone_origin "$clone_top" {INSTALL_LOCK_FD}>&-) || clone_origin=""
+        case ${clone_origin%% *} in
+            https|ssh) first_url=${clone_origin#* }; origin_src=$first_url ;;
+            *)
+                {
+                    echo "$NAME: no hosting remote is set. Add it, then run this again:"
+                    echo "    git --git-dir=$SRC remote add origin <url>"
+                    case ${clone_origin%% *} in
+                        userinfo) echo "The origin of the clone $clone_top may hold a user part or a password, so it is not taken; it is not shown here." ;;
+                        local) echo "The origin of the clone $clone_top is a local path or a file:// URL; a local source is fetched only through the confined git:"
+                               echo "    $NAME --from $clone_top" ;;
+                    esac
+                } >&2
+                finish_after_failed_fetch
+                exit 1 ;;
+        esac
     fi
-    g fetch -q --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*' || rc=$?
+    g fetch -q --no-tags --prune "$origin_src" '+refs/heads/*:refs/remotes/origin/*' || rc=$?
     prefix="refs/remotes/origin"
 fi
 case $rc in
     0) ;;
-    3|124|125) exit "$rc" ;;
-    *) die "the fetch failed (status $rc); nothing was installed" ;;
+    3|124|125) finish_after_failed_fetch; exit "$rc" ;;
+    *)
+        # An ssh remote fetches with BatchMode: no prompt for a passphrase or a host key.
+        if [ -z "$from" ]; then
+            fetch_url=${first_url:-$(g config --get remote.origin.url 2>/dev/null || true)}
+            if [ "$(ai_sandbox_origin_url_kind "$fetch_url")" = ssh ]; then
+                echo "$NAME: the fetch could not authenticate without a prompt: load your ssh key into an ssh-agent, or set another URL:" >&2
+                if [ -n "$first_url" ]; then
+                    echo "    git -C $clone_top remote set-url origin <url>" >&2
+                else
+                    echo "    git --git-dir=$SRC remote set-url origin <url>" >&2
+                fi
+            fi
+        fi
+        echo "$NAME: the fetch failed (status $rc); nothing was installed" >&2
+        finish_after_failed_fetch
+        exit 1 ;;
 esac
 
 if [[ $revision =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
@@ -127,9 +242,10 @@ fi
 CURRENT_LINK="$INSTALLED/current"
 current_rev=""
 if [ -L "$CURRENT_LINK" ]; then current_rev=$(readlink "$CURRENT_LINK"); fi
-if [ "$current_rev" = "rev/$COMMIT" ]; then
+if [ "$current_rev" = "rev/$COMMIT" ] && ai_sandbox_rev_installed "$INSTALLED/$current_rev"; then
     echo "Revision $COMMIT is already installed."
-    exit 0
+    run_finish
+    exit "$finish_rc"
 fi
 # The block is written after the switch, so a file it cannot write is found before it.
 ai_sandbox_bashrc_usable "$HOME/.bashrc" || die "cannot read and write $HOME/.bashrc; nothing was installed"
@@ -152,6 +268,10 @@ list_range() {
     [ "$total" -le 50 ] || echo "  ... and $((total - 50)) older commits not shown"
 }
 {
+    if [ -n "$first_url" ]; then
+        echo "Hosting remote:      $first_url"
+        echo "                     (the origin of the clone $clone_top; stored after your yes)"
+    fi
     echo "Revision to install: $revision (from $source_desc)"
     echo "                     $(brief "$COMMIT")"
     if [ -n "$installed_commit" ]; then
@@ -184,6 +304,8 @@ printf 'Install it? [y/N] '
 reply=""
 read -r reply || true
 case $reply in y|Y) ;; *) echo "Cancelled."; exit 1 ;; esac
+# Stored before the export and the switch, so no state has the new revision current without it.
+if [ -n "$first_url" ]; then g remote add origin "$first_url" || die "cannot store the hosting remote in $SRC"; fi
 
 # ---------------------------------------------------------------------------
 # Export: the commit's bytes and executable bits, read from the object database, no
@@ -234,13 +356,23 @@ for e in entries:
     with open(target, "wb") as f:
         f.write(data)
     os.chmod(target, 0o755 if mode == "100755" else 0o644)
-' "$dest" "$tmp/entries" || { rm -rf "$tmp"; return 1; }
+' "$dest" "$tmp/entries" {INSTALL_LOCK_FD}>&- || { rm -rf "$tmp"; return 1; }
     rm -rf "$tmp"
 }
 
 mkdir -p "$REVS"
 FINAL="$REVS/$COMMIT"
 PARTIAL="$REVS/.partial-$COMMIT"
+if [ -e "$FINAL" ] || [ -L "$FINAL" ]; then
+    if ! ai_sandbox_rev_installed "$FINAL"; then
+        # Damaged: moved aside, never removed (ai-sandbox-gc lists it), under a name no earlier
+        # damage of this commit holds. Only here, after the yes.
+        damaged="$REVS/.damaged-$COMMIT.$(date +%Y%m%d%H%M%S)"
+        n=0; while [ -e "$damaged" ] || [ -L "$damaged" ]; do n=$((n + 1)); damaged="$REVS/.damaged-$COMMIT.$(date +%Y%m%d%H%M%S).$n"; done
+        mv -T -- "$FINAL" "$damaged" || die "cannot move the damaged $FINAL aside; nothing was installed"
+        echo "Moved the damaged $FINAL to $damaged (ai-sandbox-gc lists it)."
+    fi
+fi
 if [ ! -d "$FINAL" ]; then
     rm_tree "$PARTIAL"
     if ! export_commit "$COMMIT" "$PARTIAL"; then rm_tree "$PARTIAL"; die "the export failed; nothing was installed"; fi
@@ -252,37 +384,15 @@ fi
 # Switch: a new link beside the old one, renamed over it, so `current` always names a
 # whole revision; then the PATH entry, then the block that puts it on PATH.
 # ---------------------------------------------------------------------------
-switch_link() {   # <target> <link>
-    rm -f -- "$2.new"
-    ln -s -- "$1" "$2.new"
-    mv -T -- "$2.new" "$2"
-}
-switch_link "rev/$COMMIT" "$CURRENT_LINK"
+ai_sandbox_switch_link "rev/$COMMIT" "$CURRENT_LINK"
 
-BIN="$AI_SANDBOX_ROOT/bin"
-BIN_TARGET="installed/current/bin/ai"
-if [ -L "$BIN" ]; then
-    [ "$(readlink "$BIN")" = "$BIN_TARGET" ] || switch_link "$BIN_TARGET" "$BIN"
-else
-    if [ -e "$BIN" ]; then
-        aside="$AI_SANDBOX_ROOT/bin.pre-install"
-        [ ! -e "$aside" ] && [ ! -L "$aside" ] || aside="$aside.$(date +%Y%m%d%H%M%S)"
-        mv -- "$BIN" "$aside"
-        echo "Moved the old $BIN to $aside (nothing in it is deleted)."
-    fi
-    switch_link "$BIN_TARGET" "$BIN"
-fi
-ai_sandbox_write_bashrc_block "$HOME/.bashrc"
-# The host's Claude Code entries; a settings file it cannot change is a warning, not a failure
-# of the revision, which is already installed and switched.
-ai_sandbox_write_claude_settings "$HOME/.claude/settings.json" || true
-
-echo "Installed $COMMIT: $CURRENT_LINK -> rev/$COMMIT; $BIN -> $BIN_TARGET"
+echo "Installed $COMMIT: $CURRENT_LINK -> rev/$COMMIT"
+run_finish
 
 # ---------------------------------------------------------------------------
 # Who still runs another revision
 # ---------------------------------------------------------------------------
-running=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
+running=$(docker ps --format '{{.Names}}' {INSTALL_LOCK_FD}>&- 2>/dev/null || true)
 for d in "$AI_SANDBOX_ROOT"/*-agent; do
     [ -f "$d/docker-compose.yml" ] || continue
     name=$(basename "$d")
@@ -294,4 +404,4 @@ for d in "$AI_SANDBOX_ROOT"/*-agent; do
         echo "Sandbox $name mounts another tools directory; re-create it: $(ai_sandbox_recreate_command "$d")"
     fi
 done
-exit 0
+exit "$finish_rc"

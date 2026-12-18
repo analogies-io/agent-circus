@@ -34,12 +34,15 @@ project_prerequisites() {
 # ---------------------------------------------------------------------------
 
 step "Checking host prerequisites"
-require git
-require docker "Install Docker Engine and ensure your user can run it."
-require rsync
-require python3
-docker compose version >/dev/null 2>&1 || die "'docker compose' (v2 plugin) is required."
-docker buildx version >/dev/null 2>&1 || die "'docker buildx' (BuildKit) is required: the image build uses cache mounts. Install the docker-buildx-plugin package."
+# The check itself is the lib's (the doctor reads the same one); create stops when any is missing.
+local findings line
+findings=$(ai_sandbox_prerequisite_findings)
+if [ -n "$findings" ]; then
+    while IFS= read -r line; do
+        printf '  missing: %s\n    fix: %s\n' "${line%%|*}" "${line#*|}" >&2
+    done <<<"$findings"
+    die "host prerequisites are missing (listed above)."
+fi
 log "ok"
 }
 
@@ -128,6 +131,14 @@ step "Project: $PROJECT_NAME"
 log "source    $PROJECT_ABS_DIR"
 log "sandbox   $SANDBOX_DIR"
 log "container $CONTAINER_NAME"
+
+# D-1: a bulk-run child trusts its parent to hold the sandbox's lock; a stray variable fails here, before a write.
+[ -z "${AI_SANDBOX_BULK_CHILD:-}" ] || outdated_assert_parent_lock "$SANDBOX_DIR"
+
+# C-RECREATE: from here a half-made sandbox must read as outdated, so the key goes before this
+# run's first write in the sandbox directory (the stages before only check) and comes back last.
+ai_sandbox_env_unset "$SANDBOX_DIR" "$AI_SANDBOX_GENERATION_KEY" \
+    || die "cannot update $ENV_FILE"
 
 mkdir -p "$SANDBOX_DIR"
 chmod 700 "$SANDBOX_DIR"                # holds OAuth tokens and API keys

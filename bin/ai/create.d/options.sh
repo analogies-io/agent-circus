@@ -84,6 +84,18 @@ Options:
                    shared by every project, so other sandboxes pick up the new
                    one on their next start.
   --no-start       Generate configuration but do not build or start anything.
+  --outdated       Re-create, in one run, every stopped sandbox that is stale or
+                   outdated (made by another revision's create than the
+                   installed one), each with its remembered options, and leave
+                   it stopped. Takes no project and no other option. A running
+                   sandbox, or one whose lock another command holds, is named
+                   and left alone: stop it, then run this again. With knowledge
+                   configured the ssh passphrase is asked at most once when the
+                   run starts its own ssh-agent (no agent answers, at a
+                   terminal); an agent that already runs is used as it is, and
+                   how long it keeps the key bounds that.
+                   Exit 0 when every sandbox taken was re-created, 1 when one
+                   failed.
   -h, --help       Show this message.
 
 Options marked "Remembered" persist per project: re-running with no flags keeps
@@ -105,6 +117,8 @@ which is on your PATH; create-ai-sandbox.sh installs none of them):
                         removes the copied ones and returns to logins made
                         inside
   ai-sandbox-extensions refresh -- reinstall the shared IDE extensions
+  ai-sandbox-doctor     check the host and your sandboxes; changes nothing and
+                        names the command that fixes each finding
   ai-sandbox-gc         reclaim duplicated state and unused images; confirms
                         before removing anything
   ai-sandbox-migrate    bring ~/.ai-sandbox up to the current layout; runs
@@ -199,8 +213,8 @@ many cores as GB, rounded up and never more than the host has, pinned as a
 cpuset so that 'nproc' inside reports the same number. The cores are chosen
 to spread the sandboxes over the host and remembered in the sandbox's .env.
 All running sandboxes together may use at most AI_SANDBOX_MEMORY_BUDGET_GB,
-which you write by hand into ~/.ai-sandbox/config (no default; nothing is
-created or started until it is set): a start that would exceed it is
+which ai-sandbox-install asks for and writes into ~/.ai-sandbox/config (no
+default; nothing is created or started until it is set): a start that would exceed it is
 refused, with the running sandboxes and their sizes listed, until one is
 stopped or the budget is raised.
 A sandbox also yields to the host: lower CPU shares, a higher OOM score so it
@@ -221,11 +235,17 @@ for arg in "$@"; do
         --language=*) USER_LANGUAGE="${arg#*=}"; USER_LANGUAGE_EXPLICIT="yes" ;;
         --rebuild)    FORCE_REBUILD="yes" ;;
         --no-start)   NO_START="yes" ;;
+        --outdated)   OUTDATED="yes" ;;
         -h|--help)    usage; exit 0 ;;
         -*)           echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
         *)            PROJECT_ARG="$arg" ;;
     esac
 done
+
+if [ "$OUTDATED" = "yes" ] && [ "$#" -ne 1 ]; then
+    echo "--outdated takes no project and no other option: each sandbox keeps its remembered options." >&2
+    exit 2
+fi
 
 # Last-one-wins would silently pick a Docker setting the user did not intend.
 seen_with="no"; seen_without="no"; seen_audio="no"; seen_noaudio="no"

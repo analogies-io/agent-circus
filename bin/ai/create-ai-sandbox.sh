@@ -50,6 +50,7 @@ USER_LANGUAGE=""        # --language=TAG; the remembered tag, else the host's lo
 USER_LANGUAGE_EXPLICIT="no"
 FORCE_REBUILD="no"
 NO_START="no"
+OUTDATED="no"           # --outdated: the bulk re-creation (create.d/outdated.sh); no project, no other option
 PROJECT_ARG=""
 
 # ---------------------------------------------------------------------------
@@ -86,12 +87,17 @@ ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
 . "$SCRIPT_DIR/create.d/image.sh"
 . "$SCRIPT_DIR/create.d/compose.sh"
 . "$SCRIPT_DIR/create.d/install.sh"
+. "$SCRIPT_DIR/create.d/outdated.sh"
 . "$SCRIPT_DIR/create.d/start.sh"
 
 # The modules define; the stages run here, in this order.
 options_parse "$@"
 install_require_revision
 project_prerequisites
+if [ "$OUTDATED" = "yes" ]; then
+    outdated_run
+    exit $?
+fi
 options_check_memory
 options_check_language
 resources_budget_gate
