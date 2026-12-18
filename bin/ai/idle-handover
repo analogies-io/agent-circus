@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Claude Code hooks Stop (asyncRewake: the timer) and UserPromptSubmit (kills it), see
+# tools/idle_handover. Usage: idle-handover stop|prompt, the hook JSON on stdin.
+# Finds tools/ beside the revision it runs from (bin/ai/../../tools), else, for the copy in
+# the sandbox image, the read-only mount ~/tools. A hook must never block the lead: with no
+# tools directory it exits 0 silently; python's own failures exit 1 (non-blocking), only
+# the module's timer exits 2 (the wake). Exit: 0 nothing to do, 2 wake text on stderr, 3 only the refusal.
+set -uo pipefail
+
+self=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+# The refusal needs the lib beside this script; the image's copy has none.
+if [ -f "$self/ai-sandbox-lib.sh" ]; then
+    . "$self/ai-sandbox-lib.sh"
+    ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
+fi
+if   [ -d "$self/../../tools/idle_handover" ]; then tools="$self/../../tools"
+elif [ -d "$HOME/tools/idle_handover" ];       then tools="$HOME/tools"
+else exit 0
+fi
+cd "$(dirname "$tools")" || exit 0
+# exec: the timer's pid is the python process (what `prompt` kills), nothing is left behind if the harness kills it.
+# -I leaves the working directory off sys.path, so the directory holding tools/ is added there here, after the standard library.
+exec python3 -I -c 'import sys; sys.path.append(sys.argv.pop(1)); from tools.idle_handover.idle_handover import main; sys.exit(main(sys.argv[1:]))' "$PWD" "$@"

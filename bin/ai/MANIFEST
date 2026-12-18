@@ -25,6 +25,7 @@ entry bin/ai/ai-sandbox-stop
 entry bin/ai/ai-knowledge
 entry bin/ai/context-statusline
 entry bin/ai/handover-ready
+entry bin/ai/idle-handover
 entry bin/ai/lead-rules-hook
 entry bin/ai/update-antigravity-ide.sh
 entry tests/ai-sandbox/run-tests.sh
@@ -66,6 +67,7 @@ image bin/ai/image/sandbox-sdk
 image bin/ai/image/task-trailer-check
 image bin/ai/image/xdg-open
 image bin/ai/context-statusline
+image bin/ai/idle-handover
 image bin/ai/lead-rules-hook
 
 mount tools/
@@ -75,4 +77,5 @@ generation bin/ai/ai-sandbox-lib.sh
 generation bin/ai/create.d/
 generation bin/ai/image/
 generation bin/ai/context-statusline
+generation bin/ai/idle-handover
 generation bin/ai/lead-rules-hook
