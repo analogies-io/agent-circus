@@ -8,7 +8,7 @@ set -uo pipefail
 
 prog="$REPO_ROOT/bin/ai/idle-handover"
 fake_home >/dev/null; t="$FAKE_HOME_DIR"
-export CLAUDE_CONFIG_DIR="$t/cfg" IDLE_HANDOVER_TEST_SECONDS=0.2
+export CLAUDE_CONFIG_DIR="$t/cfg" IDLE_HANDOVER_TEST_SECONDS=0.2 CLAUDE_CODE_ENTRYPOINT=cli
 # run <program> <args...>, stdin from $in: stdout in $out, stderr in $err, status in $rc
 run() { out=$(bash "$@" <<<"$in" 2>"$t/err"; echo "rc=$?"); rc=${out##*rc=}; out=${out%rc=*}; err=$(cat "$t/err"); }
 
@@ -32,6 +32,10 @@ for bad in "" "not json" "[]"; do
     in="$bad"; run "$prog" prompt; assert_eq "prompt with stdin '$bad': exit 0, no output" "$rc|$out|$err" "0||"
 done
 in="$stop_in"; run "$prog" nonsense; assert_eq "an unknown subcommand: exit 0" "$rc|$out|$err" "0||"
+
+# print mode (claude -p, the Agent SDK) must not hold the run for the idle time
+in="$stop_in"; CLAUDE_CODE_ENTRYPOINT=sdk-cli run "$prog" stop
+assert_eq "print mode (sdk-cli): exit 0, no wait, no output" "$rc|$out|$err" "0||"
 
 # no tools directory beside the program and none in ~/tools: exit 0, silent (never blocks the lead)
 mkdir -p "$t/ctx"; cp "$prog" "$t/ctx/"

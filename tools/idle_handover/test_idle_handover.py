@@ -50,7 +50,12 @@ class Env(unittest.TestCase):
         os.makedirs(self.subdir)
         patcher = mock.patch.dict(
             os.environ,
-            {"CLAUDE_CONFIG_DIR": self.cfg, ih.ENV_IDLE_SECONDS: "0.05"},
+            {
+                "CLAUDE_CONFIG_DIR": self.cfg,
+                ih.ENV_IDLE_SECONDS: "0.05",
+                ih.ENV_ENTRYPOINT: ih.INTERACTIVE_ENTRYPOINT,
+                ih.ENV_OWNER_PID: "4242",
+            },
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -135,6 +140,16 @@ class StopTests(Env):
         rc, out, err = self.stop(agent_id="a1")
         self.assertEqual((rc, out, err), (0, "", ""))
         self.assertFalse(os.path.exists(self.state_path()))
+
+    def test_print_mode_and_unknown_entrypoint_arm_nothing(self):
+        for value in ("sdk-cli", "sdk-py", "claude-vscode", None):
+            env = dict(os.environ)
+            env.pop(ih.ENV_ENTRYPOINT)
+            if value:
+                env[ih.ENV_ENTRYPOINT] = value
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(self.stop(), (0, "", ""), value)
+            self.assertFalse(os.path.exists(self.state_path()), value)
 
     def test_below_threshold_arms_nothing_then_arms_above(self):
         self.set_tokens(ih.PREPARE_TOKENS - 1)
@@ -347,6 +362,49 @@ class PromptTests(Env):
         time.sleep(0.1)
         self.assertIsNone(other.poll())
         self.assertFalse(os.path.exists(self.state_path()))
+
+    def other_session_timer(self, owner):
+        """A sleeping process and a state file of another session id, as a /clear leaves them."""
+        other = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        os.makedirs(os.path.dirname(self.state_path()), exist_ok=True)
+        path = os.path.join(os.path.dirname(self.state_path()), "old-session")
+        with open(path, "w") as f:
+            json.dump(
+                {
+                    "phase": ih.PHASE_ARMED,
+                    "pid": other.pid,
+                    "start": ih.proc_start(other.pid),
+                    "restarts": 0,
+                    "owner": owner,
+                },
+                f,
+            )
+        return other, path
+
+    def test_user_message_in_a_new_session_retires_the_old_timer_of_the_same_process(
+        self,
+    ):
+        other, path = self.other_session_timer(4242)
+        self.assertEqual(self.user_prompt("after /clear"), (0, "", ""))
+        other.wait(timeout=5)
+        self.assertEqual(other.returncode, -15)
+        self.assertFalse(os.path.exists(path))
+
+    def test_stop_in_a_new_session_retires_the_old_timer_of_the_same_process(self):
+        other, path = self.other_session_timer(4242)
+        self.stop()
+        other.wait(timeout=5)
+        self.assertFalse(os.path.exists(path))
+
+    def test_timer_of_another_claude_process_is_left_alone(self):
+        other, path = self.other_session_timer(999)
+        self.user_prompt()
+        self.stop()
+        time.sleep(0.1)
+        self.assertIsNone(other.poll())
+        self.assertTrue(os.path.exists(path))
 
     def test_prompt_without_state_is_silent(self):
         self.assertEqual(self.user_prompt(), (0, "", ""))

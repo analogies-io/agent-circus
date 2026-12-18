@@ -17,6 +17,10 @@ exits 0 without output, so a broken hook never blocks the lead.
 # reads-outside: the `prompt` of a wake or a subagent report starts with
 #   "<task-notification>" (observed 2.1.337); the report of a subagent that hands back
 #   starts with "<agent-message from=" (observed 2.1.352); prompt() skips both.
+# reads-outside: hook environment, Claude Code 2.1.352: CLAUDE_CODE_ENTRYPOINT is "cli"
+#   in an interactive and in a `claude --bg` session, "sdk-cli" in print mode (`claude -p`,
+#   the Agent SDK), where an armed timer would hold the run for IDLE_SECONDS; and CLAUDE_PID,
+#   the pid of the Claude Code process, the same for every session id it hosts (/clear).
 # reads-outside: /proc/<pid>/stat field 22 (start time), Linux only.
 # reads-outside: subagent files dirname(transcript_path)/<session_id>/subagents/
 #   agent-<id>.meta.json {description, finished} and agent-<id>.jsonl
@@ -47,6 +51,9 @@ ENV_PREPARE_TOKENS = "IDLE_HANDOVER_TEST_TOKENS"
 # alive at ~0.1x of the context; one cold reload costs ~2x), then the handover.
 MAX_TIMER_RESTARTS = 4
 
+ENV_ENTRYPOINT = "CLAUDE_CODE_ENTRYPOINT"
+INTERACTIVE_ENTRYPOINT = "cli"
+ENV_OWNER_PID = "CLAUDE_PID"
 STATE_DIRNAME = "idle-handover"
 PHASE_ARMED = "armed"
 PHASE_CHECKED = "checked"
@@ -99,6 +106,48 @@ def state_dir():
 
 def state_path(session):
     return os.path.join(state_dir(), session)
+
+
+def owner_pid():
+    try:
+        return int(os.environ[ENV_OWNER_PID])
+    except (KeyError, ValueError):
+        return None
+
+
+def kill_timer(state):
+    """SIGTERM the timer a state names, only when /proc says it is that process."""
+    pid, start = state.get("pid"), state.get("start")
+    if (
+        isinstance(pid, int)
+        and pid > 1
+        and start is not None
+        and proc_start(pid) == start
+    ):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
+def retire_other_sessions(session):
+    """/clear gives the same Claude Code process a new session id, and the old
+    session's timer would wake the new one: kill and remove every other state of
+    this process (same CLAUDE_PID)."""
+    owner = owner_pid()
+    if owner is None:
+        return
+    try:
+        names = os.listdir(state_dir())
+    except OSError:
+        return
+    for name in names:
+        if name == session or not SESSION_ID_RE.match(name):
+            continue
+        state = read_state(name)
+        if state is not None and state.get("owner") == owner:
+            kill_timer(state)
+            remove_state(name)
 
 
 def read_state(session):
@@ -254,12 +303,13 @@ def _read_input(stdin):
 
 
 def stop(data, stderr):
-    if "agent_id" in data:
+    if "agent_id" in data or os.environ.get(ENV_ENTRYPOINT) != INTERACTIVE_ENTRYPOINT:
         return 0
     session = _session(data)
     transcript = data.get("transcript_path")
     if session is None or not isinstance(transcript, str):
         return 0
+    retire_other_sessions(session)
     reply = last_reply(transcript)
     if reply is None or reply[0] < prepare_tokens():
         return 0
@@ -280,6 +330,7 @@ def stop(data, stderr):
             "start": proc_start(me),
             "restarts": restarts,
             "sizes": previous,
+            "owner": owner_pid(),
         },
     )
     time.sleep(idle_seconds())
@@ -297,13 +348,25 @@ def stop(data, stderr):
     if agents and restarts < MAX_TIMER_RESTARTS:
         write_state(
             session,
-            {"phase": PHASE_CHECKED, "pid": None, "restarts": restarts, "sizes": sizes},
+            {
+                "phase": PHASE_CHECKED,
+                "pid": None,
+                "restarts": restarts,
+                "sizes": sizes,
+                "owner": owner_pid(),
+            },
         )
         stderr.write(CHECK_WAKE + agent_lines(agents, previous, now))
     else:
         write_state(
             session,
-            {"phase": PHASE_DONE, "pid": None, "restarts": restarts, "sizes": sizes},
+            {
+                "phase": PHASE_DONE,
+                "pid": None,
+                "restarts": restarts,
+                "sizes": sizes,
+                "owner": owner_pid(),
+            },
         )
         stderr.write(HANDOVER_WAKE)
         if agents:
@@ -319,20 +382,11 @@ def prompt(data):
     session = _session(data)
     if session is None:
         return 0
+    retire_other_sessions(session)
     state = read_state(session)
     if state is None:
         return 0
-    pid, start = state.get("pid"), state.get("start")
-    if (
-        isinstance(pid, int)
-        and pid > 1
-        and start is not None
-        and proc_start(pid) == start
-    ):
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
+    kill_timer(state)
     remove_state(session)
     return 0
 
