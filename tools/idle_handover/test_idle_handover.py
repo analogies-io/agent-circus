@@ -316,6 +316,7 @@ class PromptTests(Env):
         for text in (
             "<task-notification><summary>Stop hook feedback</summary>",
             "  <task-notification>x",
+            '<agent-message from="ab129d4a7a1d39fb7">\n[Subagent hand-back] The text below',
         ):
             self.assertEqual(self.user_prompt(text), (0, "", ""))
         self.assertIsNone(p.poll())

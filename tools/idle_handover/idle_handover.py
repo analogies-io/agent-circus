@@ -15,7 +15,8 @@ exits 0 without output, so a broken hook never blocks the lead.
 #   asyncRewake (run in the background, wake the model on exit 2, stderr as the
 #   text) and the timeout that caps an async hook (so it must exceed IDLE_SECONDS).
 # reads-outside: the `prompt` of a wake or a subagent report starts with
-#   "<task-notification>" (observed 2.1.337); prompt() skips those.
+#   "<task-notification>" (observed 2.1.337); the report of a subagent that hands back
+#   starts with "<agent-message from=" (observed 2.1.352); prompt() skips both.
 # reads-outside: /proc/<pid>/stat field 22 (start time), Linux only.
 # reads-outside: subagent files dirname(transcript_path)/<session_id>/subagents/
 #   agent-<id>.meta.json {description, finished} and agent-<id>.jsonl
@@ -50,7 +51,10 @@ STATE_DIRNAME = "idle-handover"
 PHASE_ARMED = "armed"
 PHASE_CHECKED = "checked"
 PHASE_DONE = "done"
-TASK_NOTIFICATION = "<task-notification>"
+# Prompts the harness itself sends (not the user): a wake or a background report
+# ("<task-notification>", 2.1.337) and a subagent hand-back ("<agent-message from=",
+# 2.1.352). A user message starts with neither.
+HARNESS_PROMPT_PREFIXES = ("<task-notification>", "<agent-message")
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 TAIL_BYTES = 64 * 1024
 
@@ -309,7 +313,7 @@ def stop(data, stderr):
 
 def prompt(data):
     text = data.get("prompt")
-    if isinstance(text, str) and text.lstrip().startswith(TASK_NOTIFICATION):
+    if isinstance(text, str) and text.lstrip().startswith(HARNESS_PROMPT_PREFIXES):
         return 0
     session = _session(data)
     if session is None:
