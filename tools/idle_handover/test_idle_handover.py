@@ -145,6 +145,11 @@ class StopTests(Env):
         self.assertEqual(rc, 2)
         self.assertEqual(out, "")
 
+    def test_threshold_override_for_the_live_run(self):
+        self.set_tokens(5000)
+        with mock.patch.dict(os.environ, {ih.ENV_PREPARE_TOKENS: "1000"}):
+            self.assertEqual(self.stop()[0], 2)
+
     def test_expiry_without_agents_wakes_for_handover_then_silent_until_prompt(self):
         rc, out, err = self.stop()
         self.assertEqual((rc, out), (2, ""))

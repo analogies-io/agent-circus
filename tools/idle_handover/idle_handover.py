@@ -39,6 +39,9 @@ from tools.context_statusline.statusline import (
 IDLE_SECONDS = 1800
 # Environment variable that shortens IDLE_SECONDS (tests and the live acceptance run).
 ENV_IDLE_SECONDS = "IDLE_HANDOVER_TEST_SECONDS"
+# Environment variable that replaces PREPARE_TOKENS here (the live acceptance run, which has no
+# 250k-token session to hand).
+ENV_PREPARE_TOKENS = "IDLE_HANDOVER_TEST_TOKENS"
 # About 2.5 h of warm wakes after the last user message (each keeps the 1 h cache
 # alive at ~0.1x of the context; one cold reload costs ~2x), then the handover.
 MAX_TIMER_RESTARTS = 4
@@ -73,6 +76,13 @@ def idle_seconds():
         return float(os.environ[ENV_IDLE_SECONDS])
     except (KeyError, ValueError):
         return IDLE_SECONDS
+
+
+def prepare_tokens():
+    try:
+        return int(os.environ[ENV_PREPARE_TOKENS])
+    except (KeyError, ValueError):
+        return PREPARE_TOKENS
 
 
 def state_dir():
@@ -246,7 +256,7 @@ def stop(data, stderr):
     if session is None or not isinstance(transcript, str):
         return 0
     reply = last_reply(transcript)
-    if reply is None or reply[0] < PREPARE_TOKENS:
+    if reply is None or reply[0] < prepare_tokens():
         return 0
     state = read_state(session)
     restarts = 0
@@ -273,7 +283,7 @@ def stop(data, stderr):
     if state is None or state.get("pid") != me:
         return 0
     reply = last_reply(transcript)
-    if reply is None or reply[0] < PREPARE_TOKENS:
+    if reply is None or reply[0] < prepare_tokens():
         remove_state(session)
         return 0
     now = time.time()
