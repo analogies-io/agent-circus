@@ -702,6 +702,33 @@ exits 0 and carries no text of the layer.
   In a session, after `/clear`, ask it to quote the session-start instruction that names
   `lead-rules`: it quotes the hook's line.
 
+## The idle handover hooks (Stop timer and UserPromptSubmit)
+
+A lead that works past the handover threshold (`PREPARE_TOKENS`, 250k) and then loses the user
+(a night) would be resumed on a cold cache. Two hooks, one program, `bin/ai/idle-handover`
+(`tools/idle_handover`): `Stop` with `asyncRewake` runs in the background after every main-session
+turn at or above the threshold, sleeps 30 minutes and exits 2, which wakes the idle lead with a text
+to write its handover (process note first) on the warm cache; with subagents still unfinished it
+wakes the lead to check them and restarts, up to 4 times. `UserPromptSubmit` kills the timer when
+the user writes. Below the threshold nothing happens.
+
+- A sandbox needs no entry: its image carries `idle-handover` and the managed settings name both
+  hooks (the seed drops the user's `hooks`). Re-create the sandbox to get them.
+- On the host `ai-sandbox-install` adds both entries to `~/.claude/settings.json` like the
+  `SessionStart` one (appended to an existing list unless an entry ending in
+  `/.ai-sandbox/bin/idle-handover stop` or `... prompt` is there), and the doctor's check 4 reports
+  a missing one. The `Stop` entry needs `asyncRewake: true` and a `timeout` above the idle time
+  (the hook is capped by it; 1900 s):
+
+  ```json
+  "Stop": [ { "hooks": [ { "type": "command", "command": "~/.ai-sandbox/bin/idle-handover stop", "asyncRewake": true, "timeout": 1900 } ] } ],
+  "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "~/.ai-sandbox/bin/idle-handover prompt", "timeout": 10 } ] } ]
+  ```
+
+- State lives in `~/.claude/idle-handover/<session_id>` (or under `CLAUDE_CONFIG_DIR`). A Claude
+  Code release without `asyncRewake` makes the `Stop` entry a plain hook that never wakes the
+  lead; `tests/ai-sandbox/test-idle-hook.sh` scans the installed binary for it.
+
 ## Known limits
 
 - Codex and Gemini CLI are not installed on the host, so their role renders follow
