@@ -710,7 +710,9 @@ A lead that works past the handover threshold (`PREPARE_TOKENS`, 250k) and then 
 turn at or above the threshold, sleeps 30 minutes and exits 2, which wakes the idle lead with a text
 to write its handover (process note first) on the warm cache; with subagents still unfinished it
 wakes the lead to check them and restarts, up to 4 times. `UserPromptSubmit` kills the timer when
-the user writes. Below the threshold nothing happens.
+the user writes. Below the threshold nothing happens. Only a terminal session arms the timer
+(`CLAUDE_CODE_ENTRYPOINT=cli`: interactive or `claude --bg`); print mode (`claude -p`), the Agent
+SDK and IDE sessions never do.
 
 - A sandbox needs no entry: its image carries `idle-handover` and the managed settings name both
   hooks (the seed drops the user's `hooks`). Re-create the sandbox to get them.
