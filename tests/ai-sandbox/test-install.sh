@@ -514,6 +514,7 @@ SETTINGS() { printf '%s/.claude/settings.json' "$HOME"; }
 pj() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(eval(sys.argv[2]),sort_keys=True))' "$(SETTINGS)" "$1"; }
 HOOK_CMD='~/.ai-sandbox/bin/lead-rules-hook'
 STATUS_JSON='{"command": "~/.ai-sandbox/bin/context-statusline", "refreshInterval": 10, "type": "command"}'
+IDLE_HOOKS='"Stop": [{"hooks": [{"type": "command", "command": "~/.ai-sandbox/bin/idle-handover stop"}]}], "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "~/.ai-sandbox/bin/idle-handover prompt"}]}]'
 set_install() { rm -rf "$AI_SANDBOX_ROOT/installed/current" "$AI_SANDBOX_ROOT/installed/rev"; DOCKER_STUB_IMAGES="$(ai_sandbox_image_name base)" inst --from "$S3" main; }
 nbak() { find "$HOME/.claude" -maxdepth 1 -name 'settings.json.bak*' | wc -l | tr -d ' '; }
 
@@ -521,6 +522,12 @@ nbak() { find "$HOME/.claude" -maxdepth 1 -name 'settings.json.bak*' | wc -l | t
 new_home
 rc=$(set_install)
 assert_eq "no settings file: install exit 0" "$rc" 0
+# the idle handover: Stop runs in the background (asyncRewake) with a timeout above the idle time, UserPromptSubmit kills it
+assert_eq "no settings file: Stop entry is the idle-handover timer" "$(pj '[h["command"] for e in d["hooks"]["Stop"] for h in e["hooks"]]')" '["~/.ai-sandbox/bin/idle-handover stop"]'
+assert_eq "no settings file: Stop entry runs asyncRewake" "$(pj 'd["hooks"]["Stop"][0]["hooks"][0]["asyncRewake"]')" 'true'
+assert_eq "no settings file: Stop timeout exceeds the idle time" \
+    "$(python3 -I -c 'import json,sys; sys.path.insert(0, sys.argv[2]); from tools.idle_handover.idle_handover import IDLE_SECONDS; print(json.load(open(sys.argv[1]))["hooks"]["Stop"][0]["hooks"][0]["timeout"] > IDLE_SECONDS)' "$(SETTINGS)" "$REPO_ROOT")" True
+assert_eq "no settings file: UserPromptSubmit entry kills it" "$(pj '[h["command"] for e in d["hooks"]["UserPromptSubmit"] for h in e["hooks"]]')" '["~/.ai-sandbox/bin/idle-handover prompt"]'
 assert_eq "no settings file: statusLine written" "$(pj 'd["statusLine"]')" "$STATUS_JSON"
 assert_eq "no settings file: hook entry written" "$(pj 'd["hooks"]["SessionStart"]')" \
     '[{"hooks": [{"command": "'"$HOOK_CMD"'", "type": "command"}]}]'
@@ -563,13 +570,13 @@ printf '{"hooks": {"SessionStart": [{"matcher": "startup", "hooks": [{"type": "c
 rc=$(set_install)
 assert_eq "hook list: install exit 0" "$rc" 0
 assert_eq "hook list: own entry first, ours appended" "$(pj '[h["hooks"][0]["command"] for h in d["hooks"]["SessionStart"]]')" '["mine", "'"$HOOK_CMD"'"]'
-assert_eq "hook list: other hook events kept" "$(pj 'd["hooks"]["Stop"]')" '[{"hooks": []}]'
+assert_eq "hook list: the user's own Stop entry kept first, ours appended" "$(pj '[d["hooks"]["Stop"][0], d["hooks"]["Stop"][1]["hooks"][0]["command"]]')" '[{"hooks": []}, "~/.ai-sandbox/bin/idle-handover stop"]'
 before=$(sha256sum "$(SETTINGS)"); commit "$S3" "settings three" >/dev/null
 rc=$(set_install)
 assert_eq "hook list: second run does not double the entry" "$(pj 'len(d["hooks"]["SessionStart"])')" 2
 assert_eq "hook list: second run leaves the file as it was" "$(sha256sum "$(SETTINGS)")" "$before"
 new_home; mkdir -p "$HOME/.claude"
-printf '{"hooks": {"SessionStart": [{"matcher": "clear", "hooks": [{"type": "command", "command": "%s"}]}]}, "statusLine": %s}' "$HOOK_CMD" "$STATUS_JSON" > "$(SETTINGS)"
+printf '{"hooks": {"SessionStart": [{"matcher": "clear", "hooks": [{"type": "command", "command": "%s"}]}], %s}, "statusLine": %s}' "$HOOK_CMD" "$IDLE_HOOKS" "$STATUS_JSON" > "$(SETTINGS)"
 before=$(sha256sum "$(SETTINGS)")
 rc=$(set_install)
 assert_eq "same command elsewhere in the list: file untouched" "$(sha256sum "$(SETTINGS)")" "$before"
@@ -577,12 +584,22 @@ assert_eq "same command elsewhere in the list: no backup" "$(nbak)" 0
 # the user's own spelling of the same program (absolute path, $HOME) counts as present
 for spelling in "/home/u/.ai-sandbox/bin/lead-rules-hook" '$HOME/.ai-sandbox/bin/lead-rules-hook'; do
     new_home; mkdir -p "$HOME/.claude"
-    printf '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "%s"}]}]}, "statusLine": %s}' "$spelling" "$STATUS_JSON" > "$(SETTINGS)"
+    printf '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "%s"}]}], "Stop": [{"hooks": [{"type": "command", "command": "%s stop"}]}], "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "%s prompt"}]}]}, "statusLine": %s}' "$spelling" "${spelling%lead-rules-hook}idle-handover" "${spelling%lead-rules-hook}idle-handover" "$STATUS_JSON" > "$(SETTINGS)"
     before=$(sha256sum "$(SETTINGS)")
     rc=$(set_install)
     assert_eq "own spelling $spelling: file untouched" "$(sha256sum "$(SETTINGS)")" "$before"
     assert_eq "own spelling $spelling: no backup" "$(nbak)" 0
 done
+# the two idle-handover events are decided separately: only the missing one is added
+new_home; mkdir -p "$HOME/.claude"
+printf '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "%s"}]}], "Stop": [{"hooks": [{"type": "command", "command": "/home/u/.ai-sandbox/bin/idle-handover stop"}]}]}, "statusLine": %s}' "$HOOK_CMD" "$STATUS_JSON" > "$(SETTINGS)"
+rc=$(set_install)
+assert_eq "own Stop entry kept alone, UserPromptSubmit added" "$(pj '[len(d["hooks"]["Stop"]), len(d["hooks"]["UserPromptSubmit"])]')" '[1, 1]'
+# an idle-handover command with another subcommand is not ours
+new_home; mkdir -p "$HOME/.claude"
+printf '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/x/.ai-sandbox/bin/idle-handover prompt"}]}]}}' > "$(SETTINGS)"
+rc=$(set_install)
+assert_eq "idle-handover with another subcommand under Stop is not ours: entry appended" "$(pj 'len(d["hooks"]["Stop"])')" 2
 # a different program with a similar name is not ours
 new_home; mkdir -p "$HOME/.claude"
 printf '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/x/.ai-sandbox/bin/lead-rules-hook-other"}]}]}}' > "$(SETTINGS)"

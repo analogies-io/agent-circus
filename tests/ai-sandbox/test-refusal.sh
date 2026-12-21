@@ -77,6 +77,11 @@ out=$(cd "$t/ctx" && env -u AI_SANDBOX_ROOT HOME="$stamped" bash "$t/ctx/lead-ru
 assert_contains "lead-rules-hook with no lib beside it does not refuse and prints its line" "$out" "lead-rules"
 assert_contains "and exits 0" "$out" "rc=0"
 
+# And the idle-handover wrapper: with no lib beside it, no refusal (it exits 0 silently with no tools/ at all).
+cp "$REPO_ROOT/bin/ai/idle-handover" "$t/ctx/"
+rc=$(cd "$t/ctx" && env -u AI_SANDBOX_ROOT HOME="$stamped" bash "$t/ctx/idle-handover" stop </dev/null >/dev/null 2>&1; echo $?)
+assert_eq "idle-handover with no lib beside it does not refuse" "$rc" 0
+
 # update-antigravity-ide.sh through sudo: HOME is root's, SUDO_USER names the invoking user,
 # whose home the user lookup gives. A stub getent on PATH serves the lookup.
 printf '%s\n' "$(dirname "$REPO_ROOT")" > "$stamped/.ai-sandbox/x-agent/project-path"

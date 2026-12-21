@@ -103,6 +103,16 @@ assert_eq "managed settings run lead-rules-hook at session start, with no matche
 assert_contains "lead-rules-hook is installed in the image" "$df" 'COPY lead-rules-hook /usr/local/bin/lead-rules-hook'
 assert_contains "lead-rules-hook is made executable (in the chmod list)" "$df" '                /usr/local/bin/lead-rules-hook \'
 assert_file     "lead-rules-hook is in the build context"   "$build/lead-rules-hook"
+# The idle handover (Stop asyncRewake timer, UserPromptSubmit killer): wrapper in the image, entries in the managed settings.
+assert_eq "managed settings run the idle-handover Stop timer in the background, with a timeout above the idle time" \
+    "$(python3 -c 'import json,sys; sys.path.insert(0, sys.argv[2]); from tools.idle_handover.idle_handover import IDLE_SECONDS; e=json.load(open(sys.argv[1]))["hooks"]["Stop"]; h=e[0]["hooks"][0]; print(len(e), len(e[0]["hooks"]), h["command"], h["asyncRewake"], h["timeout"] > IDLE_SECONDS)' "$build/claude-managed-settings.json" "$REPO_ROOT" 2>&1)" \
+    '1 1 idle-handover stop True True'
+assert_eq "managed settings run idle-handover on every user message" \
+    "$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["hooks"]["UserPromptSubmit"]; h=e[0]["hooks"][0]; print(len(e), len(e[0]["hooks"]), h["command"])' "$build/claude-managed-settings.json" 2>&1)" \
+    '1 1 idle-handover prompt'
+assert_contains "idle-handover is installed in the image" "$df" 'COPY idle-handover /usr/local/bin/idle-handover'
+assert_contains "idle-handover is made executable (in the chmod list)" "$df" '                /usr/local/bin/idle-handover \'
+assert_file     "idle-handover is in the build context"   "$build/idle-handover"
 assert_contains "corepack shims are enabled"             "$df" 'corepack enable'
 assert_contains "pnpm and yarn are pre-warmed"           "$df" 'corepack prepare pnpm@latest yarn@stable --activate'
 assert_contains "corepack cache is shared, not root's"   "$df" 'COREPACK_HOME=/usr/local/share/corepack'

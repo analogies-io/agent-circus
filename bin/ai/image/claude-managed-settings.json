@@ -1,7 +1,11 @@
 {
   "permissions": { "allow": ["Bash(agy -p *)", "Bash(agy models)", "Bash(ai-delegate *)"] },
   "statusLine": { "type": "command", "command": "context-statusline", "refreshInterval": 10 },
-  "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "lead-rules-hook" } ] } ] },
+  "hooks": {
+    "SessionStart": [ { "hooks": [ { "type": "command", "command": "lead-rules-hook" } ] } ],
+    "Stop": [ { "hooks": [ { "type": "command", "command": "idle-handover stop", "asyncRewake": true, "timeout": 1900 } ] } ],
+    "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "idle-handover prompt", "timeout": 10 } ] } ]
+  },
   "autoMode": {
     "allow": [
       "$defaults",

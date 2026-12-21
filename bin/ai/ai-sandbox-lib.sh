@@ -1135,19 +1135,27 @@ PYEOF
 $prog" "$1"
 }
 
-# The Claude Code settings rule, Python source defined once (as ai_sandbox_display_rule_py is): the two
+# The Claude Code settings rule, Python source defined once (as ai_sandbox_display_rule_py is): the
 # entries, how a file is read and what its state is. The writer below acts on it and the doctor's check 4
 # reports from it, so what the doctor calls fixable by ai-sandbox-install is what the writer fixes.
-# settings_state(data) -> (statusLine: missing | other | ours, SessionStart hook: missing | present |
-# bad-hooks | bad-sessionstart); a "bad" shape is kept by the writer and has to be fixed by hand.
+# settings_state(data) -> (statusLine: missing | other | ours, {event: missing | present | bad-hooks |
+# bad-list} for every event of HOOKS); a "bad" shape is kept by the writer and has to be fixed by hand.
 ai_sandbox_claude_settings_rule_py() {
     cat <<'PY'
 import json
 STATUS = {"type": "command", "command": "~/.ai-sandbox/bin/context-statusline", "refreshInterval": 10}
-HOOK_CMD = "~/.ai-sandbox/bin/lead-rules-hook"
-# the user may spell the path absolute or with $HOME; the same program, so not added twice
-HOOK_SUFFIX = "/.ai-sandbox/bin/lead-rules-hook"
-HOOK = {"hooks": [{"type": "command", "command": HOOK_CMD}]}
+# the user may spell a path absolute or with $HOME; the same program, so not added twice (the suffix decides)
+# reads-outside: Claude Code runs these commands from ~/.claude/settings.json; the Stop entry's asyncRewake and
+# timeout are what make idle-handover the idle timer (tools/idle_handover), and its timeout has to exceed
+# IDLE_SECONDS there (a test pins it; this file cannot import the module).
+HOOKS = {
+    "SessionStart": ("lead-rules-hook", "~/.ai-sandbox/bin/lead-rules-hook", "/.ai-sandbox/bin/lead-rules-hook", {}),
+    "Stop": ("idle-handover", "~/.ai-sandbox/bin/idle-handover stop", "/.ai-sandbox/bin/idle-handover stop", {"asyncRewake": True, "timeout": 1900}),
+    "UserPromptSubmit": ("idle-handover", "~/.ai-sandbox/bin/idle-handover prompt", "/.ai-sandbox/bin/idle-handover prompt", {"timeout": 10}),
+}
+def hook_entry(event):
+    cmd, extra = HOOKS[event][1], HOOKS[event][3]
+    return {"hooks": [dict({"type": "command", "command": cmd}, **extra)]}
 def settings_load(path):
     """The settings object of an existing file; an empty file is {}. ValueError or OSError otherwise."""
     raw = open(path, encoding="utf-8").read()
@@ -1155,22 +1163,25 @@ def settings_load(path):
     if not isinstance(data, dict):
         raise ValueError("the top level is not an object")
     return data
+def hook_state(data, event):
+    if "hooks" in data and not isinstance(data["hooks"], dict): return "bad-hooks"
+    lst = data.get("hooks", {}).get(event, [])
+    if not isinstance(lst, list): return "bad-list"
+    suffix = HOOKS[event][2]
+    present = any(isinstance(e, dict) and isinstance(e.get("hooks"), list)
+                  and any(isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"].endswith(suffix) for h in e["hooks"])
+                  for e in lst)
+    return "present" if present else "missing"
 def settings_state(data):
     if "statusLine" not in data: status = "missing"
     elif data["statusLine"] != STATUS: status = "other"
     else: status = "ours"
-    if "hooks" in data and not isinstance(data["hooks"], dict): return status, "bad-hooks"
-    lst = data.get("hooks", {}).get("SessionStart", [])
-    if not isinstance(lst, list): return status, "bad-sessionstart"
-    present = any(isinstance(e, dict) and isinstance(e.get("hooks"), list)
-                  and any(isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"].endswith(HOOK_SUFFIX) for h in e["hooks"])
-                  for e in lst)
-    return status, "present" if present else "missing"
+    return status, {event: hook_state(data, event) for event in HOOKS}
 PY
 }
 
-# The host's Claude Code settings: adds the statusLine entry and the SessionStart
-# lead-rules-hook entry to <settings file> when absent. A different statusLine or an
+# The host's Claude Code settings: adds the statusLine entry and the hook entries (SessionStart
+# lead-rules-hook, Stop and UserPromptSubmit idle-handover) to <settings file> when absent. A different statusLine or an
 # unmergeable hooks shape is kept and warned about; an unreadable or non-object file is left
 # untouched (return 1, never fatal to the caller). A change is backed up first, written by a
 # rename and checked by reading it back.
@@ -1195,20 +1206,22 @@ else:
     data = {}
 
 changes = []
-status, hook = settings_state(data)
+status, states = settings_state(data)
 if status == "missing":
     data["statusLine"] = STATUS
     changes.append("statusLine")
 elif status == "other":
     warn("%s already has a different statusLine; kept (to use ours: %s)" % (path, json.dumps(STATUS)))
-if hook == "bad-hooks":
-    warn("%s: hooks is not an object; the SessionStart entry was not added" % path)
-elif hook == "bad-sessionstart":
-    warn("%s: hooks.SessionStart is not a list; kept, the SessionStart entry was not added" % path)
-elif hook == "missing":
-    hooks = data.setdefault("hooks", {})
-    hooks["SessionStart"] = hooks.get("SessionStart", []) + [HOOK]
-    changes.append("SessionStart lead-rules-hook")
+if "bad-hooks" in states.values():
+    warn("%s: hooks is not an object; no hook entry was added" % path)
+else:
+    for event, state in states.items():
+        if state == "bad-list":
+            warn("%s: hooks.%s is not a list; kept, the %s entry was not added" % (path, event, event))
+        elif state == "missing":
+            hooks = data.setdefault("hooks", {})
+            hooks[event] = hooks.get(event, []) + [hook_entry(event)]
+            changes.append("%s %s" % (event, HOOKS[event][0]))
 
 if not changes:
     sys.exit(0)

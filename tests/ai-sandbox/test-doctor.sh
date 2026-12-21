@@ -100,6 +100,16 @@ expect_finding "invalid settings JSON" "is not valid JSON" "ai-sandbox-install"
 healthy; printf '{}\n' > "$HOME/.claude/settings.json"
 expect_finding "settings without the entries" "has no statusLine entry"
 assert_contains "and no hook entry" "$(cat "$T/out")" "no SessionStart lead-rules-hook entry"
+assert_contains "and no Stop entry" "$(cat "$T/out")" "no Stop idle-handover entry"
+assert_contains "and no UserPromptSubmit entry" "$(cat "$T/out")" "no UserPromptSubmit idle-handover entry"
+healthy; python3 -I - "$HOME/.claude/settings.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); del d["hooks"]["Stop"]
+json.dump(d, open(sys.argv[1], "w"))
+PY
+expect_finding "settings without the Stop entry" "has no Stop idle-handover entry" "ai-sandbox-install"
+ai_sandbox_write_claude_settings "$HOME/.claude/settings.json" >/dev/null 2>&1
+assert_eq "after the writer ran the doctor is satisfied with the Stop entry" "$(doctor)" 0
 healthy; rm -f "${HOME:?}/.claude/settings.json"
 expect_finding "no settings file" "does not exist"
 healthy; python3 -I - "$HOME/.claude/settings.json" <<'PY'
@@ -111,6 +121,10 @@ rc=$(doctor); assert_eq "a statusLine of the user's: exit 0, an info line" "$rc"
 assert_contains "the info line" "$(cat "$T/out")" "has a statusLine of your own"
 healthy; printf '#!/usr/bin/env bash\nexit 1\n' > "$AI_SANDBOX_ROOT/installed/rev/test/bin/ai/lead-rules-hook"
 expect_finding "a hook program that fails" "does not exit 0"
+healthy; printf '#!/usr/bin/env bash\nexit 1\n' > "$AI_SANDBOX_ROOT/installed/rev/test/bin/ai/idle-handover"
+expect_finding "an idle-handover program that fails" "idle-handover" "ai-sandbox-install"
+healthy; rm -f "${AI_SANDBOX_ROOT:?}/installed/rev/test/bin/ai/idle-handover"
+expect_finding "an idle-handover program that is missing" "is not there or not executable"
 
 # --- check 5: shared knowledge -------------------------------------------------------------------------------------------
 healthy; rc=$(doctor)
