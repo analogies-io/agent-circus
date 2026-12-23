@@ -48,6 +48,7 @@ ai_sandbox_remote_slug_key() {   # <url>
     ai_sandbox_slug_key "$(printf '%s' "$u" | awk -F/ 'NF >= 2 { print $(NF-1) "/" $NF }')"
 }
 
+# reads-outside: the user may edit <sandbox dir>/repos by hand (PROJECT_MAP.md coupling register).
 ai_sandbox_repos_file() { printf '%s/repos' "$1"; }   # <sandbox dir>
 
 # 0 when <line> is a line of the list: role|service|slug|dir|options.
