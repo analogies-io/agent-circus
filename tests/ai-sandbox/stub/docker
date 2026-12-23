@@ -224,7 +224,10 @@ JSON
             */sandbox-git-credentials)
                 [ -z "${DOCKER_STUB_DELIVERY_FAIL:-}" ] || exit 1
                 c="${DOCKER_STUB_LOG:?}.creds-${*: -2:1}"
+                # DOCKER_STUB_DELIVERY_DELAY=<s>: the program takes that long; its begin and end are logged.
+                [ -z "${DOCKER_STUB_DELIVERY_DELAY:-}" ] || { echo delivery-begin >> "$DOCKER_STUB_LOG"; sleep "$DOCKER_STUB_DELIVERY_DELAY"; }
                 cat > "$c.$$" && mv -f "$c.$$" "$c"
+                [ -z "${DOCKER_STUB_DELIVERY_DELAY:-}" ] || echo delivery-end >> "$DOCKER_STUB_LOG"
                 exit 0 ;;
         esac
         prev=""; sks=""; name=""

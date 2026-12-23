@@ -571,6 +571,12 @@ assert_eq "the healthy owner is not renewed for it" "$(requests acme)" 1
 assert_eq "and stays in the set" "$(delivered)" "acme/app.git"
 rm -f "$S/a"; wait "$A"
 unset CURL_STUB_TOKEN_OWNER CURL_STUB_TOKEN_MUTATE CURL_STUB_TOKEN_CODE
+# two deliveries at once: one after the other
+one; fresh
+for i in 1 2; do ( cd "$P2" && DOCKER_STUB_RUNNING=true DOCKER_STUB_DELIVERY_DELAY=1 bash "$AI_SANDBOX_ROOT/bin/ai-sandbox-repos" refresh >/dev/null 2>&1 ) & done
+wait
+assert_eq "concurrent deliveries are serialised" "$(grep -o 'delivery-[a-z]*' "$DOCKER_STUB_LOG" | paste -sd' ' -)" \
+    "delivery-begin delivery-end delivery-begin delivery-end"
 
 assert_eq "no token in docker's arguments, the refresher's too" "$(grep -c ghs_stubtoken "$DOCKER_STUB_LOG")" 0
 assert_eq "no token in any file under HOME after deliveries" "$(home_tokens)" ""

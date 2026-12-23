@@ -453,7 +453,7 @@ ai_sandbox_status_repo_lines() {   # <sandbox dir>
 # 0 handed over; 1 nothing to do (no list, or not running); 2 the sandbox cannot receive (it must
 # be re-created); 3 handed over what there is, the keyring gave no key; 4 nothing handed over.
 ai_sandbox_tokens_deliver() {   # <sandbox dir>
-    local dir=$1 name rc=0 text
+    local dir=$1 name rc=0 text lock
     name=$(basename "$dir")
     AI_SANDBOX_TOKEN_FAILED=0
     [ -e "$(ai_sandbox_repos_file "$dir")" ] || return 1
@@ -472,6 +472,17 @@ ai_sandbox_tokens_deliver() {   # <sandbox dir>
         return 2
     fi
     ai_sandbox_tokens_issue "$dir" || rc=$?
+    # Every delivery hands over and writes the status under this lock, so that the set inside and
+    # the status cannot disagree. Its own lock: not the start lock, not the refresher's.
+    exec {lock}>>"$dir/delivery.lock" && flock "$lock" || return 4
+    ai_sandbox_tokens_hand_over "$dir" "$name" "$rc" || rc=$?
+    exec {lock}>&-
+    return "$rc"
+}
+
+# The locked part of a delivery; returns the pass's status.
+ai_sandbox_tokens_hand_over() {   # <sandbox dir> <container> <status of the issue>
+    local dir=$1 name=$2 rc=$3
     if [ "$rc" -eq 1 ]; then   # the list cannot be read: the set inside is left as it is
         ai_sandbox_status_write "$dir" "$AI_SANDBOX_TOKEN_STATUS$(ai_sandbox_status_repo_lines "$dir")"
         return 4
