@@ -241,8 +241,19 @@ ai_sandbox_github_token() {   # <assertion> <installation id> <owner> <request b
 # The record this process last delivered for each owner (lowercase): token, expiry, the
 # repositories it covers. Memory only, so a refused or failed refresh can send it until it
 # expires, and a process that has delivered nothing sends nothing for that owner.
+# Beside it: the repositories that record was asked for, and the owners whose last request failed.
 declare -gA AI_SANDBOX_HELD_TOKEN=() AI_SANDBOX_HELD_EXPIRES=() AI_SANDBOX_HELD_REPOS=()
-ai_sandbox_tokens_forget() { AI_SANDBOX_HELD_TOKEN=() AI_SANDBOX_HELD_EXPIRES=() AI_SANDBOX_HELD_REPOS=(); }
+declare -gA AI_SANDBOX_HELD_ASKED=() AI_SANDBOX_FAILED_OWNER=()
+ai_sandbox_tokens_forget() {
+    AI_SANDBOX_HELD_TOKEN=() AI_SANDBOX_HELD_EXPIRES=() AI_SANDBOX_HELD_REPOS=()
+    AI_SANDBOX_HELD_ASKED=() AI_SANDBOX_FAILED_OWNER=()
+}
+ai_sandbox_tokens_drop() {   # <owner>
+    unset "AI_SANDBOX_HELD_TOKEN[$1]" "AI_SANDBOX_HELD_EXPIRES[$1]" "AI_SANDBOX_HELD_REPOS[$1]" \
+        "AI_SANDBOX_HELD_ASKED[$1]"
+}
+# The time a held token must outlive to be left alone.
+ai_sandbox_tokens_soon() { date -u -d "+$AI_SANDBOX_REFRESH_MARGIN seconds" +%Y-%m-%dT%H:%M:%SZ; }
 
 ai_sandbox_credential_record() {   # <slug> <token>
     printf 'protocol=https\nhost=%s\npath=%s.git\nusername=x-access-token\npassword=%s\n\n' \
@@ -252,7 +263,9 @@ ai_sandbox_credential_record() {   # <slug> <token>
 # One token per owner for the sandbox's confirmed GitHub repositories.
 # Sets AI_SANDBOX_TOKEN_STREAM (git-credential records: the whole set the sandbox is to hold)
 # and AI_SANDBOX_TOKEN_STATUS (the text of status/credentials, C-STATUS). Call it in the shell
-# that keeps the held records, never in a subshell.
+# that keeps the held records, never in a subshell. With AI_SANDBOX_TOKEN_REUSE=1 (a refresher's
+# tick) a held record stands, unasked, while its owner's repositories are unchanged, its last
+# request did not fail and it is not yet due; every other pass asks for every owner.
 # 0 done, whatever GitHub said; 1 the list cannot be read; 3 the keyring gives no key.
 ai_sandbox_tokens_issue() {   # <sandbox dir>
     local text line service slug options owner state=ok rc=0 r
@@ -279,10 +292,11 @@ ai_sandbox_tokens_issue() {   # <sandbox dir>
         confirmed[$owner]+="$slug "
     done <<<"$text"
 
-    # an owner that left the list leaves no held record behind
-    for owner in "${!AI_SANDBOX_HELD_EXPIRES[@]}"; do
-        [ -n "${confirmed[$owner]:-}" ] \
-            || unset "AI_SANDBOX_HELD_TOKEN[$owner]" "AI_SANDBOX_HELD_EXPIRES[$owner]" "AI_SANDBOX_HELD_REPOS[$owner]"
+    # an owner that left the list leaves nothing behind
+    for owner in "${!AI_SANDBOX_HELD_EXPIRES[@]}" "${!AI_SANDBOX_FAILED_OWNER[@]}"; do
+        [ -z "${confirmed[$owner]:-}" ] || continue
+        ai_sandbox_tokens_drop "$owner"
+        unset "AI_SANDBOX_FAILED_OWNER[$owner]"
     done
     for owner in "${owners[@]}"; do
         ai_sandbox_tokens_owner "$owner" "${confirmed[$owner]}" || rc=3
@@ -319,26 +333,35 @@ ai_sandbox_worse_state() {   # <state> <state>
 # One owner's part of ai_sandbox_tokens_issue, on that function's locals: the request, then the
 # new record or the held one. 1 when the keyring gives no key.
 ai_sandbox_tokens_owner() {   # <owner> <confirmed slugs>
-    local owner=$1 client jwt id out body names="" slug first rc=0 why="" reason="" kind=warn
+    local owner=$1 client jwt id out="" body names="" slug first rc=0 why="" reason="" kind=warn
     local -a slugs
     read -r -a slugs <<<"$2"
     first=${slugs[0]}
     for slug in "${slugs[@]}"; do names+="${names:+,}\"${slug#*/}\""; done
     body="{\"repositories\":[$names],\"permissions\":$AI_SANDBOX_GITHUB_PERMISSIONS}"
 
-    if ! client=$(ai_sandbox_github_client_id "$owner"); then rc=4
+    if [ "${AI_SANDBOX_TOKEN_REUSE:-0}" -eq 1 ] && [ -z "${AI_SANDBOX_FAILED_OWNER[$owner]:-}" ] \
+        && [ "${AI_SANDBOX_HELD_ASKED[$owner]:-}" = "$2" ] \
+        && [[ ${AI_SANDBOX_HELD_EXPIRES[$owner]} > $(ai_sandbox_tokens_soon) ]]; then
+        :   # the held record stands
+    elif ! client=$(ai_sandbox_github_client_id "$owner"); then rc=4
     elif ! jwt=$(ai_sandbox_github_assertion "$client"); then rc=3
     else
         id=$(ai_sandbox_github_installation "$first" "$jwt") || rc=$?
         if [ "$rc" -eq 0 ]; then out=$(ai_sandbox_github_token "$jwt" "$id" "$owner" "$body") || rc=$?; fi
     fi
     case $rc in
-        0)  # token, expiry, repositories: split by expansion, since a here-string may be a
-            # temporary file (bash before 5.1) and the token never goes to disk
-            AI_SANDBOX_HELD_TOKEN[$owner]=${out%%$'\n'*}
-            out=${out#*$'\n'}
-            AI_SANDBOX_HELD_EXPIRES[$owner]=${out%%$'\n'*}
-            AI_SANDBOX_HELD_REPOS[$owner]=" ${out#*$'\n'} " ;;
+        0)  # no output: the held record stood. Else token, expiry, repositories: split by
+            # expansion, since a here-string may be a temporary file (bash before 5.1) and the
+            # token never goes to disk
+            if [ -n "$out" ]; then
+                AI_SANDBOX_HELD_TOKEN[$owner]=${out%%$'\n'*}
+                out=${out#*$'\n'}
+                AI_SANDBOX_HELD_EXPIRES[$owner]=${out%%$'\n'*}
+                AI_SANDBOX_HELD_REPOS[$owner]=" ${out#*$'\n'} "
+                AI_SANDBOX_HELD_ASKED[$owner]=$2
+            fi
+            unset "AI_SANDBOX_FAILED_OWNER[$owner]" ;;
         1)  reason=not-installed why="the app is not installed on $first (or on every listed repository of this owner)" kind=refused ;;
         2)  reason=offline why="no usable answer from GitHub" kind=offline ;;
         3)  reason=keyring why="the keyring gives no key for the app" ;;
@@ -350,11 +373,12 @@ ai_sandbox_tokens_owner() {   # <owner> <confirmed slugs>
 
     if [ "$rc" -ne 0 ]; then
         AI_SANDBOX_TOKEN_FAILED=1
+        AI_SANDBOX_FAILED_OWNER[$owner]=1
         state=$(ai_sandbox_worse_state "$state" "$kind")
         causes+=("$owner: $why")
         # the held record, while it lives
         if ! [[ ${AI_SANDBOX_HELD_EXPIRES[$owner]:-} > $(date -u +%Y-%m-%dT%H:%M:%SZ) ]]; then
-            unset "AI_SANDBOX_HELD_TOKEN[$owner]" "AI_SANDBOX_HELD_EXPIRES[$owner]" "AI_SANDBOX_HELD_REPOS[$owner]"
+            ai_sandbox_tokens_drop "$owner"
         fi
     fi
 
@@ -474,7 +498,7 @@ ai_sandbox_refresh_due() {   # <sandbox dir>
     [ "$text" = "${AI_SANDBOX_ISSUED_LIST:-}" ] && [ "${AI_SANDBOX_TOKEN_FAILED:-0}" -eq 0 ] || return 0
     ! grep -qE '^repo=[^ ]+ missing=(offline|refused|response|credentials|keyring|not-installed)$' \
         "$(ai_sandbox_status_file "$1")" 2>/dev/null || return 0
-    soon=$(date -u -d "+$AI_SANDBOX_REFRESH_MARGIN seconds" +%Y-%m-%dT%H:%M:%SZ)
+    soon=$(ai_sandbox_tokens_soon)
     for e in "${AI_SANDBOX_HELD_EXPIRES[@]}"; do
         [[ $e > $soon ]] || return 0
     done
@@ -497,7 +521,7 @@ ai_sandbox_refresh_loop() {   # <sandbox dir> <parent pid>
         if [ "$working" = no ]; then
             waited=yes
         elif ai_sandbox_refresh_due "$dir"; then
-            rc=0; ai_sandbox_tokens_deliver "$dir" || rc=$?
+            rc=0; AI_SANDBOX_TOKEN_REUSE=1 ai_sandbox_tokens_deliver "$dir" || rc=$?
         fi
         sleep "$AI_SANDBOX_REFRESH_TICK" {lock}>&- &
         nap=$!

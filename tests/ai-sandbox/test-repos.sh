@@ -561,7 +561,16 @@ asked=$(requests acme) handed=$(logged sandbox-git-credentials); sleep 3
 assert_eq "a removed owner: the remaining token is left alone" "$(requests acme)" "$asked"
 assert_eq "and nothing more is delivered" "$(logged sandbox-git-credentials)" "$handed"
 rm -f "$S/a"; wait "$A"
-unset CURL_STUB_TOKEN_OWNER CURL_STUB_TOKEN_MUTATE
+# a refused owner is retried alone
+list2 "project|github|acme/app|.|$C" "extra|github|other/tool|tool|$C"
+fresh; : > "$CURL_STUB_STATE/bodies"
+export CURL_STUB_TOKEN_MUTATE= CURL_STUB_TOKEN_CODE=422
+entry "$S/a"; A=$!
+assert_eq "the refused owner is retried" "$(until_true '[ "$(requests other)" -ge 4 ]' && echo yes)" yes
+assert_eq "the healthy owner is not renewed for it" "$(requests acme)" 1
+assert_eq "and stays in the set" "$(delivered)" "acme/app.git"
+rm -f "$S/a"; wait "$A"
+unset CURL_STUB_TOKEN_OWNER CURL_STUB_TOKEN_MUTATE CURL_STUB_TOKEN_CODE
 
 assert_eq "no token in docker's arguments, the refresher's too" "$(grep -c ghs_stubtoken "$DOCKER_STUB_LOG")" 0
 assert_eq "no token in any file under HOME after deliveries" "$(home_tokens)" ""
