@@ -173,6 +173,7 @@ rm -f "$W/status/credentials"
 asis "no list, no set: gh as before" "$https" issue list
 
 # --- the two sides of one format: what the host's token issue writes is what the image reads
+. "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"   # again: its paths follow the fake HOME
 . "$REPO_ROOT/bin/ai/ai-sandbox-git.sh"
 mkdir -p "$W/sdir" "$W/gh-state"
 printf 'project|github|acme/app|.|prefix=agent/,default=merge,pipelines=issues:2026-01-02\nextra|github|acme/bare|bare|\n' > "$W/sdir/repos"
