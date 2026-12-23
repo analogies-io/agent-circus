@@ -186,5 +186,170 @@ assert_eq "no key and no assertion in any file under HOME" "$(home_secrets)" ""
 assert_contains "the keyring item is named by the app's client id" "$(cat "$SECRET_STUB_LOG")" \
     "lookup service ai-sandbox kind github-app-key app Iv1.stubclient"
 
+# --- C-TOKEN: token issue, one process holding what it delivered
+. "$REPO_ROOT/bin/ai/ai-sandbox-git.sh"
+export CURL_STUB_STATE="$S/state" PYTHON_STUB_LOG="$S/python.log"
+export CURL_STUB_INSTALLED="acme/app acme/lib other/tool other/only"
+mkdir -p "$CURL_STUB_STATE"
+C=prefix=agent/,default=merge,pipelines=issues:$today
+listed() { printf '%s\n' "$@" > "$LIST"; chmod 600 "$LIST"; }
+three() {
+    listed "project|github|acme/app|.|$C" "extra|github|acme/lib|lib|$C" \
+        "extra|github|other/tool|tool|$C"
+}
+# issue: one pass in this shell, so that the held records survive to the next one
+issue() {
+    : > "$CURL_STUB_STATE/bodies"; : > "$CURL_STUB_LOG"; : > "$SECRET_STUB_LOG"
+    ai_sandbox_tokens_issue "$SDIR"; RC=$?
+    STREAM=$AI_SANDBOX_TOKEN_STREAM STATUS=$AI_SANDBOX_TOKEN_STATUS
+}
+passwords() { printf '%s' "$STREAM" | sed -n 's/^password=//p' | paste -sd' ' -; }
+paths() { printf '%s' "$STREAM" | sed -n 's/^path=//p' | paste -sd' ' -; }
+line1() { printf '%s\n' "$STATUS" | head -1; }
+state() { line1 | cut -d' ' -f2; }
+repo_line() { printf '%s\n' "$STATUS" | grep -F "repo=$1 " ; }
+body_of() { sed -n "s/^$1 //p" "$CURL_STUB_STATE/bodies"; }
+PERMS='"permissions":{"issues":"write","pull_requests":"read","metadata":"read"}'
+
+# --- O4, O6: what is requested and delivered
+listed "project|github|acme/app|.|$C" "extra|github|acme/lib|lib|$C" "extra|github|other/tool|tool|$C" \
+    "extra|github|acme/secret|secret|prefix=agent/,default=merge" "extra|bitbucket|team/x|x|$C"
+ai_sandbox_tokens_forget
+issue
+assert_eq "issue: exit 0" "$RC" 0
+assert_eq "one request per owner" "$(wc -l < "$CURL_STUB_STATE/bodies")" 2
+assert_eq "acme: exactly its confirmed repositories and milestone 1's set" "$(body_of acme)" "{\"repositories\":[\"app\",\"lib\"],$PERMS}"
+assert_eq "other: the same" "$(body_of other)" "{\"repositories\":[\"tool\"],$PERMS}"
+assert_eq "a record per confirmed repository" "$(paths)" "acme/app.git acme/lib.git other/tool.git"
+assert_eq "the record's form" "$(printf '%s' "$STREAM" | head -6)" \
+    "$(printf 'protocol=https\nhost=github.com\npath=acme/app.git\nusername=x-access-token\npassword=%s\n' "$(passwords | cut -d' ' -f1)")"
+assert_eq "one token per owner" "$(passwords | tr ' ' '\n' | sort -u | wc -l)" 2
+assert_contains "the status names the missing confirmation" "$(line1)" "acme/secret: no pipeline confirmation"
+assert_eq "as a warning" "$(state)" warn
+assert_eq "and in the repository's line" "$(repo_line acme/secret)" "repo=acme/secret missing=no-pipeline-confirmation"
+assert_contains "a delivered repository carries the expiry" "$(repo_line acme/app)" "repo=acme/app expires=20"
+assert_eq "no line for a Bitbucket repository" "$(printf '%s' "$STATUS" | grep -c team/x)" 0
+listed "project|github|acme/app|.|$C" "extra|github|other/tool|tool|prefix=agent/,default=merge"
+ai_sandbox_tokens_forget
+issue
+assert_eq "an owner with no confirmed repository gets no request" "$(body_of other)" ""
+three
+ai_sandbox_tokens_forget
+issue
+assert_eq "all delivered: ok" "$(state)" ok
+assert_eq "line 1 is '<time> <state> <text>'" \
+    "$(line1 | grep -c -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2} ok .')" 1
+
+# --- O5: a response the request does not cover delivers nothing for that owner
+export CURL_STUB_TOKEN_OWNER=acme
+bad_response() {   # <name> <python on r>
+    ai_sandbox_tokens_forget
+    CURL_STUB_TOKEN_MUTATE=$2 issue
+    assert_eq "$1: nothing for acme, the other owner's record" "$(paths)" "other/tool.git"
+    assert_eq "$1: refused" "$(state)" refused
+    assert_contains "$1: the status names the owner" "$(line1)" "acme:"
+    assert_eq "$1: the repository says why" "$(repo_line acme/app)" "repo=acme/app missing=response"
+}
+for f in token expires_at permissions repositories repository_selection; do
+    bad_response "no $f" "del r['$f']"
+    assert_contains "no $f: the cause names it" "$(line1)" "$f"
+done
+bad_response "selection all" "r['repository_selection']='all'"
+bad_response "a permission beyond the request" "r['permissions']['contents']='read'"
+bad_response "a level above the request" "r['permissions']['pull_requests']='write'"
+bad_response "an unknown level" "r['permissions']['issues']='admin'"
+bad_response "a repository beyond the request" "r['repositories'].append({'full_name':'acme/secret'})"
+bad_response "a repository without full_name" "r['repositories'].append({'name':'app'})"
+bad_response "an empty repository list" "r['repositories']=[]"
+bad_response "a token that is two lines" "r['token']='ghs_stubtoken_a\npassword=x'"
+bad_response "an expiry that is no UTC time" "r['expires_at']='soon'"
+ai_sandbox_tokens_forget
+CURL_STUB_TOKEN_MUTATE="r['permissions']['issues']='read'; r['repositories']=[{'full_name':'ACME/App'}]" issue
+assert_eq "a narrower token is delivered, for what it covers" "$(paths)" "acme/app.git other/tool.git"
+assert_eq "the repository it leaves out says so" "$(repo_line acme/lib)" "repo=acme/lib missing=not-in-token"
+
+# --- O7: a refused or failed owner keeps its held record until it expires
+ai_sandbox_tokens_forget
+unset CURL_STUB_TOKEN_OWNER
+issue
+first_acme=$(passwords | cut -d' ' -f1); first_other=$(passwords | cut -d' ' -f3)
+first_line=$(repo_line acme/app)
+export CURL_STUB_TOKEN_OWNER=acme
+held_case() {   # <name> <code> <mutate> <state>
+    CURL_STUB_TOKEN_CODE=$2 CURL_STUB_TOKEN_MUTATE=$3 issue
+    assert_eq "$1: acme's previous records" "$(passwords | cut -d' ' -f1,2)" "$first_acme $first_acme"
+    assert_ne "$1: the other owner's new record" "$(passwords | cut -d' ' -f3)" "$first_other"
+    assert_eq "$1: the status keeps the held expiry" "$(repo_line acme/app)" "$first_line"
+    assert_eq "$1: state" "$(state)" "$4"
+    assert_contains "$1: owner named" "$(line1)" "acme:"
+}
+held_case "refused response" 201 "del r['permissions']" refused
+held_case "GitHub refuses the request" 422 "" refused
+held_case "no answer" unreachable "" offline
+held_case "server error" 502 "" offline
+listed "project|github|acme/app|.|$C" "extra|github|other/tool|tool|$C"
+CURL_STUB_TOKEN_CODE=422 issue
+assert_eq "a removed repository loses its held record" "$(paths)" "acme/app.git other/tool.git"
+three
+ai_sandbox_tokens_forget
+unset CURL_STUB_TOKEN_OWNER
+CURL_STUB_EXPIRES=2000-01-01T00:00:00Z issue
+CURL_STUB_TOKEN_OWNER=acme CURL_STUB_TOKEN_CODE=422 issue
+assert_eq "an expired held record is not sent" "$(paths)" "other/tool.git"
+assert_eq "and the repository has no token" "$(repo_line acme/app)" "repo=acme/app missing=refused"
+ai_sandbox_tokens_forget
+CURL_STUB_TOKEN_OWNER=acme CURL_STUB_TOKEN_CODE=422 issue
+assert_eq "a process holding no record sends none" "$(paths)" "other/tool.git"
+
+# --- the failures that are not the response
+three
+issue
+held=$(passwords)
+SECRET_STUB_FAIL=1 issue
+assert_eq "keyring unreadable: status 3" "$RC" 3
+assert_eq "keyring unreadable: the held records stay" "$(passwords)" "$held"
+ai_sandbox_tokens_forget
+SECRET_STUB_FAIL=1 issue
+assert_eq "keyring unreadable, nothing held: empty" "$STREAM" ""
+assert_eq "and said" "$(repo_line acme/app)" "repo=acme/app missing=keyring"
+CURL_STUB_UNREACHABLE=1 issue
+assert_eq "GitHub unreachable: exit 0" "$RC" 0
+assert_eq "GitHub unreachable: offline" "$(state)" offline
+assert_eq "and nothing sent" "$STREAM" ""
+CURL_STUB_DENY=401 issue
+assert_eq "credentials refused: refused" "$(state)" refused
+assert_contains "naming the setting" "$(line1)" "GITHUB_APP_CLIENT_ID"
+assert_eq "in the repository's line" "$(repo_line acme/app)" "repo=acme/app missing=credentials"
+CURL_STUB_INSTALLED="other/tool" issue
+assert_eq "not installed for an owner" "$(repo_line acme/app)" "repo=acme/app missing=not-installed"
+assert_eq "the other owner is served" "$(paths)" "other/tool.git"
+mv "$AI_SANDBOX_ROOT/git-hosting" "$S/git-hosting"
+issue
+assert_eq "no app configured: no request" "$(cat "$CURL_STUB_LOG")" ""
+assert_eq "and said" "$(repo_line acme/app)" "repo=acme/app missing=no-app"
+mv "$S/git-hosting" "$AI_SANDBOX_ROOT/git-hosting"
+for l in absent "project|none||.|"; do
+    ai_sandbox_tokens_forget
+    if [ "$l" = absent ]; then rm -f "$LIST"; else listed "$l"; fi
+    issue
+    assert_eq "$l list: no keyring read, no request" "$(cat "$SECRET_STUB_LOG" "$CURL_STUB_LOG")" ""
+    assert_eq "$l list: empty stream, ok" "$STREAM$(state)" ok
+done
+listed "project|github|acme/app|.|$C" "nonsense"
+issue 2>/dev/null
+assert_eq "a broken list: status 1" "$RC" 1
+assert_eq "a broken list: nothing sent" "$STREAM" ""
+assert_eq "a broken list: said" "$(state)" warn
+
+# --- O3, the token side
+assert_eq "no token in any program's arguments" \
+    "$(cat "$S/curl.log" "$SECRET_STUB_LOG" "$OPENSSL_STUB_LOG" "$PYTHON_STUB_LOG" | grep -c ghs_stubtoken)" 0
+assert_contains "the python3 log is not empty (known case)" "$(cat "$PYTHON_STUB_LOG")" "-I -c"
+home_tokens() { grep -r -l ghs_stubtoken "$HOME" 2>/dev/null | head -3; }
+echo ghs_stubtoken_planted > "$HOME/planted"
+assert_eq "the search of HOME finds a planted token (known case)" "$(home_tokens)" "$HOME/planted"
+rm -f "$HOME/planted"
+assert_eq "no token in any file under HOME" "$(home_tokens)" ""
+
 rm -rf "$T" "$S"
 finish

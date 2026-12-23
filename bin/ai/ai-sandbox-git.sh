@@ -13,6 +13,10 @@ AI_SANDBOX_GITHUB_API=https://api.github.com
 # A locked keyring may wait for a prompt nobody sees (A13): every lookup has a time limit.
 AI_SANDBOX_KEYRING_TIMEOUT=20
 AI_SANDBOX_HTTP_TIMEOUT=30
+# Milestone 1's permission set (C-TOKEN): what every token request names, and the bound every
+# response is checked against. None of the three lets a token write a ref.
+AI_SANDBOX_GITHUB_PERMISSIONS='{"issues":"write","pull_requests":"read","metadata":"read"}'
+AI_SANDBOX_GITHUB_HOST=github.com
 # What a line confirms about its repository's pipelines (C-PIPE). Milestone 1 writes 'issues'.
 AI_SANDBOX_PIPELINES_ISSUES=issues
 # The project line of a list nobody has written to (C-REPOS).
@@ -139,13 +143,15 @@ ai_sandbox_github_call() {   # <assertion> <method> <path> [<json body>]
         ${4:+--data "$4"} -w '\n%{http_code}' "$AI_SANDBOX_GITHUB_API$3" || return 2
 }
 
-# The id of the app's installation that covers <owner>/<repo>.
+# The id of the app's installation that covers <owner>/<repo>; <assertion> when the caller has one.
 # 0 printed; 1 not installed there, or no such repository; 2 GitHub gave no answer;
 # 3 keyring; 4 no app configured; 5 GitHub refuses the app's credentials.
-ai_sandbox_github_installation() {   # <slug>
-    local client jwt out id
-    client=$(ai_sandbox_github_client_id "${1%/*}") || return 4
-    jwt=$(ai_sandbox_github_assertion "$client") || return 3
+ai_sandbox_github_installation() {   # <slug> [<assertion>]
+    local client jwt=${2:-} out id
+    if [ -z "$jwt" ]; then
+        client=$(ai_sandbox_github_client_id "${1%/*}") || return 4
+        jwt=$(ai_sandbox_github_assertion "$client") || return 3
+    fi
     out=$(ai_sandbox_github_call "$jwt" GET "/repos/$1/installation") || return 2
     case ${out##*$'\n'} in
         200) id=$(printf '%s' "${out%$'\n'*}" | python3 -I -c 'import json,sys; print(int(json.load(sys.stdin)["id"]))' 2>/dev/null) || return 2
@@ -154,4 +160,200 @@ ai_sandbox_github_installation() {   # <slug>
         401|403) return 5 ;;
         *)   return 2 ;;
     esac
+}
+
+# --- tokens (C-TOKEN) ------------------------------------------------------------------------
+# A token lives in this process's memory and in pipes: never in a file, never in an argument.
+
+# The token response against its request, failing closed: the schema requires only 'token' and
+# 'expires_at', so a field that is missing shows nothing. Prints the token, the expiry and the
+# repositories covered; on failure the cause, and status 1.
+# reads-outside: GitHub's installation-token response (PROJECT_MAP.md coupling register).
+ai_sandbox_github_token_check() {   # <request body> <owner>; the response on stdin
+    python3 -I -c '
+import json, re, sys
+want, owner = json.loads(sys.argv[1]), sys.argv[2].lower()
+def refuse(why):
+    print(why)
+    sys.exit(1)
+def word(x):   # a value of the response, safe for the status file
+    return re.sub(r"[^A-Za-z0-9_./-]", "?", str(x))[:100]
+try:
+    r = json.load(sys.stdin)
+    assert isinstance(r, dict)
+except Exception:
+    refuse("the response is not a JSON object")
+token, expires = r.get("token"), r.get("expires_at")
+if not (isinstance(token, str) and re.fullmatch(r"[!-~]+", token)):
+    refuse("no usable token in the response")
+if not (isinstance(expires, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", expires)):
+    refuse("no expires_at in UTC in the response")
+perms = r.get("permissions")
+if not isinstance(perms, dict):
+    refuse("no permissions in the response")
+rank = {"read": 1, "write": 2}
+for name, level in perms.items():
+    asked = rank.get(want["permissions"].get(name), 0)
+    if not isinstance(level, str) or not 0 < rank.get(level, 9) <= asked:
+        refuse("permission %s:%s is beyond the request" % (word(name), word(level)))
+if r.get("repository_selection") != "selected":
+    refuse("repository_selection is not selected")
+repos = r.get("repositories")
+if not (isinstance(repos, list) and repos):
+    refuse("no repositories in the response")
+asked = {"%s/%s" % (owner, n.lower()) for n in want["repositories"]}
+names = []
+for repo in repos:
+    full = repo.get("full_name") if isinstance(repo, dict) else None
+    if not isinstance(full, str) or full.lower() not in asked:
+        refuse("repository %s is beyond the request" % word(full))
+    names.append(full.lower())
+print(token)
+print(expires)
+print(" ".join(names))
+' "$1" "$2"
+}
+
+# One installation token. 0: the check's three lines; 1 not installed; 2 no answer; 5 the app's
+# credentials refused; 6 the request refused (prints the HTTP status); 7 the response fails the
+# check (prints the cause).
+ai_sandbox_github_token() {   # <assertion> <installation id> <owner> <request body>
+    local out code
+    out=$(ai_sandbox_github_call "$1" POST "/app/installations/$2/access_tokens" "$4") || return 2
+    code=${out##*$'\n'}
+    case $code in
+        201) out=$(printf '%s' "${out%$'\n'*}" | ai_sandbox_github_token_check "$4" "$3") \
+                 || { printf '%s' "$out"; return 7; }
+             printf '%s\n' "$out" ;;
+        401|403) return 5 ;;
+        404) return 1 ;;
+        4*)  printf '%s' "$code"; return 6 ;;
+        *)   return 2 ;;
+    esac
+}
+
+# The record this process last delivered for each owner (lowercase): token, expiry, the
+# repositories it covers. Memory only, so a refused or failed refresh can send it until it
+# expires, and a process that has delivered nothing sends nothing for that owner.
+declare -gA AI_SANDBOX_HELD_TOKEN=() AI_SANDBOX_HELD_EXPIRES=() AI_SANDBOX_HELD_REPOS=()
+ai_sandbox_tokens_forget() { AI_SANDBOX_HELD_TOKEN=() AI_SANDBOX_HELD_EXPIRES=() AI_SANDBOX_HELD_REPOS=(); }
+
+ai_sandbox_credential_record() {   # <slug> <token>
+    printf 'protocol=https\nhost=%s\npath=%s.git\nusername=x-access-token\npassword=%s\n\n' \
+        "$AI_SANDBOX_GITHUB_HOST" "$1" "$2"
+}
+
+# One token per owner for the sandbox's confirmed GitHub repositories.
+# Sets AI_SANDBOX_TOKEN_STREAM (git-credential records: the whole set the sandbox is to hold)
+# and AI_SANDBOX_TOKEN_STATUS (the text of status/credentials, C-STATUS). Call it in the shell
+# that keeps the held records, never in a subshell.
+# 0 done, whatever GitHub said; 1 the list cannot be read; 3 the keyring gives no key.
+ai_sandbox_tokens_issue() {   # <sandbox dir>
+    local text line service slug options owner state=ok rc=0 r
+    local -a listed=() owners=() causes=()
+    local -A confirmed=() missing=() expires=()
+    AI_SANDBOX_TOKEN_STREAM=""
+    AI_SANDBOX_TOKEN_STATUS=""
+    if ! text=$(ai_sandbox_repos_read "$1"); then
+        ai_sandbox_tokens_status warn "the repository list cannot be read: run 'ai-sandbox-repos list' on the host"
+        return 1
+    fi
+    while IFS='|' read -r _ service slug _ options; do
+        [ "$service" = github ] || continue
+        listed+=("$slug")
+        if [ -z "$(ai_sandbox_repo_option "$options" pipelines)" ]; then
+            missing[$slug]=no-pipeline-confirmation
+            causes+=("$slug: no pipeline confirmation ('ai-sandbox-repos add' it again)")
+            state=$(ai_sandbox_worse_state "$state" warn)
+            continue
+        fi
+        owner=$(ai_sandbox_slug_key "${slug%/*}")
+        [ -n "${confirmed[$owner]:-}" ] || owners+=("$owner")
+        confirmed[$owner]+="$slug "
+    done <<<"$text"
+
+    for owner in "${owners[@]}"; do
+        ai_sandbox_tokens_owner "$owner" "${confirmed[$owner]}" || rc=3
+    done
+
+    for slug in "${listed[@]}"; do
+        if [ -n "${expires[$slug]:-}" ]; then r="expires=${expires[$slug]}"
+        else r="missing=${missing[$slug]:-not-in-token}"; fi
+        AI_SANDBOX_TOKEN_STATUS+="repo=$slug $r"$'\n'
+    done
+    local count=${#expires[@]} summary=""
+    for r in "${causes[@]}"; do summary+="${summary:+; }$r"; done
+    if [ -z "$summary" ]; then
+        if [ "$count" -eq 0 ]; then summary="no repository needs a token"
+        else summary="tokens for $count repositories"; fi
+    fi
+    ai_sandbox_tokens_status "$state" "$summary" "$AI_SANDBOX_TOKEN_STATUS"
+    return "$rc"
+}
+
+ai_sandbox_tokens_status() {   # <state> <message> [<repo lines>]
+    AI_SANDBOX_TOKEN_STATUS="$(date +%Y-%m-%dT%H:%M:%S) $1 $2"$'\n'"${3:-}"
+}
+
+# 'refused' over 'offline' over 'warn' over 'ok': what the user most needs to act on.
+ai_sandbox_worse_state() {   # <state> <state>
+    local s
+    for s in refused offline warn; do
+        if [ "$1" = "$s" ] || [ "$2" = "$s" ]; then printf '%s' "$s"; return; fi
+    done
+    printf ok
+}
+
+# One owner's part of ai_sandbox_tokens_issue, on that function's locals: the request, then the
+# new record or the held one. 1 when the keyring gives no key.
+ai_sandbox_tokens_owner() {   # <owner> <confirmed slugs>
+    local owner=$1 client jwt id out body names="" slug first rc=0 why="" reason="" kind=warn
+    local -a slugs got
+    read -r -a slugs <<<"$2"
+    first=${slugs[0]}
+    for slug in "${slugs[@]}"; do names+="${names:+,}\"${slug#*/}\""; done
+    body="{\"repositories\":[$names],\"permissions\":$AI_SANDBOX_GITHUB_PERMISSIONS}"
+
+    if ! client=$(ai_sandbox_github_client_id "$owner"); then rc=4
+    elif ! jwt=$(ai_sandbox_github_assertion "$client"); then rc=3
+    else
+        id=$(ai_sandbox_github_installation "$first" "$jwt") || rc=$?
+        if [ "$rc" -eq 0 ]; then out=$(ai_sandbox_github_token "$jwt" "$id" "$owner" "$body") || rc=$?; fi
+    fi
+    case $rc in
+        0)  mapfile -t got <<<"$out"
+            AI_SANDBOX_HELD_TOKEN[$owner]=${got[0]}
+            AI_SANDBOX_HELD_EXPIRES[$owner]=${got[1]}
+            AI_SANDBOX_HELD_REPOS[$owner]=" ${got[2]} " ;;
+        1)  reason=not-installed why="the app is not installed on $first (or on every listed repository of this owner)" kind=refused ;;
+        2)  reason=offline why="no usable answer from GitHub" kind=offline ;;
+        3)  reason=keyring why="the keyring gives no key for the app" ;;
+        4)  reason=no-app why="no GitHub App is configured in $AI_SANDBOX_GIT_HOSTING" ;;
+        5)  reason=credentials why="GitHub refused the app's credentials: $(ai_sandbox_github_credentials_hint)" kind=refused ;;
+        6)  reason=refused why="GitHub refused the token request (HTTP $out): is the app installed on each of these repositories, with these permissions?" kind=refused ;;
+        7)  reason=response why=$out kind=refused ;;
+    esac
+
+    if [ "$rc" -ne 0 ]; then
+        state=$(ai_sandbox_worse_state "$state" "$kind")
+        causes+=("$owner: $why")
+        # the held record, while it lives
+        if ! [[ ${AI_SANDBOX_HELD_EXPIRES[$owner]:-} > $(date -u +%Y-%m-%dT%H:%M:%SZ) ]]; then
+            unset "AI_SANDBOX_HELD_TOKEN[$owner]" "AI_SANDBOX_HELD_EXPIRES[$owner]" "AI_SANDBOX_HELD_REPOS[$owner]"
+        fi
+    fi
+
+    for slug in "${slugs[@]}"; do
+        if [[ ${AI_SANDBOX_HELD_REPOS[$owner]:-} == *" $(ai_sandbox_slug_key "$slug") "* ]]; then
+            AI_SANDBOX_TOKEN_STREAM+="$(ai_sandbox_credential_record "$slug" "${AI_SANDBOX_HELD_TOKEN[$owner]}")"$'\n\n'
+            expires[$slug]=${AI_SANDBOX_HELD_EXPIRES[$owner]}
+        elif [ "$rc" -ne 0 ]; then
+            missing[$slug]=$reason
+        else
+            missing[$slug]=not-in-token
+            state=$(ai_sandbox_worse_state "$state" warn)
+            causes+=("$slug: not in the token GitHub gave")
+        fi
+    done
+    [ "$rc" -ne 3 ]
 }

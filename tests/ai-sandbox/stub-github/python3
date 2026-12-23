@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Runs the real python3; every call's arguments go to PYTHON_STUB_LOG, so the suite can show
+# that no token is ever an argument.
+printf '%s\n' "$*" >> "${PYTHON_STUB_LOG:-/dev/null}"
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -)
+exec python3 "$@"

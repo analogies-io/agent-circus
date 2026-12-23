@@ -3,11 +3,16 @@
 # from the -K config go to CURL_STUB_HEADERS (the stub's own record, outside the fake HOME).
 # CURL_STUB_INSTALLED: the repositories the app is installed on. CURL_STUB_UNREACHABLE=1: no network.
 # CURL_STUB_DENY=<status>: GitHub refuses the app's credentials.
+# Token requests: CURL_STUB_STATE is a directory of the stub's own; each request's body goes to
+# its 'bodies' file. CURL_STUB_TOKEN_OWNER names the one owner that CURL_STUB_TOKEN_CODE (an
+# HTTP status, or 'unreachable') and CURL_STUB_TOKEN_MUTATE (python run on the response 'r')
+# apply to. CURL_STUB_EXPIRES overrides expires_at.
 printf '%s\n' "$*" >> "${CURL_STUB_LOG:-/dev/null}"
-url="" config=""
+url="" config="" data=""
 while [ $# -gt 0 ]; do
     case $1 in
         -K) config=$2; shift ;;
+        --data) data=$2; shift ;;
         https://*) url=$1 ;;
     esac
     shift
@@ -19,8 +24,36 @@ case $url in
     https://api.github.com/repos/*/installation)
         repo=${url#https://api.github.com/repos/}; repo=${repo%/installation}
         case " ${CURL_STUB_INSTALLED:-} " in
-            *" $repo "*) printf '{"id":4242}\n200' ;;
+            *" $repo "*)
+                id=$(printf '%s' "${repo%/*}" | cksum | cut -d' ' -f1)
+                [ -z "${CURL_STUB_STATE:-}" ] || printf '%s' "${repo%/*}" > "$CURL_STUB_STATE/$id"
+                printf '{"id":%s}\n200' "$id" ;;
             *) printf '{"message":"Not Found"}\n404' ;;
         esac ;;
+    https://api.github.com/app/installations/*/access_tokens)
+        id=${url#https://api.github.com/app/installations/}; id=${id%/access_tokens}
+        owner=$(cat "$CURL_STUB_STATE/$id") || exit 1
+        printf '%s %s\n' "$owner" "$data" >> "$CURL_STUB_STATE/bodies"
+        code=201 mutate=""
+        if [ "$owner" = "${CURL_STUB_TOKEN_OWNER:-}" ]; then
+            code=${CURL_STUB_TOKEN_CODE:-201} mutate=${CURL_STUB_TOKEN_MUTATE:-}
+        fi
+        [ "$code" != unreachable ] || exit 7
+        [ "$code" = 201 ] || { printf '{"message":"no"}\n%s' "$code"; exit 0; }
+        echo x >> "$CURL_STUB_STATE/issued"
+        n=$(wc -l < "$CURL_STUB_STATE/issued")
+        OWNER=$owner BODY=$data N=$n MUTATE=$mutate python3 -I - <<'PY'
+import datetime, json, os
+body = json.loads(os.environ["BODY"])
+later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+r = {"token": "ghs_stubtoken_%s_%s" % (os.environ["OWNER"], os.environ["N"]),
+     "expires_at": os.environ.get("CURL_STUB_EXPIRES") or later.strftime("%Y-%m-%dT%H:%M:%SZ"),
+     "permissions": dict(body["permissions"]), "repository_selection": "selected",
+     "repositories": [{"name": n, "full_name": "%s/%s" % (os.environ["OWNER"], n)} for n in body["repositories"]]}
+exec(os.environ["MUTATE"])
+print(json.dumps(r))
+print(201, end="")
+PY
+        ;;
     *) printf '{"message":"unexpected request"}\n500' ;;
 esac
