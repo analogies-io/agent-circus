@@ -186,7 +186,7 @@ except Exception:
 token, expires = r.get("token"), r.get("expires_at")
 if not (isinstance(token, str) and re.fullmatch(r"[!-~]+", token)):
     refuse("no usable token in the response")
-if not (isinstance(expires, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", expires)):
+if not (isinstance(expires, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", expires, re.ASCII)):
     refuse("no expires_at in UTC in the response")
 perms = r.get("permissions")
 if not isinstance(perms, dict):

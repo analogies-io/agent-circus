@@ -266,6 +266,7 @@ bad_response "a repository without full_name" "r['repositories'].append({'name':
 bad_response "an empty repository list" "r['repositories']=[]"
 bad_response "a token that is two lines" "r['token']='ghs_stubtoken_a\npassword=x'"
 bad_response "an expiry that is no UTC time" "r['expires_at']='soon'"
+bad_response "an expiry in digits other than ASCII" "r['expires_at']='\u0662\u0660\u0662\u0666-12-23T10:00:00Z'"
 ai_sandbox_tokens_forget
 CURL_STUB_TOKEN_MUTATE="r['permissions']['issues']='read'; r['repositories']=[{'full_name':'ACME/App'}]" issue
 assert_eq "a narrower token is delivered, for what it covers" "$(paths)" "acme/app.git other/tool.git"
