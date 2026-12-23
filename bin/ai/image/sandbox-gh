@@ -5,7 +5,7 @@
 # a login made by hand, a token variable, 'gh auth', another host, a repository not on the list.
 set -uo pipefail
 
-# the overrides are for tests
+# SANDBOX_GH_REAL is for tests; SANDBOX_STATUS_DIR comes from the compose file (create.d/compose.sh).
 REAL=${SANDBOX_GH_REAL:-/usr/bin/gh}
 STORE=${BASH_SOURCE[0]%/*}/sandbox-git-credentials
 # reads-outside: the host writes status/credentials (PROJECT_MAP.md coupling register).
