@@ -524,6 +524,14 @@ until_true '[ "$(procs)" -ge 1 ]'; sleep 1
 kill -KILL "$C3"; wait "$C3" 2>/dev/null
 assert_eq "a killed entry leaves no refresher" "$(until_true '[ "$(procs)" -eq 0 ]'; procs)" 0
 rm -f "$S/c"
+# a closed entry ends its refresher at once, not at the refresher's next look (a long tick here)
+export AI_SANDBOX_REFRESH_TICK=30
+entry "$S/c"; C3=$!
+until_true '[ "$(procs)" -ge 1 ] && [ -s "$CREDS" ]'; sleep 1
+rm -f "$S/c"; wait "$C3"
+gone=no; for _ in $(seq 30); do [ "$(procs)" -eq 0 ] && { gone=yes; break; }; sleep 0.1; done
+assert_eq "a closed entry's refresher ends with it, well inside a tick" "$gone" yes
+export AI_SANDBOX_REFRESH_TICK=1
 # a token that is not near its expiry is left alone; a changed list is delivered without waiting
 export CURL_STUB_EXPIRES_IN=3600
 fresh
