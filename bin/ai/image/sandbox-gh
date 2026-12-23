@@ -51,7 +51,7 @@ url="" flag="" prev=""
 for a in "$@"; do
     [ "$a" != -- ] || break
     case $prev in
-        -b|--body|-t|--title|--comment|-S|--search|-F|--body-file|-q|--jq|--template|-n|--notes)
+        -b|--body|-t|--title|--comment|-S|--search|-F|--body-file|-q|--jq|--template|-n|--notes|--branch|--json)
             prev=$a; continue ;;
         -c) case ${2:-} in close|reopen) prev=$a; continue ;; esac ;;
     esac
@@ -66,6 +66,10 @@ for a in "$@"; do
             -R?*)     flag=${a#-R}; flag=${flag#=} ;;
             http*)    url=$(web_slug "$a") || url="" ;;
         esac
+        # 'gh repo view' alone takes the repository as a plain argument
+        if [ "$1 ${2:-}" = "repo view" ] && [[ $a =~ ^(github\.com/)?($OWNER)/($NAME)$ ]]; then
+            case $prev in -R|--repo) ;; *) url=${BASH_REMATCH[2]}/${BASH_REMATCH[3]} ;; esac
+        fi
     fi
     prev=$a
 done

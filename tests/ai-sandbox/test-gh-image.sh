@@ -108,6 +108,14 @@ gh_in "$W/plain" api https://api.github.com/repos/acme/app
 assert_eq "gh api with the full URL" "$T_TOKEN" tok-acme
 gh_in "$scp" api 'repos/{owner}/{repo}/issues'
 assert_eq "gh api placeholders: the remote" "$T_TOKEN" tok-other
+gh_in "$W/plain" repo view other/tool
+assert_eq "repo view <owner>/<repo>" "$T_TOKEN" tok-other
+gh_in "$https" repo view --branch feature/x --json name other/tool
+assert_eq "repo view: the repository after flags with values" "$T_TOKEN" tok-other
+gh_in "$https" repo view --branch feature/x
+assert_eq "repo view: a branch name is not a repository" "$T_TOKEN" tok-acme
+gh_in "$https" repo view strange/repo
+assert_eq "repo view of one outside the set: no token of the clone" "$T_TOKEN" "${GH_TOKEN-none}"
 
 both=$(repo_dir both origin https://github.com/acme/app upstream https://github.com/other/tool)
 gh_in "$both" issue list
