@@ -578,6 +578,26 @@ wait
 assert_eq "concurrent deliveries are serialised" "$(grep -o 'delivery-[a-z]*' "$DOCKER_STUB_LOG" | paste -sd' ' -)" \
     "delivery-begin delivery-end delivery-begin delivery-end"
 
+# a hand-over that hangs is ended at its limit, and so is the wait for the delivery lock
+export AI_SANDBOX_HANDOVER_TIMEOUT=1 AI_SANDBOX_DELIVERY_LOCK_WAIT=1
+one; fresh
+began=$SECONDS
+DOCKER_STUB_RUNNING=true DOCKER_STUB_DELIVERY_DELAY=8 run ai-sandbox-repos refresh
+assert_eq "a hung hand-over ends at its limit, a failure" "$RC $((SECONDS - began < 6))" "1 1"
+assert_contains "and the status says so" "$(head -1 "$ST")" "warn the tokens could not be handed"
+fresh; exec 8>>"$D2/delivery.lock"; flock 8
+OUT=$(cd "$P2" && DOCKER_STUB_RUNNING=true timeout 15 bash "$AI_SANDBOX_ROOT/bin/ai-sandbox-repos" refresh 2>&1 </dev/null 8>&-); RC=$?
+assert_eq "a delivery lock another process keeps is given up on" "$RC" 1
+assert_contains "the status names it" "$(head -1 "$ST")" "warn the tokens could not be handed"
+assert_no_file "and nothing is handed over without the lock" "$CREDS"
+# the refresher tries such a pass again at its next tick
+entry "$S/a" 8>&-; A=$!
+assert_eq "the pass that could not take the lock is said" "$(until_true '[ "$(head -1 "$ST" | cut -d" " -f2)" = warn ]' && echo yes)" yes
+exec 8>&-
+assert_eq "and made again once the lock is free" "$(until_true '[ -n "$(token_now)" ] && [ "$(head -1 "$ST" | cut -d" " -f2)" = ok ]' && echo yes)" yes
+rm -f "$S/a"; wait "$A"
+unset AI_SANDBOX_HANDOVER_TIMEOUT AI_SANDBOX_DELIVERY_LOCK_WAIT
+
 assert_eq "no token in docker's arguments, the refresher's too" "$(grep -c ghs_stubtoken "$DOCKER_STUB_LOG")" 0
 assert_eq "no token in any file under HOME after deliveries" "$(home_tokens)" ""
 

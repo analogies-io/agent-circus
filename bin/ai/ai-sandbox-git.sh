@@ -401,6 +401,10 @@ AI_SANDBOX_CREDENTIALS_PROGRAM=/usr/local/bin/sandbox-git-credentials
 # Seconds between the refresher's looks, and how long before a token's expiry it replaces it.
 AI_SANDBOX_REFRESH_TICK=${AI_SANDBOX_REFRESH_TICK:-60}
 AI_SANDBOX_REFRESH_MARGIN=${AI_SANDBOX_REFRESH_MARGIN:-900}
+# Seconds a delivery waits for another one's lock, and that the hand-over may take: a container
+# that hangs must not hold up every later delivery, or an entry, without end.
+AI_SANDBOX_DELIVERY_LOCK_WAIT=${AI_SANDBOX_DELIVERY_LOCK_WAIT:-60}
+AI_SANDBOX_HANDOVER_TIMEOUT=${AI_SANDBOX_HANDOVER_TIMEOUT:-30}
 
 ai_sandbox_status_file() { printf '%s/status/credentials' "$1"; }   # <sandbox dir>
 
@@ -469,10 +473,28 @@ ai_sandbox_tokens_deliver() {   # <sandbox dir>
     ai_sandbox_tokens_issue "$dir" || rc=$?
     # Every delivery hands over and writes the status under this lock, so that the set inside and
     # the status cannot disagree. Its own lock: not the start lock, not the refresher's.
-    exec {lock}>>"$dir/delivery.lock" && flock "$lock" || return 4
-    ai_sandbox_tokens_hand_over "$dir" "$name" "$rc" || rc=$?
+    if ! exec {lock}>>"$dir/delivery.lock"; then
+        ai_sandbox_tokens_not_handed "$dir"
+        return 4
+    fi
+    if flock -w "$AI_SANDBOX_DELIVERY_LOCK_WAIT" "$lock"; then
+        ai_sandbox_tokens_hand_over "$dir" "$name" "$rc" || rc=$?
+    else
+        ai_sandbox_tokens_not_handed "$dir"
+        rc=4
+    fi
     exec {lock}>&-
     return "$rc"
+}
+
+# A pass whose set did not reach the sandbox: the set inside stands, the status says so, and the
+# next tick asks and hands over again.
+ai_sandbox_tokens_not_handed() {   # <sandbox dir>
+    local owner
+    AI_SANDBOX_TOKEN_FAILED=1
+    for owner in "${!AI_SANDBOX_HELD_EXPIRES[@]}"; do AI_SANDBOX_FAILED_OWNER[$owner]=1; done
+    ai_sandbox_tokens_status warn "the tokens could not be handed to the sandbox" "$(ai_sandbox_status_repo_lines "$1")"
+    ai_sandbox_status_write "$1" "$AI_SANDBOX_TOKEN_STATUS"
 }
 
 # The locked part of a delivery; returns the pass's status.
@@ -483,10 +505,8 @@ ai_sandbox_tokens_hand_over() {   # <sandbox dir> <container> <status of the iss
         return 4
     fi
     if ! printf '%s' "$AI_SANDBOX_TOKEN_STREAM" \
-            | docker exec -i "$name" "$AI_SANDBOX_CREDENTIALS_PROGRAM" >/dev/null 2>&1; then
-        AI_SANDBOX_TOKEN_FAILED=1
-        ai_sandbox_tokens_status warn "the tokens could not be handed to the sandbox" "$(ai_sandbox_status_repo_lines "$dir")"
-        ai_sandbox_status_write "$dir" "$AI_SANDBOX_TOKEN_STATUS"
+            | timeout -k 5 "$AI_SANDBOX_HANDOVER_TIMEOUT" docker exec -i "$name" "$AI_SANDBOX_CREDENTIALS_PROGRAM" >/dev/null 2>&1; then
+        ai_sandbox_tokens_not_handed "$dir"
         return 4
     fi
     ai_sandbox_status_write "$dir" "$AI_SANDBOX_TOKEN_STATUS"
