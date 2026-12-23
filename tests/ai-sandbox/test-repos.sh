@@ -7,7 +7,7 @@ fake_home >/dev/null
 export PATH="$REPO_ROOT/tests/ai-sandbox/stub-github:$PATH"
 T=$FAKE_HOME_DIR
 S=$(mktemp -d)   # what the stubs record, outside the fake HOME the secrets must not reach
-export CURL_STUB_LOG="$S/curl.log" CURL_STUB_HEADERS="$S/headers" SECRET_STUB_LOG="$S/secret.log"
+export CURL_STUB_LOG="$S/curl.log" CURL_STUB_HEADERS="$S/headers" SECRET_STUB_LOG="$S/secret.log" OPENSSL_STUB_LOG="$S/openssl.log"
 export SECRET_STUB_KEY="$S/app-key.pem"
 openssl genrsa -out "$SECRET_STUB_KEY" 2048 >/dev/null 2>&1
 export CURL_STUB_INSTALLED="acme/app acme/lib other/tool"
@@ -169,9 +169,14 @@ assert_eq "an unknown sandbox: refused" "$RC" 1
 # --- O3: the key and the assertion are in no file and no argument
 assert_contains "the request carried an assertion" "$(cat "$CURL_STUB_HEADERS")" "Authorization: Bearer ey"
 assert_eq "no assertion in curl's arguments" "$(grep -c -E 'Bearer|eyJ' "$CURL_STUB_LOG")" 0
-assert_eq "no key in any program's arguments" "$(cat "$CURL_STUB_LOG" "$SECRET_STUB_LOG" | grep -c 'PRIVATE KEY')" 0
-assert_eq "no key and no assertion in any file under HOME" \
-    "$(grep -r -l -E 'PRIVATE KEY|eyJ[A-Za-z0-9_-]{10,}\.' "$HOME" 2>/dev/null | head -3)" ""
+assert_contains "openssl signed with the key on a pipe" "$(cat "$OPENSSL_STUB_LOG")" "-sign /dev/fd/"
+assert_eq "no key in any program's arguments" \
+    "$(cat "$CURL_STUB_LOG" "$SECRET_STUB_LOG" "$OPENSSL_STUB_LOG" | grep -c 'PRIVATE KEY')" 0
+home_secrets() { grep -r -l -E 'PRIVATE KEY|eyJ[A-Za-z0-9_-]{10,}\.' "$HOME" 2>/dev/null | head -3; }
+cp "$SECRET_STUB_KEY" "$HOME/planted.pem"
+assert_eq "the search of HOME finds a planted key (known case)" "$(home_secrets)" "$HOME/planted.pem"
+rm -f "$HOME/planted.pem"
+assert_eq "no key and no assertion in any file under HOME" "$(home_secrets)" ""
 assert_contains "the keyring item is named by the app's client id" "$(cat "$SECRET_STUB_LOG")" \
     "lookup service ai-sandbox kind github-app-key app Iv1.stubclient"
 
