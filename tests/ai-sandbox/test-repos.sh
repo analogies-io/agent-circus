@@ -530,6 +530,10 @@ fresh
 entry "$S/a"; A=$!
 until_true '[ -s "$CREDS" ]'; kept=$(token_now); sleep 2.5
 assert_eq "a fresh token is not replaced" "$(token_now)" "$kept"
+# another process that holds no record replaces the set without the token: the working refresher
+# puts one back long before its own token is due
+( cd "$P2" && CURL_STUB_UNREACHABLE=1 DOCKER_STUB_RUNNING=true bash "$AI_SANDBOX_ROOT/bin/ai-sandbox-repos" refresh >/dev/null 2>&1 )
+assert_eq "a set another process emptied is restored" "$(until_true '[ -n "$(token_now)" ]' && echo yes)" yes
 list2 "project|github|acme/app|.|$C" "extra|github|other/tool|tool|$C"
 assert_eq "a changed list is delivered" "$(until_true '[ "$(delivered)" = "acme/app.git other/tool.git" ]' && echo yes)" yes
 rm -f "$S/a"; wait "$A"

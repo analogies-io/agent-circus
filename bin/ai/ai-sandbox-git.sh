@@ -458,13 +458,17 @@ ai_sandbox_tokens_deliver() {   # <sandbox dir>
     return "$rc"
 }
 
-# 0 when the refresher has something to do: the list changed, the last pass failed, or a held
-# token is within the margin of its expiry.
+# 0 when the refresher has something to do: the list changed, the last pass failed, a held token
+# is within the margin of its expiry, or the status, written by whichever process delivered last,
+# shows a repository left without a token by a failure that may pass. Such a process holds no
+# record and hands over a set without that token.
 ai_sandbox_refresh_due() {   # <sandbox dir>
     local text soon e
     [ -e "$(ai_sandbox_repos_file "$1")" ] || return 1
     text=$(ai_sandbox_repos_read "$1" 2>/dev/null) || text=$(cat "$(ai_sandbox_repos_file "$1")")
     [ "$text" = "${AI_SANDBOX_ISSUED_LIST:-}" ] && [ "${AI_SANDBOX_TOKEN_FAILED:-0}" -eq 0 ] || return 0
+    ! grep -qE '^repo=[^ ]+ missing=(offline|refused|response|credentials|keyring|not-installed)$' \
+        "$(ai_sandbox_status_file "$1")" 2>/dev/null || return 0
     soon=$(date -u -d "+$AI_SANDBOX_REFRESH_MARGIN seconds" +%Y-%m-%dT%H:%M:%SZ)
     for e in "${AI_SANDBOX_HELD_EXPIRES[@]}"; do
         [[ $e > $soon ]] || return 0
