@@ -260,6 +260,7 @@ ai_sandbox_tokens_issue() {   # <sandbox dir>
     local -A confirmed=() missing=() expires=()
     AI_SANDBOX_TOKEN_STREAM=""
     AI_SANDBOX_TOKEN_STATUS=""
+    AI_SANDBOX_TOKEN_FAILED=0
     if ! text=$(ai_sandbox_repos_read "$1"); then
         ai_sandbox_tokens_status warn "the repository list cannot be read: run 'ai-sandbox-repos list' on the host"
         return 1
@@ -343,6 +344,7 @@ ai_sandbox_tokens_owner() {   # <owner> <confirmed slugs>
     esac
 
     if [ "$rc" -ne 0 ]; then
+        AI_SANDBOX_TOKEN_FAILED=1
         state=$(ai_sandbox_worse_state "$state" "$kind")
         causes+=("$owner: $why")
         # the held record, while it lives
@@ -364,4 +366,133 @@ ai_sandbox_tokens_owner() {   # <owner> <confirmed slugs>
         fi
     done
     [ "$rc" -ne 3 ]
+}
+
+# --- delivery (C-TOKEN) -----------------------------------------------------------------------
+# The stream holds tokens: it travels in variables and pipes only, never in a here-string or a
+# here-document.
+
+# reads-outside: the image's program of this name (PROJECT_MAP.md coupling register).
+AI_SANDBOX_CREDENTIALS_PROGRAM=/usr/local/bin/sandbox-git-credentials
+# Seconds between the refresher's looks, and how long before a token's expiry it replaces it.
+AI_SANDBOX_REFRESH_TICK=${AI_SANDBOX_REFRESH_TICK:-60}
+AI_SANDBOX_REFRESH_MARGIN=${AI_SANDBOX_REFRESH_MARGIN:-900}
+
+ai_sandbox_status_file() { printf '%s/status/credentials' "$1"; }   # <sandbox dir>
+
+ai_sandbox_repos_has_hosting() {   # <list text>
+    local role service rest
+    while IFS='|' read -r role service rest; do
+        [ "$service" = none ] || return 0
+    done <<<"$1"
+    return 1
+}
+
+# The refusal of a start: 3 when a repository needs a token and the keyring gives no key.
+# A list that cannot be read, or no app configured, is not this refusal; the status names both.
+ai_sandbox_keyring_check() {   # <sandbox dir>
+    local text line service slug options client
+    local -a lines
+    text=$(ai_sandbox_repos_read "$1" 2>/dev/null) || return 0
+    mapfile -t lines <<<"$text"
+    for line in "${lines[@]}"; do
+        IFS='|' read -r _ service slug _ options <<<"$line"
+        [ "$service" = github ] && ai_sandbox_repo_confirmed "$options" || continue
+        client=$(ai_sandbox_github_client_id "${slug%/*}") || continue
+        ai_sandbox_github_assertion "$client" </dev/null >/dev/null || return 3
+    done
+}
+
+# Writes status/credentials in one step: <line 1 and the repo lines>. Readable by the sandbox.
+# reads-outside: the image's gh and sandbox-doctor read this file (PROJECT_MAP.md coupling register).
+ai_sandbox_status_write() {   # <sandbox dir> <text>
+    local f tmp
+    f=$(ai_sandbox_status_file "$1")
+    mkdir -p "${f%/*}" && tmp=$(mktemp "$f.XXXXXX") || return 1
+    printf '%s' "$2" | ai_sandbox_display_clean > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$f" \
+        || { rm -f "$tmp"; return 1; }
+}
+
+# The repo lines that stand: they describe the set inside when nothing new was handed over.
+ai_sandbox_status_repo_lines() {   # <sandbox dir>
+    sed -n '/^repo=/p' "$(ai_sandbox_status_file "$1")" 2>/dev/null || true
+}
+
+# One pass: issue, hand the whole set to the running sandbox, write the status. Call it in the
+# shell that keeps the held records, never in a subshell. AI_SANDBOX_ISSUED_LIST records the
+# list this pass acted on.
+# 0 handed over; 1 nothing to do (no list, or not running); 2 the sandbox cannot receive (it must
+# be re-created); 3 handed over what there is, the keyring gave no key; 4 nothing handed over.
+ai_sandbox_tokens_deliver() {   # <sandbox dir>
+    local dir=$1 name rc=0 text
+    name=$(basename "$dir")
+    AI_SANDBOX_TOKEN_FAILED=0
+    [ -e "$(ai_sandbox_repos_file "$dir")" ] || return 1
+    ai_sandbox_container_running "$name" || return 1
+    text=$(ai_sandbox_repos_read "$dir" 2>/dev/null) || text=$(cat "$(ai_sandbox_repos_file "$dir")")
+    AI_SANDBOX_ISSUED_LIST=$text
+    # a stale sandbox: the host runs nothing in it
+    if [ -n "$(ai_sandbox_stale_reason "$dir")" ]; then
+        ai_sandbox_repos_has_hosting "$text" || return 1
+        return 2
+    fi
+    if ! docker exec "$name" test -x "$AI_SANDBOX_CREDENTIALS_PROGRAM" </dev/null >/dev/null 2>&1; then
+        ai_sandbox_repos_has_hosting "$text" || return 1
+        # an image without the program, or a docker that did not answer: the refresher looks again
+        AI_SANDBOX_TOKEN_FAILED=1
+        return 2
+    fi
+    ai_sandbox_tokens_issue "$dir" || rc=$?
+    if [ "$rc" -eq 1 ]; then   # the list cannot be read: the set inside is left as it is
+        ai_sandbox_status_write "$dir" "$AI_SANDBOX_TOKEN_STATUS$(ai_sandbox_status_repo_lines "$dir")"
+        return 4
+    fi
+    if ! printf '%s' "$AI_SANDBOX_TOKEN_STREAM" \
+            | docker exec -i "$name" "$AI_SANDBOX_CREDENTIALS_PROGRAM" >/dev/null 2>&1; then
+        AI_SANDBOX_TOKEN_FAILED=1
+        ai_sandbox_tokens_status warn "the tokens could not be handed to the sandbox" "$(ai_sandbox_status_repo_lines "$dir")"
+        ai_sandbox_status_write "$dir" "$AI_SANDBOX_TOKEN_STATUS"
+        return 4
+    fi
+    ai_sandbox_status_write "$dir" "$AI_SANDBOX_TOKEN_STATUS"
+    return "$rc"
+}
+
+# 0 when the refresher has something to do: the list changed, the last pass failed, or a held
+# token is within the margin of its expiry.
+ai_sandbox_refresh_due() {   # <sandbox dir>
+    local text soon e
+    [ -e "$(ai_sandbox_repos_file "$1")" ] || return 1
+    text=$(ai_sandbox_repos_read "$1" 2>/dev/null) || text=$(cat "$(ai_sandbox_repos_file "$1")")
+    [ "$text" = "${AI_SANDBOX_ISSUED_LIST:-}" ] && [ "${AI_SANDBOX_TOKEN_FAILED:-0}" -eq 0 ] || return 0
+    soon=$(date -u -d "+$AI_SANDBOX_REFRESH_MARGIN seconds" +%Y-%m-%dT%H:%M:%SZ)
+    for e in "${AI_SANDBOX_HELD_EXPIRES[@]}"; do
+        [[ $e > $soon ]] || return 0
+    done
+    return 1
+}
+
+# The refresher of one entry: replaces tokens for as long as the process <parent> lives. A lock
+# of its own per sandbox lets one refresher work at a time, a waiting one takes over; it is
+# never the start lock.
+ai_sandbox_refresh_loop() {   # <sandbox dir> <parent pid>
+    local dir=$1 parent=$2 nap="" lock working=no waited=no rc
+    trap '[ -z "$nap" ] || kill "$nap" 2>/dev/null || true; exit 0' TERM INT HUP
+    exec {lock}>>"$dir/refresher.lock" || return 1
+    while kill -0 "$parent" 2>/dev/null; do
+        if [ "$working" = no ] && flock -n "$lock"; then
+            working=yes
+            # it may hold records older than what the closed entry's refresher handed over
+            [ "$waited" = no ] || { rc=0; ai_sandbox_tokens_deliver "$dir" || rc=$?; }
+        fi
+        if [ "$working" = no ]; then
+            waited=yes
+        elif ai_sandbox_refresh_due "$dir"; then
+            rc=0; ai_sandbox_tokens_deliver "$dir" || rc=$?
+        fi
+        sleep "$AI_SANDBOX_REFRESH_TICK" {lock}>&- &
+        nap=$!
+        wait "$nap" || true
+        nap=""
+    done
 }

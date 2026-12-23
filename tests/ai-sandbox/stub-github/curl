@@ -2,7 +2,8 @@
 # Stands in for curl against api.github.com. Arguments go to CURL_STUB_LOG; the headers read
 # from the -K config go to CURL_STUB_HEADERS (the stub's own record, outside the fake HOME).
 # CURL_STUB_INSTALLED: the repositories the app is installed on. CURL_STUB_UNREACHABLE=1: no network.
-# CURL_STUB_DENY=<status>: GitHub refuses the app's credentials.
+# CURL_STUB_DENY=<status>: GitHub refuses the app's credentials. CURL_STUB_EXPIRES_IN=<s>: tokens
+# expire that many seconds from now.
 # Token requests: CURL_STUB_STATE is a directory of the stub's own; each request's body goes to
 # its 'bodies' file. CURL_STUB_TOKEN_OWNER names the one owner that CURL_STUB_TOKEN_CODE (an
 # HTTP status, or 'unreachable') and CURL_STUB_TOKEN_MUTATE (python run on the response 'r')
@@ -19,6 +20,8 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$config" ] || cat "$config" >> "${CURL_STUB_HEADERS:-/dev/null}"
 [ -z "${CURL_STUB_UNREACHABLE:-}" ] || exit 7
+# CURL_STUB_DOWN_FILE: no network while the file exists, for a process that is already running.
+[ ! -e "${CURL_STUB_DOWN_FILE:-/nonexistent}" ] || exit 7
 [ -z "${CURL_STUB_DENY:-}" ] || { printf '{"message":"Bad credentials"}\n%s' "$CURL_STUB_DENY"; exit 0; }
 case $url in
     https://api.github.com/repos/*/installation)
@@ -45,7 +48,8 @@ case $url in
         OWNER=$owner BODY=$data N=$n MUTATE=$mutate python3 -I - <<'PY'
 import datetime, json, os
 body = json.loads(os.environ["BODY"])
-later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+life = int(os.environ.get("CURL_STUB_EXPIRES_IN") or 3600)
+later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=life)
 r = {"token": "ghs_stubtoken_%s_%s" % (os.environ["OWNER"], os.environ["N"]),
      "expires_at": os.environ.get("CURL_STUB_EXPIRES") or later.strftime("%Y-%m-%dT%H:%M:%SZ"),
      "permissions": dict(body["permissions"]), "repository_selection": "selected",

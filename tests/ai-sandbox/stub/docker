@@ -53,6 +53,10 @@ case "$1" in
             if [ "$n" -ge "$DOCKER_STUB_RUNNING_FROM_CALL" ]; then echo true; else echo false; fi
             exit 0
         fi
+        # DOCKER_STUB_RUNNING_AFTER_UP=1: a container a stubbed 'compose up' has started answers true.
+        if [ -n "${DOCKER_STUB_RUNNING_AFTER_UP:-}" ] && grep -qxF "$name" "${DOCKER_STUB_LOG:-/dev/null}.up" 2>/dev/null; then
+            echo true; exit 0
+        fi
         if [ -n "$name" ] && [ -f "$STOPPED_FILE" ] && grep -qxF "$name" "$STOPPED_FILE" 2>/dev/null; then
             echo false; exit 0
         fi
@@ -170,6 +174,7 @@ JSON
                     grep -qxF "$name" "$STOPPED_FILE" 2>/dev/null || printf '%s\n' "$name" >> "$STOPPED_FILE"
                     ;;
                 up|start)
+                    printf '%s\n' "$name" >> "${DOCKER_STUB_LOG}.up"
                     if [ -f "$STOPPED_FILE" ]; then
                         grep -vxF "$name" "$STOPPED_FILE" > "$STOPPED_FILE.tmp" 2>/dev/null || : > "$STOPPED_FILE.tmp"
                         mv "$STOPPED_FILE.tmp" "$STOPPED_FILE"
@@ -177,6 +182,12 @@ JSON
                     ;;
             esac
         fi
+        # DOCKER_STUB_ENTRY_WAIT=<file>: a 'compose exec' stays open while the file exists.
+        for a in "$@"; do
+            [ "$a" = exec ] || continue
+            while [ -n "${DOCKER_STUB_ENTRY_WAIT:-}" ] && [ -e "$DOCKER_STUB_ENTRY_WAIT" ]; do sleep 0.1; done
+            break
+        done
         exit 0
         ;;
     run)
@@ -205,6 +216,17 @@ JSON
         # host's exec on that sandbox's clone. DOCKER_STUB_EXEC_EXIT=<n> answers with that status
         # instead (the exec failing), DOCKER_STUB_EXEC_HANG=<s> sleeps first (a container that
         # hangs), DOCKER_STUB_EXEC_OUT=<text, printf %b> is printed first. Any other exec exits 0.
+        # The token programs of the image (C-TOKEN): the probe 'exec NAME test -x <program>' answers 1
+        # with DOCKER_STUB_NO_CREDENTIALS_PROGRAM=1; 'exec -i NAME sandbox-git-credentials' keeps its
+        # standard input beside the log, per container, and DOCKER_STUB_DELIVERY_FAIL=1 makes it fail.
+        case "$*" in
+            *" test -x "*sandbox-git-credentials) [ -z "${DOCKER_STUB_NO_CREDENTIALS_PROGRAM:-}" ] || exit 1; exit 0 ;;
+            */sandbox-git-credentials)
+                [ -z "${DOCKER_STUB_DELIVERY_FAIL:-}" ] || exit 1
+                c="${DOCKER_STUB_LOG:?}.creds-${*: -2:1}"
+                cat > "$c.$$" && mv -f "$c.$$" "$c"
+                exit 0 ;;
+        esac
         prev=""; sks=""; name=""
         for a in "$@"; do
             case $a in */sandbox-knowledge-sync) sks=1; name=$prev ;; esac

@@ -378,5 +378,165 @@ assert_eq "the search of HOME finds a planted token (known case)" "$(home_tokens
 rm -f "$HOME/planted"
 assert_eq "no token in any file under HOME" "$(home_tokens)" ""
 
+# --- T4: delivery, start paths, refresher, status --------------------------------------------
+unset CURL_STUB_TOKEN_OWNER CURL_STUB_STATE_OWNER
+P2="$T/work/two"; mkdir -p "$P2"
+create() { bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$@" "$P2" >"$S/create.out" 2>&1; }
+create --no-start || { echo "create failed:"; cat "$S/create.out"; }
+D2=$(ai_sandbox_dir_for "$P2"); N2=$(basename "$D2")
+CREDS="$DOCKER_STUB_LOG.creds-$N2"
+IMAGE=$(sed -n 's/^    image: "\(.*\)"$/\1/p' "$D2/docker-compose.yml")
+export DOCKER_STUB_IMAGES="$IMAGE" DOCKER_STUB_RUNNING_AFTER_UP=1
+export CURL_STUB_INSTALLED="acme/app acme/lib other/tool"
+export AI_SANDBOX_REFRESH_TICK=1
+L2="$D2/repos"; ST="$D2/status/credentials"
+list2() { printf '%s\n' "$@" > "$L2"; chmod 600 "$L2"; }
+one() { list2 "project|github|acme/app|.|$C"; }
+fresh() { rm -f "$CREDS" "$ST" "$DOCKER_STUB_LOG.up" "$DOCKER_STUB_LOG.stopped"; : > "$DOCKER_STUB_LOG"; : > "$CURL_STUB_LOG"; : > "$SECRET_STUB_LOG"; }
+run() {   # <command> <args...>: in the project; OUT and RC
+    OUT=$(cd "$P2" && bash "$AI_SANDBOX_ROOT/bin/$1" "${@:2}" 2>&1 </dev/null); RC=$?
+}
+logged() { grep -c -- "$1" "$DOCKER_STUB_LOG"; }
+delivered() { sed -n 's/^path=//p' "$CREDS" 2>/dev/null | paste -sd' ' -; }
+order() {   # 'up', then the delivery
+    grep -n -e ' up -d$' -e "exec -i $N2 .*sandbox-git-credentials$" "$DOCKER_STUB_LOG" | sed 's/.* up -d$/up/; s/.*sandbox-git-credentials$/deliver/' | paste -sd' ' -
+}
+
+# --- I4: without a list nothing is read, asked or handed over
+rm -f "$L2"
+fresh; run ai-sandbox true
+assert_eq "no list: the start works" "$RC" 0
+assert_eq "no list: no keyring read, no request" "$(cat "$SECRET_STUB_LOG" "$CURL_STUB_LOG")" ""
+assert_eq "no list: nothing handed over, nothing probed" "$(logged sandbox-git-credentials)" 0
+assert_no_file "no list: no status" "$ST"
+list2 "project|none||.|"
+fresh; DOCKER_STUB_NO_CREDENTIALS_PROGRAM=1 run ai-sandbox true
+assert_eq "no hosting repository: no keyring read, no request" "$(cat "$SECRET_STUB_LOG" "$CURL_STUB_LOG")" ""
+assert_eq "and no word of re-creating" "$(printf '%s' "$OUT" | grep -c -i 'token')" 0
+
+# --- O11, O14: every start path and every entry
+one
+fresh; run ai-sandbox true
+assert_eq "ai-sandbox starts and delivers" "$RC" 0
+assert_eq "after up, on docker exec -i" "$(order)" "up deliver"
+assert_eq "the records" "$(delivered)" "acme/app.git"
+assert_eq "O14: line 1" "$(head -1 "$ST" | grep -c -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8} ok .')" 1
+assert_eq "O14: the repository's line" "$(sed -n 2p "$ST" | grep -c -E '^repo=acme/app expires=[0-9-]{10}T[0-9:]{8}Z$')" 1
+assert_eq "O14: nothing else" "$(wc -l < "$ST")" 2
+assert_eq "an ok delivery is silent" "$(printf '%s' "$OUT" | grep -c 'git tokens')" 0
+assert_eq "no token in docker's arguments" "$(grep -c ghs_stubtoken "$DOCKER_STUB_LOG")" 0
+fresh; DOCKER_STUB_RUNNING=true run ai-sandbox true
+assert_eq "an entry into a running sandbox delivers" "$(order)$(delivered)" "deliveracme/app.git"
+fresh; DOCKER_STUB_PS="$N2" run ai-sandbox-restart
+assert_eq "ai-sandbox-restart delivers after up" "$RC $(order)" "0 up deliver"
+fresh; create || cat "$S/create.out"
+assert_eq "create's start delivers after up" "$(order) $(delivered)" "up deliver acme/app.git"
+assert_eq "no process is left by any of them" "$(pgrep -f "ai-sandbox-repos --sandbox $N2 " | wc -l)" 0
+
+# --- O11: add, remove, refresh
+fresh; DOCKER_STUB_RUNNING=true run ai-sandbox-repos refresh
+assert_eq "refresh delivers" "$RC $(delivered)" "0 acme/app.git"
+fresh
+OUT=$(cd "$P2" && printf 'y\n' | DOCKER_STUB_RUNNING=true "$AI_SANDBOX_ROOT/bin/ai-sandbox-repos" add github:other/tool --as tool 2>&1); RC=$?
+assert_eq "add delivers to a running sandbox" "$RC $(delivered)" "0 acme/app.git other/tool.git"
+fresh; DOCKER_STUB_RUNNING=true run ai-sandbox-repos remove tool
+assert_eq "remove replaces the set" "$RC $(delivered)" "0 acme/app.git"
+fresh; DOCKER_STUB_RUNNING=true run ai-sandbox-repos remove .
+assert_eq "removing the last empties the set" "$RC $(delivered)$(wc -c < "$CREDS")" "0 0"
+one
+fresh; OUT=$(cd "$P2" && printf 'y\n' | "$AI_SANDBOX_ROOT/bin/ai-sandbox-repos" add github:other/tool --as tool 2>&1); RC=$?
+assert_contains "add to a stopped sandbox says when tokens come" "$OUT" "next start"
+assert_eq "and hands over nothing" "$(logged sandbox-git-credentials)" 0
+one
+fresh; OUT=$(cd "$P2" && printf 'y\n' | DOCKER_STUB_RUNNING=true DOCKER_STUB_NO_CREDENTIALS_PROGRAM=1 "$AI_SANDBOX_ROOT/bin/ai-sandbox-repos" add github:other/tool --as tool 2>&1); RC=$?
+assert_eq "a sandbox made before the milestone: add still writes" "$RC $(grep -c '^extra|github|other/tool' "$L2")" "0 1"
+assert_contains "and says to re-create it" "$OUT" "create-ai-sandbox.sh $P2"
+assert_no_file "nothing is handed over" "$CREDS"
+cp "$D2/docker-compose.yml" "$S/compose.saved"
+sed -i "s|\"$AI_SANDBOX_ROOT/installed/current/tools:|\"/old/checkout/tools:|" "$D2/docker-compose.yml"
+one; fresh; DOCKER_STUB_RUNNING=true run ai-sandbox true
+assert_eq "a stale running sandbox is entered and the host runs nothing in it" "$RC $(logged sandbox-git-credentials)" "0 0"
+assert_contains "it says why there are no tokens" "$OUT" "git tokens"
+cp "$S/compose.saved" "$D2/docker-compose.yml"
+fresh; DOCKER_STUB_RUNNING=true DOCKER_STUB_DELIVERY_FAIL=1 run ai-sandbox-repos refresh
+assert_eq "a delivery docker refuses is a failure" "$RC" 1
+assert_contains "and the status says so" "$(head -1 "$ST")" "warn"
+
+# --- O12: the keyring, the network
+fresh; SECRET_STUB_FAIL=1 run ai-sandbox true
+assert_eq "unreadable keyring: the start is refused with 3, before up" "$RC $(logged ' up -d$')" "3 0"
+assert_contains "naming the keyring" "$OUT" "keyring"
+fresh; SECRET_STUB_FAIL=1 DOCKER_STUB_PS="$N2" run ai-sandbox-restart
+assert_eq "restart: refused before down and up" "$RC $(logged 'compose.* down') $(logged ' up -d$')" "3 0 0"
+fresh; OUT=$(cd "$P2" && SECRET_STUB_FAIL=1 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$P2" 2>&1); RC=$?
+assert_eq "create: refused before up" "$RC $(logged ' up -d$')" "3 0"
+fresh; SECRET_STUB_FAIL=1 DOCKER_STUB_RUNNING=true run ai-sandbox true
+assert_eq "a running sandbox is entered" "$RC" 0
+assert_contains "with a warning" "$OUT" "keyring"
+fresh; CURL_STUB_UNREACHABLE=1 run ai-sandbox true
+assert_eq "GitHub unreachable: the start proceeds" "$RC $(logged ' up -d$')" "0 1"
+assert_eq "status offline" "$(head -1 "$ST" | cut -d' ' -f2)" offline
+assert_contains "and said on the terminal" "$OUT" "git tokens"
+
+# --- O13: the refresher
+export CURL_STUB_EXPIRES_IN=600 CURL_STUB_DOWN_FILE="$S/down"   # inside the margin: due at every tick
+procs() { pgrep -f "ai-sandbox-repos --sandbox $N2 " | wc -l; }
+until_true() {   # <command>: up to 20 s
+    local i
+    for i in $(seq 200); do eval "$1" && return 0; sleep 0.1; done
+    return 1
+}
+token_now() { sed -n 's/^password=//p' "$CREDS" 2>/dev/null | head -1; }
+changes() { local t; t=$(token_now); until_true '[ -n "$(token_now)" ] && [ "$(token_now)" != "'"$t"'" ]' && echo yes || echo no; }
+entry() {   # <wait file>: an entry that stays open while the file exists
+    : > "$1"
+    ( cd "$P2" && DOCKER_STUB_RUNNING=true DOCKER_STUB_ENTRY_WAIT=$1 exec bash "$AI_SANDBOX_ROOT/bin/ai-sandbox" true </dev/null >"$1.out" 2>&1 ) &
+}
+one; fresh
+entry "$S/a"; A=$!
+until_true '[ -s "$CREDS" ]'
+assert_eq "the token is replaced before it expires" "$(changes)" yes
+exec 8>"$D2/build-caches/.lock"; flock 8
+assert_eq "it refreshes while the start lock is held" "$(changes)" yes
+exec 8>&-
+: > "$S/down"
+until_true '[ "$(head -1 "$ST" | cut -d" " -f2)" = offline ]'
+assert_eq "a failed refresh is written" "$(head -1 "$ST" | cut -d' ' -f2)" offline
+held=$(token_now); sleep 2.5
+assert_eq "the old set is kept" "$(token_now)" "$held"
+rm -f "$S/down"
+assert_eq "and the refresh is retried" "$(changes)" yes
+entry "$S/b"; B=$!
+until_true '[ "$(procs)" -ge 2 ]'
+rm -f "$S/a"; wait "$A"
+assert_eq "one entry closed: still refreshed" "$(changes)$(changes)" yesyes
+entry "$S/a"; A=$!
+sleep 2
+rm -f "$S/a"; wait "$A"
+assert_eq "the other one closed: still refreshed" "$(changes)$(changes)" yesyes
+rm -f "$S/b"; wait "$B"
+assert_eq "after the last entry no process is left" "$(until_true '[ "$(procs)" -eq 0 ]'; procs)" 0
+last=$(token_now); sleep 2.5
+assert_eq "and nothing is delivered any more" "$(token_now)" "$last"
+# an entry killed outright: its refresher notices and ends
+entry "$S/c"; C3=$!
+until_true '[ "$(procs)" -ge 1 ]'; sleep 1
+kill -KILL "$C3"; wait "$C3" 2>/dev/null
+assert_eq "a killed entry leaves no refresher" "$(until_true '[ "$(procs)" -eq 0 ]'; procs)" 0
+rm -f "$S/c"
+# a token that is not near its expiry is left alone; a changed list is delivered without waiting
+export CURL_STUB_EXPIRES_IN=3600
+fresh
+entry "$S/a"; A=$!
+until_true '[ -s "$CREDS" ]'; kept=$(token_now); sleep 2.5
+assert_eq "a fresh token is not replaced" "$(token_now)" "$kept"
+list2 "project|github|acme/app|.|$C" "extra|github|other/tool|tool|$C"
+assert_eq "a changed list is delivered" "$(until_true '[ "$(delivered)" = "acme/app.git other/tool.git" ]' && echo yes)" yes
+rm -f "$S/a"; wait "$A"
+unset CURL_STUB_EXPIRES_IN CURL_STUB_DOWN_FILE
+
+assert_eq "no token in docker's arguments, the refresher's too" "$(grep -c ghs_stubtoken "$DOCKER_STUB_LOG")" 0
+assert_eq "no token in any file under HOME after deliveries" "$(home_tokens)" ""
+
 rm -rf "$T" "$S"
 finish

@@ -14,6 +14,7 @@ Usage: ai-sandbox-repos [--sandbox <name>] <command>
   add github:<owner>/<repo>          set the project's repository
   add github:<owner>/<repo> --as <dir>   add an extra repository
   remove <dir>                       remove an extra, or '.' for the project's
+  refresh                            give the running sandbox new tokens now
 Without --sandbox, the sandbox of the current directory.
 USAGE
 }
@@ -136,6 +137,7 @@ cmd_add() {
     if [ "$found" -ge 0 ]; then LINES[found]=$line; else LINES+=("$line"); fi
     ai_sandbox_repos_write "$DIR" "${LINES[@]}" || die "could not write the list"
     echo "Added $slug to $(basename "$DIR")."
+    deliver_after_change
 }
 
 cmd_remove() {
@@ -153,11 +155,80 @@ cmd_remove() {
     [ "$found" = yes ] || die "nothing is listed as '$dir'"
     ai_sandbox_repos_write "$DIR" "${kept[@]}" || die "could not write the list"
     echo "Removed '$dir' from $(basename "$DIR")."
+    deliver_after_change
+}
+
+# What a pass of ai_sandbox_tokens_deliver has to tell the user; an ok one says nothing.
+say_tokens() {   # <status of the pass>
+    local line state
+    case $1 in
+        1) return 0 ;;
+        2) echo "ai-sandbox: git tokens: this sandbox was made before they could be delivered to it (or cannot be asked). Re-create it: $(ai_sandbox_recreate_command "$DIR")" >&2
+           return 0 ;;
+    esac
+    line=$(head -1 "$(ai_sandbox_status_file "$DIR")" 2>/dev/null) || return 0
+    state=${line#* }
+    [ "${state%% *}" = ok ] || echo "ai-sandbox: git tokens: ${state#* }" >&2
+}
+
+deliver() {   # one pass, said; its status
+    local rc=0
+    ai_sandbox_tokens_deliver "$DIR" || rc=$?
+    say_tokens "$rc"
+    return "$rc"
+}
+
+# add and remove take effect in a running sandbox; otherwise say when they will.
+deliver_after_change() {
+    if ai_sandbox_container_running "$(basename "$DIR")"; then
+        deliver || true
+    elif [ -n "$(ai_sandbox_recreate_reason "$DIR")" ]; then
+        echo "The sandbox receives its tokens after its re-creation: $(ai_sandbox_recreate_command "$DIR")"
+    else
+        echo "The sandbox receives its tokens at its next start."
+    fi
+}
+
+cmd_refresh() {
+    local rc=0 line
+    [ $# -eq 0 ] || die "refresh takes no argument"
+    ai_sandbox_container_running "$(basename "$DIR")" || die "the sandbox is not running: it gets its tokens at its next start"
+    [ -e "$(ai_sandbox_repos_file "$DIR")" ] || { echo "No repository is listed for this sandbox."; return 0; }
+    deliver || rc=$?
+    case $rc in
+        0|1) line=$(head -1 "$(ai_sandbox_status_file "$DIR")" 2>/dev/null) || line=""
+             case ${line#* } in refused*|offline*) exit 1 ;; esac ;;
+        3) exit 3 ;;
+        *) exit 1 ;;
+    esac
+}
+
+# For the start paths: before 'up', the one refusal; after it, one pass.
+cmd_start_check() {
+    ai_sandbox_keyring_check "$DIR" && return 0
+    echo "ai-sandbox: the keyring gives no key for the GitHub App (locked, or not stored on this host), and this sandbox's list needs a token. Unlock it and start again." >&2
+    exit 3
+}
+cmd_deliver() { deliver || true; }
+
+# For an entry of 'ai-sandbox': one pass now, the line 'ready' on stdout, then the refresher
+# for as long as the process <parent> lives. It says nothing after 'ready'.
+cmd_enter() {   # <parent pid>
+    [[ ${1:-} =~ ^[0-9]+$ ]] || die "enter takes a process id"
+    deliver || true
+    echo ready
+    exec >/dev/null 2>&1
+    ai_sandbox_refresh_loop "$DIR" "$1"
 }
 
 case $COMMAND in
     list)   cmd_list "$@" ;;
     add)    cmd_add "$@" ;;
     remove) cmd_remove "$@" ;;
+    refresh) cmd_refresh "$@" ;;
+    # internal: the start paths and the entry
+    start-check) cmd_start_check ;;
+    deliver) cmd_deliver ;;
+    enter)  cmd_enter "$@" ;;
     *)      usage >&2; exit 1 ;;
 esac

@@ -38,6 +38,8 @@ fi
 
 # Before the image build: a full host should cost a message, not a build.
 ai_sandbox_check_capacity "$CONTAINER_NAME" "$MEMORY_GB" || exit 1
+# The one refusal of the sandbox's git tokens, before the image build too.
+"$SCRIPT_DIR/ai-sandbox-repos" --sandbox "$CONTAINER_NAME" start-check || exit $?
 
 # The display must exist before the container starts: Docker creates any missing
 # bind-mount source itself, as root, which would then block Xephyr from binding.
@@ -81,6 +83,7 @@ if [ -n "${AI_SANDBOX_BULK_CHILD:-}" ]; then
 fi
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d
 ai_sandbox_unlock_sandbox
+"$SCRIPT_DIR/ai-sandbox-repos" --sandbox "$CONTAINER_NAME" deliver
 
 if [ "$KNOWLEDGE" = "yes" ]; then
     BRAIN_SUMMARY="$AI_KNOWLEDGE_RENDER/GLOBAL.md  (Claude Code, codex; agy: $AI_KNOWLEDGE_RENDER/agy/GEMINI.md, the head, with the rest read by path; rendered from the knowledge repository; ~/knowledge is this sandbox's clone)"
