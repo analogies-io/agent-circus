@@ -87,7 +87,7 @@ require_installed() {   # <slug>
     case $rc in
         0) return 0 ;;
         1) app=$(ai_sandbox_github_app_slug "${1%/*}" || echo '<the app>')
-           die "the app is not installed on $1 (or there is no such repository). Install it for that repository, then run this again: https://github.com/apps/$app/installations/new" ;;
+           die "the app is not installed on $1 (or there is no such repository). In a browser signed in to GitHub as ${1%/*}, open https://github.com/apps/$app, install the app for that repository, then run this again." ;;
         3) echo "ai-sandbox-repos: the keyring gives no key for the app (locked, or not stored on this host). Nothing was written." >&2
            exit 3 ;;
         4) die "no GitHub App is configured: GITHUB_APP_CLIENT_ID is not set in $AI_SANDBOX_GIT_HOSTING" ;;

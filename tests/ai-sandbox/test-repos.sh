@@ -136,7 +136,8 @@ refused "bitbucket" 1 add bitbucket:acme/app
 refused "service none" 1 add none:
 refused "no service" 1 add acme/app
 refused "not installed" 1 add github:acme/nothere
-assert_contains "it says where to install the app" "$OUT" "https://github.com/apps/ai-sandbox-git-stub/installations/new"
+assert_contains "it says where to install the app" "$OUT" "https://github.com/apps/ai-sandbox-git-stub,"
+assert_contains "and as whom: the repository's account, which need not be the app's owner" "$OUT" "signed in to GitHub as acme"
 SECRET_STUB_FAIL=1 refused "keyring unreadable" 3 add github:acme/app
 assert_contains "it names the keyring" "$OUT" "keyring"
 CURL_STUB_UNREACHABLE=1 refused "GitHub unreachable" 1 add github:acme/app

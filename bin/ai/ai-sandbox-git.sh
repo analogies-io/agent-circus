@@ -5,7 +5,7 @@
 # here marks no sandbox outdated.
 
 # AI_SANDBOX_GIT_HOSTING (the lib) holds KEY=VALUE lines, read with sed, never sourced.
-# Provisional one-app form until P5-Q2 is answered; only the two lookups below read it.
+# One app for every owner (P5-Q2): registered on the user's own account, installed on others.
 # reads-outside: GitHub's REST API (PROJECT_MAP.md coupling register).
 AI_SANDBOX_GITHUB_API=https://api.github.com
 # A locked keyring may wait for a prompt nobody sees (A13): every lookup has a time limit.
@@ -27,7 +27,7 @@ ai_sandbox_git_hosting_value() {   # <key>; 1 when unset or not a plain word
     case $v in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
     printf '%s\n' "$v"
 }
-# Per owner, so that an app per owner (P5-Q2) changes what these read and not their callers.
+# The callers name the owner; one app serves them all, so these ignore it.
 ai_sandbox_github_client_id() { ai_sandbox_git_hosting_value GITHUB_APP_CLIENT_ID; }   # <owner>
 ai_sandbox_github_app_slug() { ai_sandbox_git_hosting_value GITHUB_APP_SLUG; }         # <owner>
 
