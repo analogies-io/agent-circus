@@ -404,7 +404,7 @@ ai_sandbox_keyring_check() {   # <sandbox dir>
 }
 
 # Writes status/credentials in one step: <line 1 and the repo lines>. Readable by the sandbox.
-# reads-outside: the image's gh and sandbox-doctor read this file (PROJECT_MAP.md coupling register).
+# reads-outside: the image's gh (sandbox-gh) reads this file (PROJECT_MAP.md coupling register).
 ai_sandbox_status_write() {   # <sandbox dir> <text>
     local f tmp
     f=$(ai_sandbox_status_file "$1")
