@@ -20,6 +20,12 @@ AI_SANDBOX_BIN_TARGET="installed/current/bin/ai"    # what $AI_SANDBOX_ROOT/bin 
 # in GB that all running sandboxes together may use, is asked for and written by ai-sandbox-install
 # (the user may edit the file; its only reader outside this repository is the user) and has no default.
 AI_SANDBOX_CONFIG="$AI_SANDBOX_ROOT/config"     # defined once, in the lib
+# Git hosting, shared by ai-sandbox-repos and the doctor. Which GitHub App the host uses:
+# reads-outside: the user writes ~/.ai-sandbox/git-hosting by hand (PROJECT_MAP.md coupling register).
+AI_SANDBOX_GIT_HOSTING="$AI_SANDBOX_ROOT/git-hosting"
+# A sandbox's repository list (C-REPOS).
+# reads-outside: the user may edit <sandbox dir>/repos by hand (PROJECT_MAP.md coupling register).
+ai_sandbox_repos_file() { printf '%s/repos' "$1"; }   # <sandbox dir>
 
 # The shared knowledge repository (see ai-knowledge). Configured when the config
 # file exists; every knowledge feature is inert otherwise.
@@ -518,6 +524,12 @@ ai_sandbox_display_clean() {
 import sys
 sys.stdout.buffer.write(display_clean(sys.stdin.buffer.read().decode('utf-8', 'ignore')).encode('utf-8'))" \
         || LC_ALL=C tr -cd '\11\12\40-\176'   # no usable python3: only printable ASCII, never the raw text
+}
+
+# C-STATUS line 1, "<time> <ok|warn|refused|offline> <message>": the message cleaned for display
+# and kept on the line. Every writer of a status file starts it with this.
+ai_sandbox_status_line1() {   # <word> <message>
+    printf '%s %s %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$1" "$(printf '%s' "$2" | ai_sandbox_display_clean | tr '\t\n' '  ')"
 }
 
 # U12 (confirm_main in ai-knowledge): standard input to standard output, every code point that draws as nothing or moves the

@@ -12,8 +12,10 @@ in progress: treat it as useful, not as audited.
 You let AI agents write code. Bold of you. **ai-sandbox**, the main
 tool here, gives each project its own Docker sandbox for them (Claude Code,
 Codex, Gemini CLI / agy), so the monkeys get a cage, not your whole machine.
-The sandbox holds no git credentials, so every fetch and push happens on
-the host, by you. Around it:
+The sandbox holds no git credentials of yours, so every fetch and push happens on
+the host, by you. If you set it up, it may hold a one-hour GitHub App token for the issues of the
+repositories you list, which also reads their pull requests and contents and writes no branch or tag
+([below](#github-issues-from-a-sandbox)). Around it:
 
 - delegation of small tasks from the main agent to a second model (`ai-delegate`,
   inside the sandbox image; it takes its roles from the knowledge repository below);
@@ -97,10 +99,81 @@ A host that installed a revision from before this finish existed has an installe
 switches the revision and exits 0 without the checks, the memory question or the re-creation offer. Run
 `ai-sandbox-install` once more; the second run says the revision is already installed and then finishes.
 
+## GitHub issues from a sandbox
+
+Optional. Without it a sandbox has no access to GitHub beyond a `gh` login you make inside it, which
+a re-creation loses. With it, `gh` inside a sandbox works on the issues of the repositories you list
+for that sandbox, as a GitHub App of your own, with nothing to log in to:
+
+- it lists, reads, creates, edits and comments issues, and lists, reads and diffs pull requests; what
+  it writes appears under the app's name, not yours. The token can also comment on commits and read
+  files, commits, branches, tags, releases, check results and commit statuses;
+- it opens no pull request, `gh pr comment` is refused, and it pushes nothing: those still need your
+  own login, and `git` itself is not given the token. A `gh` login made by hand inside takes
+  precedence over the app;
+- the token lives one hour and is renewed while an `ai-sandbox` entry to the sandbox is open. After the
+  last entry closes, access ends within the hour and returns with the next one.
+
+The host needs `secret-tool` (Ubuntu: `libsecret-tools`), `openssl`, `curl` and an unlocked session keyring.
+
+Everyone who uses this registers an app of their own. Never install an app someone else registered, the
+author's of this harness included: whoever holds an app's private key can issue tokens for every repository
+it is installed on.
+
+**Create the app, once, on your own account** (Settings, Developer settings, GitHub Apps, New GitHub App):
+
+- Give it any name and homepage URL.
+- Leave the user authorization (OAuth) fields as they are: no callback or redirect URL, device flow off.
+- Untick the webhook's "Active".
+- Repository permissions, these six and no others: **Issues: Read and write**; **Pull requests**,
+  **Contents**, **Checks**, **Commit statuses** and **Metadata: Read-only**.
+- "Where can this GitHub App be installed?": **Any account** if any of your repositories belongs to
+  another account.
+
+Note the app's **Client ID** and the last part of its public address, `https://github.com/apps/<slug>`.
+
+**Store its key on each host that runs sandboxes.** On the app's page generate a private key (one per
+host; keys are not copied between hosts), then:
+
+```sh
+secret-tool store --label='ai-sandbox GitHub App key' service ai-sandbox kind github-app-key app <client id> < <downloaded>.private-key.pem
+rm <downloaded>.private-key.pem
+```
+
+and name the app in `~/.ai-sandbox/git-hosting` (two lines, no quotes, no secret):
+
+```text
+GITHUB_APP_CLIENT_ID=<client id>
+GITHUB_APP_SLUG=<slug>
+```
+
+**Install the app on each account that owns a repository.** Signed in to GitHub as that account (for an
+organization, as an owner of it), open `https://github.com/apps/<slug>`, install it and choose
+"Only select repositories".
+
+**List a sandbox's repositories**, on the host, in the project directory:
+
+```sh
+ai-sandbox-repos add github:<owner>/<repo>               # the project's repository
+ai-sandbox-repos add github:<owner>/<repo> --as <dir>    # a further one
+ai-sandbox-repos list
+ai-sandbox-repos remove <dir>                            # '.' for the project's
+```
+
+`add` asks you to confirm that no workflow of the repository acts on the text of an issue or a comment,
+or publishes a secret where the token reads; it writes nothing unless you confirm. A running sandbox gets
+the token at once; one created by an older revision must be re-created first.
+
+If `gh` inside has no access, `sandbox-doctor` there shows what the host last reported (the `credentials`
+line), and `ai-sandbox-repos refresh` on the host asks again. A start of a sandbox that needs a token is
+refused while the keyring is locked. Removing a listed repository from the app's installation stops new
+tokens for every listed repository of that owner until you also `remove` it.
+
 ## Check and repair
 
 `ai-sandbox-doctor` checks the host and changes nothing: 1 the install and your `~/.bashrc` block, 2 the
-prerequisites (`git`, `rsync`, `python3`, Docker with `compose` and `buildx`), 3 the memory budget, 4 the Claude
+prerequisites (`git`, `rsync`, `python3`, Docker with `compose` and `buildx`; `secret-tool`, `openssl` and
+`curl` where git hosting is used), 3 the memory budget, 4 the Claude
 Code settings entries, 5 the shared knowledge, 6 your sandboxes (current, stale, outdated, orphaned). Each
 finding names the command that fixes it; most are `ai-sandbox-install`, which writes the missing entries again
 and asks for a missing budget. The doctor exits 1 when there is a finding; `ai-sandbox-install` ends with checks

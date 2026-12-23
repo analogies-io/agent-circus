@@ -22,6 +22,9 @@ fi
 # so a refused start leaves no display process behind. A running container is entered without them.
 RUNNING=$(docker container inspect -f '{{.State.Running}}' "$AI_SANDBOX_NAME" 2>/dev/null || true)
 DISPLAY_STARTED=0
+# C-TOKEN. A separate program, so that the host-only token code is no part of what marks a
+# sandbox outdated.
+REPOS="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-repos"
 # Must precede 'compose up': Docker would otherwise create the display's mount
 # source itself, as root, and Xephyr could no longer bind its socket. The lock
 # descriptor is closed for it: its long-lived children would otherwise inherit
@@ -53,6 +56,7 @@ if [ "$RUNNING" != "true" ]; then
     ai_sandbox_memory_budget_gb >/dev/null || exit 1
     ai_sandbox_check_capacity "$AI_SANDBOX_NAME" "$(ai_sandbox_memory_gb "$AI_SANDBOX_DIR")" || exit 1
     ai_sandbox_require_image "$AI_SANDBOX_DIR" || exit 1
+    "$REPOS" --sandbox "$AI_SANDBOX_NAME" start-check || exit $?
     if ai_sandbox_caches_enabled "$AI_SANDBOX_DIR"; then
         ai_sandbox_caches_check "$AI_SANDBOX_DIR" "$AI_SANDBOX_NAME" || exit 1
     fi
@@ -69,6 +73,13 @@ else
 fi
 
 ai_sandbox_say_host_logins "$AI_SANDBOX_DIR"
+
+# Hand over the tokens now, and keep them fresh for as long as this entry lives.
+exec {ready}< <(exec "$REPOS" --sandbox "$AI_SANDBOX_NAME" enter $$ </dev/null)
+REFRESHER=$!
+trap 'kill "$REFRESHER" 2>/dev/null || true' EXIT
+read -r -u "$ready" _ || true
+exec {ready}<&-
 
 if [ "$#" -eq 0 ]; then
     ai_sandbox_compose exec "$AI_SANDBOX_NAME" bash

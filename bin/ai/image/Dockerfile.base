@@ -153,6 +153,9 @@ COPY claude-managed-settings.json /etc/claude-code/managed-settings.json
 # IntelliJ IDEA is not installed in the image: this only launches the host's
 # read-only mount, so it is inert on a host that has none.
 COPY sandbox-idea     /usr/local/bin/idea
+# /usr/local/bin/gh stands in front of the package's /usr/bin/gh (C-TOKEN).
+COPY sandbox-gh /usr/local/bin/gh
+COPY sandbox-git-credentials /usr/local/bin/sandbox-git-credentials
 RUN mv /usr/bin/xdg-open /usr/bin/xdg-open-original \
     && chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/sandbox-doctor \
                 /usr/local/bin/sandbox-desktop /usr/local/bin/xdg-open \
@@ -162,6 +165,7 @@ RUN mv /usr/bin/xdg-open /usr/bin/xdg-open-original \
                 /usr/local/bin/context-statusline \
                 /usr/local/bin/lead-rules-hook \
                 /usr/local/bin/idle-handover \
+                /usr/local/bin/gh /usr/local/bin/sandbox-git-credentials \
     && chmod 0644 /etc/claude-code/managed-settings.json \
     && ln -s /etc/ai-sandbox-env.sh /etc/profile.d/ai-sandbox.sh \
     && install -d -m 1777 /tmp/.X11-unix \
@@ -176,6 +180,8 @@ ENV BASH_ENV=/etc/ai-sandbox-env.sh
 # missing a shared library, or the corepack shims not resolving.
 RUN set -eux; \
     comby -version; \
+    [ "$(command -v gh)" = /usr/local/bin/gh ]; \
+    gh --version; \
     gitleaks version; \
     sg --version; \
     node --version; \

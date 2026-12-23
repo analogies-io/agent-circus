@@ -104,12 +104,14 @@ cat "$SCRIPT_DIR/image/claude-managed-settings.json" > "$BUILD_DIR/claude-manage
 # cp gives a new file its source's mode, which is read-only when the tree is an installed
 # revision, and the next create could not overwrite it: the owner can always write these.
 cp -f "$SCRIPT_DIR/image/ai-delegate" "$BUILD_DIR/ai-delegate"
+cp -f "$SCRIPT_DIR/image/sandbox-gh" "$BUILD_DIR/sandbox-gh"
+cp -f "$SCRIPT_DIR/image/sandbox-git-credentials" "$BUILD_DIR/sandbox-git-credentials"
 cp -f "$SCRIPT_DIR/image/sandbox-knowledge-sync" "$BUILD_DIR/sandbox-knowledge-sync"
 cp -f "$SCRIPT_DIR/image/task-trailer-check" "$BUILD_DIR/task-trailer-check"
 cp -f "$SCRIPT_DIR/context-statusline" "$BUILD_DIR/context-statusline"
 cp -f "$SCRIPT_DIR/lead-rules-hook" "$BUILD_DIR/lead-rules-hook"
 cp -f "$SCRIPT_DIR/idle-handover" "$BUILD_DIR/idle-handover"
-chmod u+w "$BUILD_DIR/ai-delegate" "$BUILD_DIR/sandbox-knowledge-sync" "$BUILD_DIR/task-trailer-check" "$BUILD_DIR/context-statusline" "$BUILD_DIR/lead-rules-hook" "$BUILD_DIR/idle-handover"
+chmod u+w "$BUILD_DIR/ai-delegate" "$BUILD_DIR/sandbox-gh" "$BUILD_DIR/sandbox-git-credentials" "$BUILD_DIR/sandbox-knowledge-sync" "$BUILD_DIR/task-trailer-check" "$BUILD_DIR/context-statusline" "$BUILD_DIR/lead-rules-hook" "$BUILD_DIR/idle-handover"
 
 # --- Dockerfile ------------------------------------------------------------
 

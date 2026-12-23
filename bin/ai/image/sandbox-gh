@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# sandbox-gh -- installed as /usr/local/bin/gh, in front of /usr/bin/gh (C-TOKEN). It finds the
+# repository gh acts on and, when the host delivered a token for it, puts that token into this
+# one gh process's environment. In every other case gh runs exactly as without this program:
+# a login made by hand, a token variable, 'gh auth', another host, a repository not on the list.
+set -uo pipefail
+
+# SANDBOX_GH_REAL is for tests; SANDBOX_STATUS_DIR comes from the compose file (create.d/compose.sh).
+REAL=${SANDBOX_GH_REAL:-/usr/bin/gh}
+STORE=${BASH_SOURCE[0]%/*}/sandbox-git-credentials
+# reads-outside: the host writes status/credentials (PROJECT_MAP.md coupling register).
+STATUS=${SANDBOX_STATUS_DIR:-/nonexistent}/credentials
+
+asis() { exec "$REAL" "$@"; }
+say() { printf 'gh (ai-sandbox): %s\n' "$*" >&2; }
+
+[ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] || asis "$@"
+[ "${1:-}" != auth ] || asis "$@"
+[ "${GH_HOST:-github.com}" = github.com ] || asis "$@"
+# reads-outside: gh's hosts.yml, one top-level key per host logged in to (PROJECT_MAP.md coupling register).
+if grep -qs '^github\.com:' "${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-}/.config}/gh}/hosts.yml"; then asis "$@"; fi
+
+OWNER='[A-Za-z0-9][A-Za-z0-9-]*'
+NAME='[A-Za-z0-9._-]+'
+# Each prints <owner>/<repo> of a github.com address; status 1 for anything else.
+web_slug() {   # an http(s) URL, perhaps of an issue or a pull request below the repository
+    [[ $1 =~ ^https?://([^@/]*@)?(www\.)?github\.com/($OWNER)/($NAME)([/#?].*)?$ ]] || return 1
+    printf '%s/%s' "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]%.git}"
+}
+remote_slug() {   # a remote URL, HTTPS or either ssh form
+    local s=${1%/}
+    if [[ $s =~ ^(ssh|git)://([^@/]*@)?(ssh\.)?github\.com(:[0-9]+)?/($OWNER)/($NAME)$ ]]; then
+        printf '%s/%s' "${BASH_REMATCH[5]}" "${BASH_REMATCH[6]%.git}"
+    elif [[ $s =~ ^([^@/:]*@)?(ssh\.)?github\.com:/?($OWNER)/($NAME)$ ]]; then
+        printf '%s/%s' "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]%.git}"
+    else
+        web_slug "$s"
+    fi
+}
+named_slug() {   # the value of -R or GH_REPO: [github.com/]owner/repo, or a URL
+    if [[ $1 =~ ^(github\.com/)?($OWNER)/($NAME)$ ]]; then
+        printf '%s/%s' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+    else
+        remote_slug "$1"
+    fi
+}
+
+# What the arguments name: a URL, or -R/--repo, or for 'gh api' the path. A value that is the
+# text of another flag names nothing.
+url="" flag="" prev=""
+for a in "$@"; do
+    [ "$a" != -- ] || break
+    case $prev in
+        -b|--body|-t|--title|--comment|-S|--search|-F|--body-file|-q|--jq|--template|-n|--notes|--branch|--json)
+            prev=$a; continue ;;
+        -c) case ${2:-} in close|reopen) prev=$a; continue ;; esac ;;
+    esac
+    if [ "$1" = api ]; then
+        if [[ $a =~ ^(https://api\.github\.com)?/?repos/($OWNER)/($NAME)([/?].*)?$ ]]; then
+            url=${BASH_REMATCH[2]}/${BASH_REMATCH[3]}
+        fi
+    else
+        case $prev in -R|--repo) flag=$a ;; esac
+        case $a in
+            --repo=*) flag=${a#--repo=} ;;
+            -R?*)     flag=${a#-R}; flag=${flag#=} ;;
+            http*)    url=$(web_slug "$a") || url="" ;;
+        esac
+        # 'gh repo view' alone takes the repository as a plain argument
+        if [ "$1 ${2:-}" = "repo view" ] && [[ $a =~ ^(github\.com/)?($OWNER)/($NAME)$ ]]; then
+            case $prev in -R|--repo) ;; *) url=${BASH_REMATCH[2]}/${BASH_REMATCH[3]} ;; esac
+        fi
+    fi
+    prev=$a
+done
+
+token="" state=""
+# 0 when the list knows <slug>: it has a delivered token or a line in the status.
+listed() {   # <slug>; sets token and state ('expires=...' or 'missing=...')
+    token=$("$STORE" get "$1") || token=""
+    state=""
+    [ ! -r "$STATUS" ] || state=$(awk -v want="repo=$(printf '%s' "$1" | tr 'A-Z' 'a-z')" 'tolower($1) == want { print $2; exit }' "$STATUS")
+    [ -n "$token$state" ]
+}
+
+# Without a repository named: the remotes of the directory, the one 'gh repo set-default'
+# chose first, then upstream, github, origin, the rest; only repositories on the list count.
+from_remotes() {
+    local r chosen address s
+    local -a remotes ordered=()
+    mapfile -t remotes < <(git remote 2>/dev/null </dev/null)
+    [ ${#remotes[@]} -gt 0 ] || return 1
+    for r in "${remotes[@]}"; do
+        chosen=$(git config "remote.$r.gh-resolved" 2>/dev/null </dev/null) || continue
+        if [ "$chosen" = base ]; then ordered+=("$r")
+        elif s=$(named_slug "$chosen") && listed "$s"; then slug=$s; return 0; fi
+    done
+    for chosen in upstream github origin; do
+        for r in "${remotes[@]}"; do [ "$r" != "$chosen" ] || ordered+=("$r"); done
+    done
+    for r in "${ordered[@]}" "${remotes[@]}"; do
+        address=$(git remote get-url "$r" 2>/dev/null </dev/null) || continue
+        if s=$(remote_slug "$address") && listed "$s"; then slug=$s; return 0; fi
+    done
+    return 1
+}
+
+slug=""
+if [ -n "$url" ]; then slug=$url
+elif [ -n "$flag" ]; then slug=$(named_slug "$flag") || asis "$@"
+elif [ -n "${GH_REPO:-}" ]; then slug=$(named_slug "$GH_REPO") || asis "$@"
+else from_remotes || asis "$@"
+fi
+listed "$slug" || asis "$@"
+
+case $state in
+    expires=*)
+        if ! [[ ${state#expires=} > $(date -u +%Y-%m-%dT%H:%M:%SZ) ]]; then
+            say "the token for $slug expired at ${state#expires=}; an open 'ai-sandbox' entry on the host renews it."
+            asis "$@"
+        fi ;;
+esac
+if [ -z "$token" ]; then
+    say "no token for $slug (${state:-not delivered}); 'sandbox-doctor' shows what the host reports."
+    asis "$@"
+fi
+GH_TOKEN=$token exec "$REAL" "$@"

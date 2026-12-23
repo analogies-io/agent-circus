@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Runs the real openssl; every call's arguments go to OPENSSL_STUB_LOG, so the suite can show
+# that the app's key reaches openssl on a pipe and never as an argument.
+printf '%s\n' "$*" >> "${OPENSSL_STUB_LOG:-/dev/null}"
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -)
+exec openssl "$@"

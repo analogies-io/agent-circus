@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# The host-owned list of a sandbox's repositories (C-REPOS). A set-up step typed on the host:
+# nothing a sandbox writes can ask for one, and no slug is taken from a file a sandbox can write.
+set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-lib.sh"
+ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-git.sh"
+umask 077
+
+usage() {
+    cat <<'USAGE'
+Usage: ai-sandbox-repos [--sandbox <name>] <command>
+  list                               the sandbox's repositories
+  add github:<owner>/<repo>          set the project's repository
+  add github:<owner>/<repo> --as <dir>   add an extra repository
+  remove <dir>                       remove an extra, or '.' for the project's
+  refresh                            give the running sandbox new tokens now
+Without --sandbox, the sandbox of the current directory.
+USAGE
+}
+die() { echo "ai-sandbox-repos: $*" >&2; exit 1; }
+
+SANDBOX=""
+case ${1:-} in
+    --sandbox) [ $# -ge 2 ] || die "--sandbox needs a name"; SANDBOX=$2; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+esac
+COMMAND=${1:-}
+[ -n "$COMMAND" ] || { usage >&2; exit 1; }
+shift
+
+if [ -n "$SANDBOX" ]; then
+    ai_sandbox_valid_repo_dir "$SANDBOX" || die "--sandbox takes a sandbox's name, not a path"
+    DIR="$AI_SANDBOX_ROOT/$SANDBOX"
+    [ -f "$DIR/docker-compose.yml" ] || die "no sandbox of that name under $AI_SANDBOX_ROOT"
+else
+    ai_sandbox_require_ctx || exit 1
+    DIR=$AI_SANDBOX_DIR
+fi
+
+LINES=()
+load() {
+    local text
+    text=$(ai_sandbox_repos_read "$DIR") || exit 1
+    mapfile -t LINES <<<"$text"
+}
+
+cmd_list() {
+    local line role service slug dir options note
+    [ $# -eq 0 ] || die "list takes no argument"
+    load
+    for line in "${LINES[@]}"; do
+        IFS='|' read -r role service slug dir options <<<"$line"
+        note=""
+        [ "$service" = none ] || ai_sandbox_repo_confirmed "$options" \
+            || note="  (no pipeline confirmation: no token; 'add' it again to confirm)"
+        printf '%-8s %-10s %-40s %-12s %s%s\n' "$role" "$service" "${slug:--}" "$dir" "$options" "$note"
+    done
+}
+
+# What milestone 1's token reaches is all this asks about (C-PIPE, conditions 3 and 7).
+confirm_pipelines() {   # <slug>
+    local answer=""
+    cat <<ASK
+A token for $1 lets agents read, create, edit and comment its issues, comment
+on its commits, and read its pull requests, check results, commit statuses, files, commits,
+branches, tags and releases.
+Confirm both for this repository, its settings and its workflows on the default branch:
+  1. No workflow that the text of an issue, a comment (on an issue, a pull request or a commit)
+     or a label starts acts on that text, whatever level its secrets are stored at.
+  2. No workflow run writes a secret, or a value derived from one, where this token reads:
+     an issue, a pull request, their comments, a check's output, a commit status, or what it
+     pushes or publishes into the repository (commits, branches, tags, releases and their
+     assets).
+ASK
+    printf 'Do both hold? [y/N] '
+    IFS= read -r answer || true
+    echo
+    case $answer in y|Y|yes) return 0 ;; esac
+    return 1
+}
+
+# Refuses what GitHub or the host says no to, before anything is asked or written.
+require_installed() {   # <slug>
+    local rc=0 app
+    ai_sandbox_github_installation "$1" >/dev/null || rc=$?
+    case $rc in
+        0) return 0 ;;
+        1) app=$(ai_sandbox_github_app_slug "${1%/*}" || echo '<the app>')
+           die "the app is not installed on $1 (or there is no such repository). In a browser signed in to GitHub as ${1%/*} (for an organization, as one of its owners), open https://github.com/apps/$app, install the app for that repository, then run this again." ;;
+        3) echo "ai-sandbox-repos: the keyring gives no key for the app (locked, or not stored on this host). Nothing was written." >&2
+           exit 3 ;;
+        4) die "no GitHub App is configured: GITHUB_APP_CLIENT_ID is not set in $AI_SANDBOX_GIT_HOSTING" ;;
+        5) die "GitHub refused the app's credentials: $(ai_sandbox_github_credentials_hint). Nothing was written." ;;
+        *) die "could not reach GitHub, or it gave no usable answer. Nothing was written." ;;
+    esac
+}
+
+cmd_add() {
+    local spec="" dir=. role=project service slug i line r s g d o found=-1 opts="" remote
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --as) [ $# -ge 2 ] || die "--as needs a directory name"
+                  ai_sandbox_valid_repo_dir "$2" || die "--as takes one directory name: letters, digits, '.', '_', '-', not starting with '.' or '-'"
+                  dir=$2; role=extra; shift 2 ;;
+            *)    [ -z "$spec" ] || die "add takes one repository"
+                  spec=$1; shift ;;
+        esac
+    done
+    case $spec in
+        github:*)    service=github; slug=${spec#github:} ;;
+        bitbucket:*) die "Bitbucket repositories are not supported yet" ;;
+        *)           die "name the repository as github:<owner>/<repo>" ;;
+    esac
+    ai_sandbox_valid_slug "$slug" || die "not a repository name: <owner>/<repo>, without '.git'"
+    if ai_knowledge_configured; then
+        remote=$(ai_knowledge_read_config REMOTE)
+        [ "$(ai_sandbox_remote_slug_key "$remote")" != "$(ai_sandbox_slug_key "$slug")" ] \
+            || die "$slug is the host's knowledge repository: a token for it in a sandbox would pass by the host's checks of what it pushes there"
+    fi
+    load
+    for i in "${!LINES[@]}"; do
+        IFS='|' read -r r s g d o <<<"${LINES[$i]}"
+        if [ "$s" != none ] && [ "$(ai_sandbox_slug_key "$g")" = "$(ai_sandbox_slug_key "$slug")" ]; then
+            [ "$d" = "$dir" ] || die "$slug is already listed, as '$d'"
+            found=$i; opts=$o
+        elif [ "$d" = "$dir" ]; then
+            [ "$s" = none ] || die "'$dir' already names $g; 'remove $dir' first"
+            found=$i
+        fi
+    done
+    if ai_sandbox_repo_confirmed "$opts"; then
+        echo "$slug is already listed, with its confirmation."
+        return 0
+    fi
+    require_installed "$slug"
+    confirm_pipelines "$slug" || die "not confirmed. Nothing was written."
+    opts=$(printf '%s' "$opts" | tr ',' '\n' | sed '/^pipelines=/d' | paste -sd, -)
+    [ -n "$opts" ] || opts="prefix=agent/,default=merge"
+    line="$role|$service|$slug|$dir|$opts,pipelines=$AI_SANDBOX_PIPELINES_ISSUES:$(date +%Y-%m-%d)"
+    if [ "$found" -ge 0 ]; then LINES[found]=$line; else LINES+=("$line"); fi
+    ai_sandbox_repos_write "$DIR" "${LINES[@]}" || die "could not write the list"
+    echo "Added $slug to $(basename "$DIR")."
+    deliver_after_change
+}
+
+cmd_remove() {
+    local dir i d kept=() found=no
+    [ $# -eq 1 ] || die "remove takes one directory name, or '.'"
+    dir=$1
+    [ "$dir" = . ] || ai_sandbox_valid_repo_dir "$dir" || die "not a directory name of the list"
+    load
+    for i in "${!LINES[@]}"; do
+        IFS='|' read -r _ _ _ d _ <<<"${LINES[$i]}"
+        if [ "$d" != "$dir" ]; then kept+=("${LINES[$i]}"); continue; fi
+        found=yes
+        [ "$dir" != . ] || kept+=("$AI_SANDBOX_REPOS_NONE")
+    done
+    [ "$found" = yes ] || die "nothing is listed as '$dir'"
+    ai_sandbox_repos_write "$DIR" "${kept[@]}" || die "could not write the list"
+    echo "Removed '$dir' from $(basename "$DIR")."
+    deliver_after_change
+}
+
+# What a pass of ai_sandbox_tokens_deliver has to tell the user; an ok one says nothing.
+say_tokens() {   # <status of the pass>
+    local line state
+    case $1 in
+        1) return 0 ;;
+        2) echo "ai-sandbox: git tokens: this sandbox was made before they could be delivered to it (or cannot be asked). Re-create it: $(ai_sandbox_recreate_command "$DIR")" >&2
+           return 0 ;;
+    esac
+    line=$(head -1 "$(ai_sandbox_status_file "$DIR")" 2>/dev/null) || return 0
+    state=${line#* }
+    [ "${state%% *}" = ok ] || echo "ai-sandbox: git tokens: ${state#* }" >&2
+}
+
+deliver() {   # one pass, said; its status
+    local rc=0
+    ai_sandbox_tokens_deliver "$DIR" || rc=$?
+    say_tokens "$rc"
+    return "$rc"
+}
+
+# add and remove take effect in a running sandbox; otherwise say when they will.
+deliver_after_change() {
+    if ai_sandbox_container_running "$(basename "$DIR")"; then
+        deliver || true
+    elif [ -n "$(ai_sandbox_recreate_reason "$DIR")" ]; then
+        echo "The sandbox receives its tokens after its re-creation: $(ai_sandbox_recreate_command "$DIR")"
+    else
+        echo "The sandbox receives its tokens at its next start."
+    fi
+}
+
+cmd_refresh() {
+    local rc=0 line
+    [ $# -eq 0 ] || die "refresh takes no argument"
+    ai_sandbox_container_running "$(basename "$DIR")" || die "the sandbox is not running: it gets its tokens at its next start"
+    [ -e "$(ai_sandbox_repos_file "$DIR")" ] || { echo "No repository is listed for this sandbox."; return 0; }
+    deliver || rc=$?
+    case $rc in
+        0|1) line=$(head -1 "$(ai_sandbox_status_file "$DIR")" 2>/dev/null) || line=""
+             case ${line#* } in refused*|offline*) exit 1 ;; esac ;;
+        3) exit 3 ;;
+        *) exit 1 ;;
+    esac
+}
+
+# For the start paths: before 'up', the one refusal; after it, one pass.
+cmd_start_check() {
+    ai_sandbox_keyring_check "$DIR" && return 0
+    echo "ai-sandbox: the keyring gives no key for the GitHub App (locked, or not stored on this host), and this sandbox's list needs a token. Unlock it and start again." >&2
+    exit 3
+}
+cmd_deliver() { deliver || true; }
+
+# For an entry of 'ai-sandbox': one pass now, the line 'ready' on stdout, then the refresher
+# for as long as the process <parent> lives. It says nothing after 'ready'.
+cmd_enter() {   # <parent pid>
+    [[ ${1:-} =~ ^[0-9]+$ ]] || die "enter takes a process id"
+    deliver || true
+    echo ready
+    exec >/dev/null 2>&1
+    ai_sandbox_refresh_loop "$DIR" "$1"
+}
+
+case $COMMAND in
+    list)   cmd_list "$@" ;;
+    add)    cmd_add "$@" ;;
+    remove) cmd_remove "$@" ;;
+    refresh) cmd_refresh "$@" ;;
+    # internal: the start paths and the entry
+    start-check) cmd_start_check ;;
+    deliver) cmd_deliver ;;
+    enter)  cmd_enter "$@" ;;
+    *)      usage >&2; exit 1 ;;
+esac
