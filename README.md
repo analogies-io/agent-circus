@@ -116,6 +116,10 @@ for that sandbox, as a GitHub App of your own, with nothing to log in to:
 
 The host needs `secret-tool` (Ubuntu: `libsecret-tools`), `openssl`, `curl` and an unlocked session keyring.
 
+Everyone who uses this registers an app of their own. Never install an app someone else registered, the
+author's of this harness included: whoever holds an app's private key can issue tokens for every repository
+it is installed on.
+
 **Create the app, once, on your own account** (Settings, Developer settings, GitHub Apps, New GitHub App):
 
 - Give it any name and homepage URL.
