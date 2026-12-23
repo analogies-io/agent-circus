@@ -9,7 +9,7 @@ set -uo pipefail
 REAL=${SANDBOX_GH_REAL:-/usr/bin/gh}
 STORE=${BASH_SOURCE[0]%/*}/sandbox-git-credentials
 # reads-outside: the host writes status/credentials (PROJECT_MAP.md coupling register).
-STATUS=${SANDBOX_STATUS_DIR:-/run/ai-sandbox/status}/credentials
+STATUS=${SANDBOX_STATUS_DIR:-/nonexistent}/credentials
 
 asis() { exec "$REAL" "$@"; }
 say() { printf 'gh (ai-sandbox): %s\n' "$*" >&2; }

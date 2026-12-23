@@ -184,6 +184,8 @@ OLD_PATH=$PATH; export PATH="$REPO_ROOT/tests/ai-sandbox/stub-github:$PATH"
 ai_sandbox_tokens_issue "$W/sdir"
 PATH=$OLD_PATH
 printf '%s' "$AI_SANDBOX_TOKEN_STREAM" | bash "$STORE"
+assert_eq "no status mount path of its own" "$(grep -c '/run/ai-sandbox' "$WRAP")" 0
+
 printf '%s' "$AI_SANDBOX_TOKEN_STATUS" > "$W/status/credentials"
 assert_contains "the host's records are read" "$(bash "$STORE" get acme/app)" ghs_stubtoken_acme
 gh_in "$https" issue list
