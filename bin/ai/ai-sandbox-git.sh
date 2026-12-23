@@ -314,7 +314,7 @@ ai_sandbox_worse_state() {   # <state> <state>
 # new record or the held one. 1 when the keyring gives no key.
 ai_sandbox_tokens_owner() {   # <owner> <confirmed slugs>
     local owner=$1 client jwt id out body names="" slug first rc=0 why="" reason="" kind=warn
-    local -a slugs got
+    local -a slugs
     read -r -a slugs <<<"$2"
     first=${slugs[0]}
     for slug in "${slugs[@]}"; do names+="${names:+,}\"${slug#*/}\""; done
@@ -327,10 +327,12 @@ ai_sandbox_tokens_owner() {   # <owner> <confirmed slugs>
         if [ "$rc" -eq 0 ]; then out=$(ai_sandbox_github_token "$jwt" "$id" "$owner" "$body") || rc=$?; fi
     fi
     case $rc in
-        0)  mapfile -t got <<<"$out"
-            AI_SANDBOX_HELD_TOKEN[$owner]=${got[0]}
-            AI_SANDBOX_HELD_EXPIRES[$owner]=${got[1]}
-            AI_SANDBOX_HELD_REPOS[$owner]=" ${got[2]} " ;;
+        0)  # token, expiry, repositories: split by expansion, since a here-string may be a
+            # temporary file (bash before 5.1) and the token never goes to disk
+            AI_SANDBOX_HELD_TOKEN[$owner]=${out%%$'\n'*}
+            out=${out#*$'\n'}
+            AI_SANDBOX_HELD_EXPIRES[$owner]=${out%%$'\n'*}
+            AI_SANDBOX_HELD_REPOS[$owner]=" ${out#*$'\n'} " ;;
         1)  reason=not-installed why="the app is not installed on $first (or on every listed repository of this owner)" kind=refused ;;
         2)  reason=offline why="no usable answer from GitHub" kind=offline ;;
         3)  reason=keyring why="the keyring gives no key for the app" ;;
