@@ -63,6 +63,8 @@ image bin/ai/image/sandbox-bashrc.sh
 image bin/ai/image/sandbox-desktop
 image bin/ai/image/sandbox-doctor
 image bin/ai/image/sandbox-env.sh
+image bin/ai/image/sandbox-gh
+image bin/ai/image/sandbox-git-credentials
 image bin/ai/image/sandbox-idea
 image bin/ai/image/sandbox-knowledge-sync
 image bin/ai/image/sandbox-sdk
