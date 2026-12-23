@@ -51,7 +51,7 @@ cmd_list() {
     for line in "${LINES[@]}"; do
         IFS='|' read -r role service slug dir options <<<"$line"
         note=""
-        [ "$service" = none ] || [ -n "$(ai_sandbox_repo_option "$options" pipelines)" ] \
+        [ "$service" = none ] || ai_sandbox_repo_confirmed "$options" \
             || note="  (no pipeline confirmation: no token; 'add' it again to confirm)"
         printf '%-8s %-10s %-40s %-12s %s%s\n' "$role" "$service" "${slug:--}" "$dir" "$options" "$note"
     done
@@ -124,12 +124,13 @@ cmd_add() {
             found=$i
         fi
     done
-    if [ -n "$(ai_sandbox_repo_option "$opts" pipelines)" ]; then
+    if ai_sandbox_repo_confirmed "$opts"; then
         echo "$slug is already listed, with its confirmation."
         return 0
     fi
     require_installed "$slug"
     confirm_pipelines "$slug" || die "not confirmed. Nothing was written."
+    opts=$(printf '%s' "$opts" | tr ',' '\n' | sed '/^pipelines=/d' | paste -sd, -)
     [ -n "$opts" ] || opts="prefix=agent/,default=merge"
     line="$role|$service|$slug|$dir|$opts,pipelines=$AI_SANDBOX_PIPELINES_ISSUES:$(date +%Y-%m-%d)"
     if [ "$found" -ge 0 ]; then LINES[found]=$line; else LINES+=("$line"); fi

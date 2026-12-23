@@ -108,6 +108,12 @@ ai_sandbox_repo_option() {   # <options> <key>: its value, empty when absent
     printf '%s' "$1" | tr ',' '\n' | sed -n "s/^$2=//p" | tail -1
 }
 
+# C-PIPE: only these two forms confirm a line. Any other value, a hand-edited one too, is none:
+# no token, and 'add' asks again. 'confirmed' covers all that 'issues' does.
+ai_sandbox_repo_confirmed() {   # <options>
+    [[ $(ai_sandbox_repo_option "$1" pipelines) =~ ^(issues|confirmed):[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
+}
+
 # --- the GitHub App --------------------------------------------------------------------------
 # The key and the assertion stay in this process and in pipes: never in a file, never in an
 # argument of a program.
@@ -261,7 +267,7 @@ ai_sandbox_tokens_issue() {   # <sandbox dir>
     while IFS='|' read -r _ service slug _ options; do
         [ "$service" = github ] || continue
         listed+=("$slug")
-        if [ -z "$(ai_sandbox_repo_option "$options" pipelines)" ]; then
+        if ! ai_sandbox_repo_confirmed "$options"; then
             missing[$slug]=no-pipeline-confirmation
             causes+=("$slug: no pipeline confirmation ('ai-sandbox-repos add' it again)")
             state=$(ai_sandbox_worse_state "$state" warn)

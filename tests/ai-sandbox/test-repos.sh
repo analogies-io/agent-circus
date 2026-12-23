@@ -243,6 +243,28 @@ assert_eq "all delivered: ok" "$(state)" ok
 assert_eq "line 1 is '<time> <state> <text>'" \
     "$(line1 | grep -c -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2} ok .')" 1
 
+# --- O6: only 'issues:<date>' or 'confirmed:<date>' confirms; any other value is none
+ai_sandbox_tokens_forget
+for v in no '' issues issues: issues:soon confirmed yes:2026-01-02 issues:2026-01-02x; do
+    listed "project|github|acme/app|.|prefix=agent/,default=merge,pipelines=$v"
+    issue
+    assert_eq "pipelines='$v': no request, no record" "$(cat "$CURL_STUB_LOG")$STREAM" ""
+    assert_eq "pipelines='$v': said" "$(repo_line acme/app)" "repo=acme/app missing=no-pipeline-confirmation"
+    repos '' list
+    assert_contains "pipelines='$v': list names it" "$OUT" "no pipeline confirmation"
+done
+listed "project|github|acme/app|.|prefix=agent/,default=merge,pipelines=confirmed:2026-01-02"
+issue
+assert_eq "a full confirmation gets a token" "$(paths)" "acme/app.git"
+listed "project|github|acme/app|.|prefix=bot/,pipelines=no,default=ff"
+repos 'n
+' add github:acme/app
+assert_eq "add asks again for a value that confirms nothing" "$RC" 1
+repos 'y
+' add github:acme/app
+assert_eq "and replaces it" "$(list_text)" "project|github|acme/app|.|prefix=bot/,default=ff,pipelines=issues:$today"
+three
+
 # --- O5: a response the request does not cover delivers nothing for that owner
 export CURL_STUB_TOKEN_OWNER=acme
 bad_response() {   # <name> <python on r>
