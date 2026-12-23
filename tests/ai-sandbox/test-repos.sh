@@ -42,8 +42,8 @@ repos 'n
 ' add github:acme/app
 assert_eq "declined: refused" "$RC" 1
 assert_no_file "declined: nothing written" "$LIST"
-assert_contains "condition 3 is stated" "$OUT" "starts"
-assert_contains "condition 7 is stated" "$OUT" "secret"
+assert_contains "condition 3 is stated" "$OUT" "acts on that text"
+assert_contains "condition 7 is stated" "$OUT" "writes a secret"
 
 repos 'y
 ' add github:acme/app

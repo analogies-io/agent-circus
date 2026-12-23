@@ -64,7 +64,7 @@ confirm_pipelines() {   # <slug>
 A token for $1 lets agents read, create and comment its issues and read its pull requests.
 Confirm both for this repository, its settings and its workflows on the default branch:
   1. No workflow that the text of an issue, a comment or a label starts acts on that text,
-     whatever its secrets are stored at.
+     whatever level its secrets are stored at.
   2. No workflow run writes a secret, or a value derived from one, into an issue, a pull
      request, their comments, a check's output or a commit status.
 ASK
