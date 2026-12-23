@@ -212,6 +212,11 @@ Environment notes:
 - The sandbox uses the host's timezone (TZ=${HOST_TZ}); \`date\` agrees with the host.
 - The host machine's name is in the environment variable ${HOST_NAME_VAR}
   (\`hostname\` prints the container's name, not the host's).
+- GitHub: where \`sandbox-doctor\` shows a \`credentials\` line, \`gh\` acts as a
+  GitHub App on the listed repositories: it reads, creates, edits and comments
+  issues and reads pull requests. A push, a new pull request or a comment on one
+  needs the user's own \`gh\` login. A login made by hand takes precedence.
+  Without that line \`gh\` is as before.
 - The project is mounted read-write at its real host path, so edits are real
   edits to the user's working tree. The only other host paths mounted are the
   shared AI rules file, this project's Claude Code history and memory, and

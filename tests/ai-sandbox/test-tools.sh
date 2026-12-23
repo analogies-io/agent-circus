@@ -270,6 +270,12 @@ for needle in '`headroom`' '`sg` (ast-grep) and `comby`' 'corepack' '`gitleaks`'
               'Networking is bridged' "The sandbox uses the host's timezone" 'Only explicitly passed-through serial ports' 'Double-check what you are doing'; do
     assert_contains "knowledge repository: the all-agents file keeps: $needle" "$kall" "$needle"
 done
+# O16 (git tokens): the block is host-wide, so what it says about 'gh' depends on the status the sandbox has.
+for needle in 'where `sandbox-doctor` shows a `credentials` line' 'reads, creates, edits and comments issues' 'reads pull requests' \
+              "A push, a new pull request or a comment on one needs the user's own \`gh\` login" 'A login made by hand takes precedence' \
+              'Without that line `gh` is as before'; do
+    assert_contains "the environment block on gh: $needle" "$kall" "$needle"
+done
 # O20: with every feature on (docker, audio, an IDEA directory, SDKMAN, knowledge configured, a 35-character language tag) the two generated blocks stay
 # within the pinned SIZE_E and SIZE_E_LEAD of bin/ai/ai-knowledge, the reserves its size budgets subtract.
 mkdir -p "$tmp/idea"

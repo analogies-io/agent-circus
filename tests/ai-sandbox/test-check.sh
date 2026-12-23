@@ -49,9 +49,9 @@ mkrepo $((cx_core + 1)) 0 planner 1000; run
 assert_eq "O21: a core over every budget gets one line per harness" "$(lines)" 3
 assert_eq "O21: naming the three harnesses" "$(printf '%s\n' "$out" | sed 's/.*(\([^,]*\),.*/\1/' | tr '\n' ',')" "Claude Code,codex,agy,"
 
-# the formula on literals: floor(0.9 x 16,000) = 14,400, less the pinned E of 5,300
+# the formula on literals: floor(0.9 x 16,000) = 14,400, less the pinned E of 5,650
 mkrepo 20000 0 planner 1000; run
-assert_eq "O21: known case, agy's core budget in bytes" "$out" "breach core rules/global.md 20000 > 9100 bytes (agy, head file)"
+assert_eq "O21: known case, agy's core budget in bytes" "$out" "breach core rules/global.md 20000 > 8750 bytes (agy, head file)"
 
 # lead
 mkrepo 1000 "$agy_lead" planner 1000; run
@@ -96,13 +96,13 @@ mkrepo 1000 0 planner 1000
 mkcorefile "$repo/rules/global.md" 100 45 200; run
 assert_eq "P28c: a core of about 10 KB in ordinary passages prints no agy core line and exits 0" "$rc/$out" "0/"
 mkcorefile "$repo/rules/global.md" 9200 5 100; run
-assert_eq "P28a: a first passage over the head budget is a head-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md [0-9]+ > 9100 bytes \(agy, head file\)$')" "1/1/1"
+assert_eq "P28a: a first passage over the head budget is a head-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md [0-9]+ > 8750 bytes \(agy, head file\)$')" "1/1/1"
 mkcorefile "$repo/rules/global.md" 100 3 20; { printf -- '- **big.** '; bytes 14500; printf '\n'; } >> "$repo/rules/global.md"; run
 assert_eq "P28b: one passage over 14,400 past the head is a rest-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md 145[0-9]{2} > 14400 bytes \(agy, rest file 1\)$')" "1/1/1"
 # I1: the head must hold the whole first item of section 1; a preamble that fits alone is not enough
 mkrepo 1000 0 planner 1000
 { printf '# Rules\n\n'; bytes 8500; printf '\n\n## 1. Permissions\n\n- **first.** '; bytes 1000; printf '\n'; for i in 1 2 3 4 5; do printf -- '- **later %s.** ' "$i"; bytes 500; printf '\n'; done; } > "$repo/rules/global.md"; run
-assert_eq "P28a: a preamble that fits but not with the first item of section 1 is a head-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md [0-9]+ > 9100 bytes \(agy, head file\)$')" "1/1/1"
+assert_eq "P28a: a preamble that fits but not with the first item of section 1 is a head-file breach" "$rc/$(lines)/$(printf '%s' "$out" | grep -c -E '^breach core rules/global.md [0-9]+ > 8750 bytes \(agy, head file\)$')" "1/1/1"
 { printf '# Rules\n\n'; bytes 7000; printf '\n\n## 1. Permissions\n\n- **first.** '; bytes 1000; printf '\n'; for i in 1 2 3 4 5; do printf -- '- **later %s.** ' "$i"; bytes 500; printf '\n'; done; } > "$repo/rules/global.md"; run
 assert_eq "P28a: the same core with a smaller preamble passes, section 1's first item in the head" "$rc/$out" "0/"
 # a title with no preamble text joins section 1's heading: the forced part ends at section 1's first item, not section 2's
@@ -240,7 +240,7 @@ out=$(draft="$draft" bash -c "$sc" 2>&1); rc=$?
 assert_eq "P25: the skill's check command on a clean drafted tree prints nothing and exits 0" "$rc/$out" "0/"
 cbytes 20000 > "$draft/rules/global.md"
 out=$(draft="$draft" bash -c "$sc" 2>&1); rc=$?
-assert_eq "P25: and on a tree with a known breach prints the breach line and exits 1" "$rc/$out" "1/breach core rules/global.md 20000 > 9100 bytes (agy, head file)"
+assert_eq "P25: and on a tree with a known breach prints the breach line and exits 1" "$rc/$out" "1/breach core rules/global.md 20000 > 8750 bytes (agy, head file)"
 skill_text=$(cat "$SKILL")
 assert_contains "P25: step 3 records the copies and the size check in the table" "$skill_text" "two checks whose results go into the table"
 assert_contains "P25: step 3 says a breach means the render refuses, a seeded repository excepted" "$skill_text" "refuses such a \`main\`"
