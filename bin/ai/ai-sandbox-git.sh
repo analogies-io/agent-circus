@@ -488,11 +488,9 @@ ai_sandbox_tokens_deliver() {   # <sandbox dir>
 }
 
 # A pass whose set did not reach the sandbox: the set inside stands, the status says so, and the
-# next tick asks and hands over again.
+# next tick hands over again, with the held tokens while they are valid.
 ai_sandbox_tokens_not_handed() {   # <sandbox dir>
-    local owner
     AI_SANDBOX_TOKEN_FAILED=1
-    for owner in "${!AI_SANDBOX_HELD_EXPIRES[@]}"; do AI_SANDBOX_FAILED_OWNER[$owner]=1; done
     ai_sandbox_tokens_status warn "the tokens could not be handed to the sandbox" "$(ai_sandbox_status_repo_lines "$1")"
     ai_sandbox_status_write "$1" "$AI_SANDBOX_TOKEN_STATUS"
 }

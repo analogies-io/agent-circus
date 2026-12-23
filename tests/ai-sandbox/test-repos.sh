@@ -591,10 +591,14 @@ assert_eq "a delivery lock another process keeps is given up on" "$RC" 1
 assert_contains "the status names it" "$(head -1 "$ST")" "warn the tokens could not be handed"
 assert_no_file "and nothing is handed over without the lock" "$CREDS"
 # the refresher tries such a pass again at its next tick
+: > "$CURL_STUB_STATE/bodies"
 entry "$S/a" 8>&-; A=$!
 assert_eq "the pass that could not take the lock is said" "$(until_true '[ "$(head -1 "$ST" | cut -d" " -f2)" = warn ]' && echo yes)" yes
+sleep 5   # a few ticks, each giving up on the lock
+assert_eq "a failed hand-over asks GitHub for nothing more while the held token is valid" "$(requests acme)" 1
 exec 8>&-
 assert_eq "and made again once the lock is free" "$(until_true '[ -n "$(token_now)" ] && [ "$(head -1 "$ST" | cut -d" " -f2)" = ok ]' && echo yes)" yes
+assert_eq "with the token it already held" "$(requests acme)" 1
 rm -f "$S/a"; wait "$A"
 unset AI_SANDBOX_HANDOVER_TIMEOUT AI_SANDBOX_DELIVERY_LOCK_WAIT
 
