@@ -12,8 +12,9 @@ AI_SANDBOX_GITHUB_API=https://api.github.com
 AI_SANDBOX_KEYRING_TIMEOUT=20
 AI_SANDBOX_HTTP_TIMEOUT=30
 # Milestone 1's permission set (C-TOKEN): what every token request names, and the bound every
-# response is checked against. None of the three lets a token write a ref.
-AI_SANDBOX_GITHUB_PERMISSIONS='{"issues":"write","pull_requests":"read","metadata":"read"}'
+# response is checked against. None of them lets a token write a ref (A27). 'contents' also lets
+# it comment on a commit, so a change here changes what 'add' asks the user (ai-sandbox-repos).
+AI_SANDBOX_GITHUB_PERMISSIONS='{"issues":"write","pull_requests":"read","metadata":"read","contents":"read","checks":"read","statuses":"read"}'
 AI_SANDBOX_GITHUB_HOST=github.com
 # What a line confirms about its repository's pipelines (C-PIPE). Milestone 1 writes 'issues'.
 AI_SANDBOX_PIPELINES_ISSUES=issues

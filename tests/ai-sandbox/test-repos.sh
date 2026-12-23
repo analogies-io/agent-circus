@@ -44,6 +44,12 @@ assert_eq "declined: refused" "$RC" 1
 assert_no_file "declined: nothing written" "$LIST"
 assert_contains "condition 3 is stated" "$OUT" "acts on that text"
 assert_contains "condition 7 is stated" "$OUT" "writes a secret"
+# what the token reaches, as the question states it (C-PIPE, milestone 1)
+ASK=$(printf '%s' "$OUT" | tr -s ' \n' ' ')
+for reach in "comment on its commits" "check results" "commit statuses" "files, commits, branches, tags and releases" \
+    "a comment (on an issue or a commit)" "commits, branches, tags, releases and their assets"; do
+    assert_contains "the question names: $reach" "$ASK" "$reach"
+done
 
 repos 'y
 ' add github:acme/app
@@ -212,7 +218,7 @@ line1() { printf '%s\n' "$STATUS" | head -1; }
 state() { line1 | cut -d' ' -f2; }
 repo_line() { printf '%s\n' "$STATUS" | grep -F "repo=$1 " ; }
 body_of() { sed -n "s/^$1 //p" "$CURL_STUB_STATE/bodies"; }
-PERMS='"permissions":{"issues":"write","pull_requests":"read","metadata":"read"}'
+PERMS='"permissions":{"issues":"write","pull_requests":"read","metadata":"read","contents":"read","checks":"read","statuses":"read"}'
 
 # --- O4, O6: what is requested and delivered
 listed "project|github|acme/app|.|$C" "extra|github|acme/lib|lib|$C" "extra|github|other/tool|tool|$C" \
@@ -280,7 +286,8 @@ for f in token expires_at permissions repositories repository_selection; do
     assert_contains "no $f: the cause names it" "$(line1)" "$f"
 done
 bad_response "selection all" "r['repository_selection']='all'"
-bad_response "a permission beyond the request" "r['permissions']['contents']='read'"
+bad_response "a permission beyond the request" "r['permissions']['actions']='read'"
+bad_response "write where read of contents was asked" "r['permissions']['contents']='write'"
 bad_response "a level above the request" "r['permissions']['pull_requests']='write'"
 bad_response "an unknown level" "r['permissions']['issues']='admin'"
 bad_response "a repository beyond the request" "r['repositories'].append({'full_name':'acme/secret'})"
