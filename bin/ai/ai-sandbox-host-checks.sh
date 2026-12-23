@@ -11,7 +11,7 @@
 
 AI_SANDBOX_HOST_CHECKS=(
     "1|Install|ai_sandbox_hostcheck_install|C-INSTALL: current, the anchors, the bin link, the bashrc block"
-    "2|Prerequisites|ai_sandbox_hostcheck_prerequisites|project_prerequisites (the lib): git, docker, compose, buildx, rsync, python3"
+    "2|Prerequisites|ai_sandbox_hostcheck_prerequisites|project_prerequisites (the lib): git, docker, compose, buildx, rsync, python3; with git hosting also secret-tool, openssl, curl"
     "3|Memory budget|ai_sandbox_hostcheck_budget|the budget refusal: unset or invalid"
     "4|Host files|ai_sandbox_hostcheck_hostfiles|a root-owned ~/.claude or ~/.gemini; the Claude Code settings entries"
     "5|Shared knowledge|ai_sandbox_hostcheck_knowledge|the render, the agy placement, the integrator record"
@@ -72,6 +72,26 @@ ai_sandbox_hostcheck_prerequisites() {
         [ -n "$what" ] || continue
         ai_sandbox_hc_finding "$what" "$fix"
     done < <(ai_sandbox_prerequisite_findings)
+    ai_sandbox_hc_uses_git_hosting || return 0
+    local cmd pkg
+    for cmd in secret-tool openssl curl; do
+        command -v "$cmd" >/dev/null 2>&1 && continue
+        pkg=$cmd; [ "$cmd" != secret-tool ] || pkg=libsecret-tools
+        if command -v apt-get >/dev/null 2>&1; then fix="sudo apt install $pkg"
+        else fix="install $pkg with your package manager"; fi
+        ai_sandbox_hc_finding "'$cmd' is not installed (a sandbox's git tokens need it)" "$fix"
+    done
+}
+
+# The host-only programs are asked for only where they would be used (the repository is public):
+# git-hosting exists, or a sandbox's list names a service.
+ai_sandbox_hc_uses_git_hosting() {
+    local d
+    [ -e "$AI_SANDBOX_GIT_HOSTING" ] && return 0
+    while IFS=$'\t' read -r -u3 d _; do
+        grep -qE '^[^|]*\|(github|bitbucket)\|' "$(ai_sandbox_repos_file "$d")" 2>/dev/null && return 0
+    done 3< <(ai_sandbox_list)
+    return 1
 }
 
 ai_sandbox_hostcheck_budget() {

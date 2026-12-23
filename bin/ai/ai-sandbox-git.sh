@@ -4,10 +4,8 @@
 # Outside the MANIFEST kind 'generation' on purpose: create sources none of it, so a change
 # here marks no sandbox outdated.
 
-# Host-wide: which GitHub App the host authenticates as. KEY=VALUE lines, read with sed, never
-# sourced. Provisional one-app form until P5-Q2 is answered; only the two lookups below read it.
-# reads-outside: the user writes ~/.ai-sandbox/git-hosting by hand (PROJECT_MAP.md coupling register).
-AI_SANDBOX_GIT_HOSTING="$AI_SANDBOX_ROOT/git-hosting"
+# AI_SANDBOX_GIT_HOSTING (the lib) holds KEY=VALUE lines, read with sed, never sourced.
+# Provisional one-app form until P5-Q2 is answered; only the two lookups below read it.
 # reads-outside: GitHub's REST API (PROJECT_MAP.md coupling register).
 AI_SANDBOX_GITHUB_API=https://api.github.com
 # A locked keyring may wait for a prompt nobody sees (A13): every lookup has a time limit.
@@ -51,9 +49,6 @@ ai_sandbox_remote_slug_key() {   # <url>
     u=$(printf '%s' "$u" | tr ':' '/')
     ai_sandbox_slug_key "$(printf '%s' "$u" | awk -F/ 'NF >= 2 { print $(NF-1) "/" $NF }')"
 }
-
-# reads-outside: the user may edit <sandbox dir>/repos by hand (PROJECT_MAP.md coupling register).
-ai_sandbox_repos_file() { printf '%s/repos' "$1"; }   # <sandbox dir>
 
 # 0 when <line> is a line of the list: role|service|slug|dir|options.
 ai_sandbox_repo_line_ok() {   # <line>

@@ -82,6 +82,36 @@ healthy; rc=$(DOCKER_STUB_NO_BUILDX=1 doctor)
 assert_eq "no buildx: exit 1" "$rc" 1
 assert_contains "no buildx: named" "$(cat "$T/out")" "'docker buildx' (BuildKit) is required"
 
+# --- check 2: the git hosting programs, asked for only on a host that uses git hosting (O15) -------------------
+mkdir -p "$T/nohost"
+ln -s "$REPO_ROOT/tests/ai-sandbox/stub/docker" "$T/nohost/docker"
+# every program of PATH (the first of a name wins, as in a lookup) but the three
+while IFS= read -r d; do
+    for f in "$d"/*; do
+        [ -f "$f" ] && [ -x "$f" ] && [ ! -e "$T/nohost/${f##*/}" ] && ln -s "$f" "$T/nohost/${f##*/}"
+    done
+done < <(printf '%s' "$PATH" | tr ':' '\n')
+rm -f "$T/nohost/secret-tool" "$T/nohost/openssl" "$T/nohost/curl"
+bare() { PATH="$T/nohost" bash "$DOCTOR" >"$T/out" 2>"$T/err"; echo $?; }
+hosting_findings() { grep -c -E "finding: '(secret-tool|openssl|curl)' is not installed" "$T/out"; }
+a_list() {   # <service field>: a sandbox whose list has that project line
+    mkdir -p "$AI_SANDBOX_ROOT/p-0-agent"; : > "$AI_SANDBOX_ROOT/p-0-agent/docker-compose.yml"
+    printf 'project|%s|.|\n' "$1" > "$AI_SANDBOX_ROOT/p-0-agent/repos"
+}
+healthy; rc=$(bare)
+assert_eq "O15: no git hosting: none of the three is asked for" "$rc $(hosting_findings)" "0 0"
+healthy; a_list 'none|'; rc=$(bare)
+assert_eq "O15: a list naming no service: still not asked for" "$(hosting_findings)" 0
+healthy; : > "$AI_SANDBOX_ROOT/git-hosting"; rc=$(bare)
+assert_eq "O15: with git-hosting: one finding each, exit 1" "$rc $(hosting_findings)" "1 3"
+assert_contains "O15: secret-tool names its package" "$(cat "$T/out")" "libsecret-tools"
+healthy; a_list 'github|acme/app'; rc=$(bare)
+assert_eq "O15: a list naming a service alone: asked for" "$(hosting_findings)" 3
+healthy; : > "$AI_SANDBOX_ROOT/git-hosting"
+for c in secret-tool openssl curl; do ln -sf /bin/true "$T/nohost/$c"; done
+rc=$(bare)
+assert_eq "O15: all three there: no finding" "$(hosting_findings)" 0
+
 # --- check 3: the budget -----------------------------------------------------------------------------------------
 healthy; rm -f "${AI_SANDBOX_ROOT:?}/config"
 expect_finding "no budget" "memory budget is not set" "ai-sandbox-install"
