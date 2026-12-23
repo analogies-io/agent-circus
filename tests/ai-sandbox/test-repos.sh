@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# C-REPOS and the host side of C-TOKEN: ai-sandbox-repos against a stubbed keyring and GitHub.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
+
+fake_home >/dev/null
+export PATH="$REPO_ROOT/tests/ai-sandbox/stub-github:$PATH"
+T=$FAKE_HOME_DIR
+S=$(mktemp -d)   # what the stubs record, outside the fake HOME the secrets must not reach
+export CURL_STUB_LOG="$S/curl.log" CURL_STUB_HEADERS="$S/headers" SECRET_STUB_LOG="$S/secret.log"
+export SECRET_STUB_KEY="$S/app-key.pem"
+openssl genrsa -out "$SECRET_STUB_KEY" 2048 >/dev/null 2>&1
+export CURL_STUB_INSTALLED="acme/app acme/lib other/tool"
+
+. "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"
+PROJ="$T/proj"; mkdir -p "$PROJ"
+SDIR=$(ai_sandbox_dir_for "$PROJ"); mkdir -p "$SDIR"; : > "$SDIR/docker-compose.yml"; : > "$SDIR/.env"
+printf '%s\n' "$PROJ" > "$SDIR/project-path"
+LIST="$SDIR/repos"
+printf 'GITHUB_APP_CLIENT_ID=Iv1.stubclient\nGITHUB_APP_SLUG=ai-sandbox-git-stub\n' > "$AI_SANDBOX_ROOT/git-hosting"
+
+# repos <answer> <args...>: the command, run in the project, with <answer> on standard input
+repos() {
+    local answer=$1; shift
+    OUT=$(cd "$PROJ" && printf '%s' "$answer" | "$AI_SANDBOX_ROOT/bin/ai-sandbox-repos" "$@" 2>&1); RC=$?
+}
+list_text() { cat "$LIST" 2>/dev/null || echo ABSENT; }
+today=$(date +%Y-%m-%d)
+
+# --- O1: the absent file
+repos '' list
+assert_eq "list of an absent file: exit 0" "$RC" 0
+assert_contains "it reads as a project with no service" "$OUT" "project"
+assert_contains "and names none" "$OUT" "none"
+assert_no_file "list creates nothing" "$LIST"
+
+# --- O1: the confirmation
+repos '' add github:acme/app
+assert_eq "no answer: refused" "$RC" 1
+assert_no_file "no answer: nothing written" "$LIST"
+repos 'n
+' add github:acme/app
+assert_eq "declined: refused" "$RC" 1
+assert_no_file "declined: nothing written" "$LIST"
+assert_contains "condition 3 is stated" "$OUT" "starts"
+assert_contains "condition 7 is stated" "$OUT" "secret"
+
+repos 'y
+' add github:acme/app
+assert_eq "confirmed: added" "$RC" 0
+assert_eq "the project line, with milestone 1's confirmation" "$(list_text)" \
+    "project|github|acme/app|.|prefix=agent/,default=merge,pipelines=issues:$today"
+assert_eq "the file is 0600" "$(stat -c %a "$LIST")" 600
+assert_eq "never 'confirmed'" "$(grep -c 'pipelines=confirmed' "$LIST")" 0
+
+# --- O1: a second project is refused, a repeat asks nothing
+before=$(list_text)
+repos 'y
+' add github:acme/lib
+assert_eq "another repository on the project line: refused" "$RC" 1
+assert_eq "and the file is unchanged" "$(list_text)" "$before"
+repos '' add github:acme/app
+assert_eq "a repeated add needs no answer" "$RC" 0
+assert_eq "and changes nothing" "$(list_text)" "$before"
+
+# --- O1: extras
+repos 'y
+' add github:acme/lib --as lib
+assert_eq "an extra: added" "$RC" 0
+assert_eq "as a second line" "$(sed -n 2p "$LIST")" "extra|github|acme/lib|lib|prefix=agent/,default=merge,pipelines=issues:$today"
+before=$(list_text)
+repos 'y
+' add github:ACME/Lib --as lib2
+assert_eq "the same repository under another dir: refused" "$RC" 1
+assert_eq "file unchanged" "$(list_text)" "$before"
+repos 'y
+' add github:other/tool --as lib
+assert_eq "a dir in use by another repository: refused" "$RC" 1
+assert_eq "file unchanged (dir in use)" "$(list_text)" "$before"
+
+# --- O1: a line without the confirmation gets it by a repeated add, keeping its other options
+printf 'project|github|acme/app|.|prefix=bot/,default=ff\n' > "$LIST"
+repos '' list
+assert_contains "list names the missing confirmation" "$OUT" "no pipeline confirmation"
+repos 'n
+' add github:acme/app
+assert_eq "declined raise leaves the file" "$(list_text)" "project|github|acme/app|.|prefix=bot/,default=ff"
+repos 'y
+' add github:acme/app
+assert_eq "the raise keeps the other options" "$(list_text)" \
+    "project|github|acme/app|.|prefix=bot/,default=ff,pipelines=issues:$today"
+
+# --- O1: remove
+repos 'y
+' add github:acme/lib --as lib
+repos '' remove lib
+assert_eq "remove an extra" "$RC" 0
+assert_eq "its line is gone" "$(grep -c '^extra' "$LIST")" 0
+repos '' remove lib
+assert_eq "remove an unknown dir: refused" "$RC" 1
+repos '' remove .
+assert_eq "remove . resets the project line" "$(list_text)" "project|none||.|"
+rm -f "$LIST"
+repos '' remove .
+assert_eq "remove on an absent file creates it with the project line" "$(list_text)" "project|none||.|"
+assert_eq "0600 then too" "$(stat -c %a "$LIST")" 600
+
+# --- O1: an extra first: the project line is written before it
+rm -f "$LIST"
+repos 'y
+' add github:acme/lib --as lib
+assert_eq "the first write holds the project line" "$(sed -n 1p "$LIST")" "project|none||.|"
+
+# --- O2: what add refuses, writing nothing
+rm -f "$LIST"
+refused() {   # <name> <exit> <args...>
+    local name=$1 want=$2; shift 2
+    repos 'y
+' "$@"
+    assert_eq "$name: exit $want" "$RC" "$want"
+    assert_no_file "$name: nothing written" "$LIST"
+}
+for d in .. . .x -x a/b 'a|b' ''; do
+    refused "dir '$d'" 1 add github:acme/app --as "$d"
+done
+for s in 'acme/app|x' 'acme/a pp' 'acme/..' '../app' 'acme' 'acme/app/x' 'acme/app.git' $'acme/app\nx' '-a/app'; do
+    refused "slug '$s'" 1 add "github:$s"
+done
+refused "bitbucket" 1 add bitbucket:acme/app
+refused "service none" 1 add none:
+refused "no service" 1 add acme/app
+refused "not installed" 1 add github:acme/nothere
+assert_contains "it says where to install the app" "$OUT" "https://github.com/apps/ai-sandbox-git-stub/installations/new"
+SECRET_STUB_FAIL=1 refused "keyring unreadable" 3 add github:acme/app
+assert_contains "it names the keyring" "$OUT" "keyring"
+CURL_STUB_UNREACHABLE=1 refused "GitHub unreachable" 1 add github:acme/app
+assert_contains "it says so" "$OUT" "reach"
+mv "$AI_SANDBOX_ROOT/git-hosting" "$S/git-hosting"
+refused "no app configured" 1 add github:acme/app
+assert_contains "it names the file" "$OUT" "git-hosting"
+mv "$S/git-hosting" "$AI_SANDBOX_ROOT/git-hosting"
+mkdir -p "$AI_SANDBOX_ROOT/knowledge"
+for url in https://github.com/Acme/App.git ssh://git@github.com/ACME/app git@github.com:acme/APP.git https://github.com/acme/app/; do
+    printf 'REMOTE=%s\n' "$url" > "$AI_SANDBOX_ROOT/knowledge/config"
+    refused "the knowledge remote as $url" 1 add github:acme/app
+done
+assert_contains "it says why" "$OUT" "knowledge"
+rm -rf "$AI_SANDBOX_ROOT/knowledge"
+
+# --- a line the user broke by hand refuses the command and changes nothing
+printf 'project|github|acme/app|.|\nextra|github|acme/lib|..|\n' > "$LIST"
+before=$(list_text)
+repos 'y
+' add github:other/tool --as tool
+assert_eq "a broken line: refused" "$RC" 1
+assert_contains "naming the line" "$OUT" "line 2"
+assert_eq "and the file is as it was" "$(list_text)" "$before"
+rm -f "$LIST"
+
+# --- the sandbox by name
+OUT=$(cd "$T" && printf 'y\n' | "$AI_SANDBOX_ROOT/bin/ai-sandbox-repos" --sandbox "$(basename "$SDIR")" add github:acme/app 2>&1); RC=$?
+assert_eq "--sandbox from outside the project" "$RC" 0
+assert_file "writes that sandbox's list" "$LIST"
+repos '' --sandbox ../x list
+assert_eq "--sandbox takes a name only" "$RC" 1
+repos '' --sandbox no-such-agent list
+assert_eq "an unknown sandbox: refused" "$RC" 1
+
+# --- O3: the key and the assertion are in no file and no argument
+assert_contains "the request carried an assertion" "$(cat "$CURL_STUB_HEADERS")" "Authorization: Bearer ey"
+assert_eq "no assertion in curl's arguments" "$(grep -c -E 'Bearer|eyJ' "$CURL_STUB_LOG")" 0
+assert_eq "no key in any program's arguments" "$(cat "$CURL_STUB_LOG" "$SECRET_STUB_LOG" | grep -c 'PRIVATE KEY')" 0
+assert_eq "no key and no assertion in any file under HOME" \
+    "$(grep -r -l -E 'PRIVATE KEY|eyJ[A-Za-z0-9_-]{10,}\.' "$HOME" 2>/dev/null | head -3)" ""
+assert_contains "the keyring item is named by the app's client id" "$(cat "$SECRET_STUB_LOG")" \
+    "lookup service ai-sandbox kind github-app-key app Iv1.stubclient"
+
+rm -rf "$T" "$S"
+finish

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Stands in for curl against api.github.com. Arguments go to CURL_STUB_LOG; the headers read
+# from the -K config go to CURL_STUB_HEADERS (the stub's own record, outside the fake HOME).
+# CURL_STUB_INSTALLED: the repositories the app is installed on. CURL_STUB_UNREACHABLE=1: no network.
+printf '%s\n' "$*" >> "${CURL_STUB_LOG:-/dev/null}"
+url="" config=""
+while [ $# -gt 0 ]; do
+    case $1 in
+        -K) config=$2; shift ;;
+        https://*) url=$1 ;;
+    esac
+    shift
+done
+[ -z "$config" ] || cat "$config" >> "${CURL_STUB_HEADERS:-/dev/null}"
+[ -z "${CURL_STUB_UNREACHABLE:-}" ] || exit 7
+case $url in
+    https://api.github.com/repos/*/installation)
+        repo=${url#https://api.github.com/repos/}; repo=${repo%/installation}
+        case " ${CURL_STUB_INSTALLED:-} " in
+            *" $repo "*) printf '{"id":4242}\n200' ;;
+            *) printf '{"message":"Not Found"}\n404' ;;
+        esac ;;
+    *) printf '{"message":"unexpected request"}\n500' ;;
+esac

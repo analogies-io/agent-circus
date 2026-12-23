@@ -137,6 +137,7 @@ bin/ai/ai-sandbox-extensions
 bin/ai/ai-sandbox-gc
 bin/ai/ai-sandbox-install
 bin/ai/ai-sandbox-migrate
+bin/ai/ai-sandbox-repos
 bin/ai/ai-sandbox-restart
 bin/ai/ai-sandbox-rm
 bin/ai/ai-sandbox-stop

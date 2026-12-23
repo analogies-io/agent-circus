@@ -19,6 +19,7 @@ entry bin/ai/ai-sandbox-extensions
 entry bin/ai/ai-sandbox-gc
 entry bin/ai/ai-sandbox-install
 entry bin/ai/ai-sandbox-migrate
+entry bin/ai/ai-sandbox-repos
 entry bin/ai/ai-sandbox-restart
 entry bin/ai/ai-sandbox-rm
 entry bin/ai/ai-sandbox-stop
@@ -34,6 +35,7 @@ entry verify-ai-sandbox-on-host.sh
 source bin/ai/ai-sandbox-lib.sh
 source bin/ai/ai-sandbox-host-checks.sh
 source bin/ai/ai-sandbox-finish.sh
+source bin/ai/ai-sandbox-git.sh
 source bin/ai/create.d/compose.sh
 source bin/ai/create.d/devices.sh
 source bin/ai/create.d/display.sh
