@@ -197,8 +197,11 @@ three() {
     listed "project|github|acme/app|.|$C" "extra|github|acme/lib|lib|$C" \
         "extra|github|other/tool|tool|$C"
 }
-# issue: one pass in this shell, so that the held records survive to the next one
+# issue: one pass in this shell, so that the held records survive to the next one; the stubs'
+# argument logs of every pass are kept in ARGS_ALL for the O3 search below
+ARGS_ALL="$S/args-all.log"
 issue() {
+    cat "$CURL_STUB_LOG" "$SECRET_STUB_LOG" >> "$ARGS_ALL"
     : > "$CURL_STUB_STATE/bodies"; : > "$CURL_STUB_LOG"; : > "$SECRET_STUB_LOG"
     ai_sandbox_tokens_issue "$SDIR"; RC=$?
     STREAM=$AI_SANDBOX_TOKEN_STREAM STATUS=$AI_SANDBOX_TOKEN_STATUS
@@ -342,8 +345,9 @@ assert_eq "a broken list: nothing sent" "$STREAM" ""
 assert_eq "a broken list: said" "$(state)" warn
 
 # --- O3, the token side
+assert_contains "every pass's curl arguments are searched (known case)" "$(cat "$ARGS_ALL")" "/access_tokens"
 assert_eq "no token in any program's arguments" \
-    "$(cat "$S/curl.log" "$SECRET_STUB_LOG" "$OPENSSL_STUB_LOG" "$PYTHON_STUB_LOG" | grep -c ghs_stubtoken)" 0
+    "$(cat "$ARGS_ALL" "$CURL_STUB_LOG" "$SECRET_STUB_LOG" "$OPENSSL_STUB_LOG" "$PYTHON_STUB_LOG" | grep -c ghs_stubtoken)" 0
 assert_contains "the python3 log is not empty (known case)" "$(cat "$PYTHON_STUB_LOG")" "-I -c"
 home_tokens() { grep -r -l ghs_stubtoken "$HOME" 2>/dev/null | head -3; }
 echo ghs_stubtoken_planted > "$HOME/planted"
