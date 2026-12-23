@@ -1423,7 +1423,7 @@ set_status() {
     mkdir -p "$(dirname "$STATUS_FILE")"
     tmp="$STATUS_FILE.$$"
     {
-        printf '%s %s %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$word" "$(printf '%s' "$text" | ai_sandbox_display_clean | tr '\t\n' '  ')"
+        ai_sandbox_status_line1 "$word" "$text"
         printf 'role=%s\nproject-id=%s\n' "$STATUS_ROLE" "$STATUS_ID"
         [ ${#STATUS_KEYS[@]} -eq 0 ] || printf '%s\n' "${STATUS_KEYS[@]}" | ai_sandbox_display_clean
     } > "$tmp" && mv -f "$tmp" "$STATUS_FILE"

@@ -526,6 +526,12 @@ sys.stdout.buffer.write(display_clean(sys.stdin.buffer.read().decode('utf-8', 'i
         || LC_ALL=C tr -cd '\11\12\40-\176'   # no usable python3: only printable ASCII, never the raw text
 }
 
+# C-STATUS line 1, "<time> <ok|warn|refused|offline> <message>": the message cleaned for display
+# and kept on the line. Every writer of a status file starts it with this.
+ai_sandbox_status_line1() {   # <word> <message>
+    printf '%s %s %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$1" "$(printf '%s' "$2" | ai_sandbox_display_clean | tr '\t\n' '  ')"
+}
+
 # U12 (confirm_main in ai-knowledge): standard input to standard output, every code point that draws as nothing or moves the
 # cursor (categories Cc except newline and tab, Cf, Co, Cn, and the bytes that are not UTF-8)
 # written as visible text, so the user sees that the pushed text holds it. Runs before

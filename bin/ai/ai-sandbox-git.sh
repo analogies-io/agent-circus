@@ -313,7 +313,7 @@ ai_sandbox_tokens_issue() {   # <sandbox dir>
 }
 
 ai_sandbox_tokens_status() {   # <state> <message> [<repo lines>]
-    AI_SANDBOX_TOKEN_STATUS="$(date +%Y-%m-%dT%H:%M:%S) $1 $2"$'\n'"${3:-}"
+    AI_SANDBOX_TOKEN_STATUS="$(ai_sandbox_status_line1 "$1" "$2")"$'\n'"${3:-}"
 }
 
 # 'refused' over 'offline' over 'warn' over 'ok': what the user most needs to act on.
