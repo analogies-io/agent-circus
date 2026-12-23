@@ -47,7 +47,7 @@ assert_contains "condition 7 is stated" "$OUT" "writes a secret"
 # what the token reaches, as the question states it (C-PIPE, milestone 1)
 ASK=$(printf '%s' "$OUT" | tr -s ' \n' ' ')
 for reach in "comment on its commits" "check results" "commit statuses" "files, commits, branches, tags and releases" \
-    "a comment (on an issue or a commit)" "commits, branches, tags, releases and their assets"; do
+    "a comment (on an issue, a pull request or a commit)" "commits, branches, tags, releases and their assets"; do
     assert_contains "the question names: $reach" "$ASK" "$reach"
 done
 

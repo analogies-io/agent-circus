@@ -66,8 +66,8 @@ A token for $1 lets agents read, create, edit and comment its issues, comment
 on its commits, and read its pull requests, check results, commit statuses, files, commits,
 branches, tags and releases.
 Confirm both for this repository, its settings and its workflows on the default branch:
-  1. No workflow that the text of an issue, a comment (on an issue or a commit) or a label
-     starts acts on that text, whatever level its secrets are stored at.
+  1. No workflow that the text of an issue, a comment (on an issue, a pull request or a commit)
+     or a label starts acts on that text, whatever level its secrets are stored at.
   2. No workflow run writes a secret, or a value derived from one, where this token reads:
      an issue, a pull request, their comments, a check's output, a commit status, or what it
      pushes or publishes into the repository (commits, branches, tags, releases and their
