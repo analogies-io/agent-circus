@@ -279,6 +279,11 @@ ai_sandbox_tokens_issue() {   # <sandbox dir>
         confirmed[$owner]+="$slug "
     done <<<"$text"
 
+    # an owner that left the list leaves no held record behind
+    for owner in "${!AI_SANDBOX_HELD_EXPIRES[@]}"; do
+        [ -n "${confirmed[$owner]:-}" ] \
+            || unset "AI_SANDBOX_HELD_TOKEN[$owner]" "AI_SANDBOX_HELD_EXPIRES[$owner]" "AI_SANDBOX_HELD_REPOS[$owner]"
+    done
     for owner in "${owners[@]}"; do
         ai_sandbox_tokens_owner "$owner" "${confirmed[$owner]}" || rc=3
     done

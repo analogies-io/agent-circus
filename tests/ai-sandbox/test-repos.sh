@@ -546,6 +546,22 @@ list2 "project|github|acme/app|.|$C" "extra|github|other/tool|tool|$C"
 assert_eq "a changed list is delivered" "$(until_true '[ "$(delivered)" = "acme/app.git other/tool.git" ]' && echo yes)" yes
 rm -f "$S/a"; wait "$A"
 unset CURL_STUB_EXPIRES_IN CURL_STUB_DOWN_FILE
+# an owner taken off the list leaves no held record behind that would keep the refresher busy
+requests() { grep -c "^$1 " "$CURL_STUB_STATE/bodies"; }
+list2 "project|github|acme/app|.|$C" "extra|github|other/tool|tool|$C"
+fresh; : > "$CURL_STUB_STATE/bodies"
+# other's token comes within the margin of its expiry a few seconds after it is issued
+export CURL_STUB_TOKEN_OWNER=other CURL_STUB_TOKEN_MUTATE="r['expires_at']=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=906)).strftime('%Y-%m-%dT%H:%M:%SZ')"
+entry "$S/a"; A=$!
+until_true '[ -s "$CREDS" ]'
+one
+assert_eq "the reduced list is delivered" "$(until_true '[ "$(delivered)" = acme/app.git ]' && echo yes)" yes
+sleep 8
+asked=$(requests acme) handed=$(logged sandbox-git-credentials); sleep 3
+assert_eq "a removed owner: the remaining token is left alone" "$(requests acme)" "$asked"
+assert_eq "and nothing more is delivered" "$(logged sandbox-git-credentials)" "$handed"
+rm -f "$S/a"; wait "$A"
+unset CURL_STUB_TOKEN_OWNER CURL_STUB_TOKEN_MUTATE
 
 assert_eq "no token in docker's arguments, the refresher's too" "$(grep -c ghs_stubtoken "$DOCKER_STUB_LOG")" 0
 assert_eq "no token in any file under HOME after deliveries" "$(home_tokens)" ""
