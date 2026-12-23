@@ -398,6 +398,8 @@ ai_sandbox_tokens_owner() {   # <owner> <confirmed slugs>
 
 # reads-outside: the image's program of this name (PROJECT_MAP.md coupling register).
 AI_SANDBOX_CREDENTIALS_PROGRAM=/usr/local/bin/sandbox-git-credentials
+# The last line of the stream: without it the program takes the stream as cut and installs nothing.
+AI_SANDBOX_CREDENTIALS_END=end=ai-sandbox-credentials
 # Seconds between the refresher's looks, and how long before a token's expiry it replaces it.
 AI_SANDBOX_REFRESH_TICK=${AI_SANDBOX_REFRESH_TICK:-60}
 AI_SANDBOX_REFRESH_MARGIN=${AI_SANDBOX_REFRESH_MARGIN:-900}
@@ -495,6 +497,9 @@ ai_sandbox_tokens_not_handed() {   # <sandbox dir>
     ai_sandbox_status_write "$1" "$AI_SANDBOX_TOKEN_STATUS"
 }
 
+# What the program reads: the whole set, then the end line.
+ai_sandbox_tokens_stream() { printf '%s%s\n' "$AI_SANDBOX_TOKEN_STREAM" "$AI_SANDBOX_CREDENTIALS_END"; }
+
 # The locked part of a delivery; returns the pass's status.
 ai_sandbox_tokens_hand_over() {   # <sandbox dir> <container> <status of the issue>
     local dir=$1 name=$2 rc=$3
@@ -502,7 +507,7 @@ ai_sandbox_tokens_hand_over() {   # <sandbox dir> <container> <status of the iss
         ai_sandbox_status_write "$dir" "$AI_SANDBOX_TOKEN_STATUS$(ai_sandbox_status_repo_lines "$dir")"
         return 4
     fi
-    if ! printf '%s' "$AI_SANDBOX_TOKEN_STREAM" \
+    if ! ai_sandbox_tokens_stream \
             | timeout -k 5 "$AI_SANDBOX_HANDOVER_TIMEOUT" docker exec -i "$name" "$AI_SANDBOX_CREDENTIALS_PROGRAM" >/dev/null 2>&1; then
         ai_sandbox_tokens_not_handed "$dir"
         return 4

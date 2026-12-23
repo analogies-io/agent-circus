@@ -29,7 +29,9 @@ record() {   # <slug> <token>
     printf 'protocol=https\nhost=github.com\npath=%s.git\nusername=x-access-token\npassword=%s\n\n' "$1" "$2"
 }
 future=2999-01-01T00:00:00Z
-deliver() { { record acme/app tok-acme; record Other/Tool tok-other; } | bash "$STORE"; }
+# what the host sends: the records, then the line that says the stream is whole
+send() { { cat; printf 'end=ai-sandbox-credentials\n'; } | bash "$STORE"; }
+deliver() { { record acme/app tok-acme; record Other/Tool tok-other; } | send; }
 status_file() { printf '%s\n' "2026-01-01T00:00:00 ok tokens" "$@" > "$W/status/credentials"; }
 
 # --- O8: the delivered set
@@ -42,16 +44,26 @@ assert_eq "its directory is 0700" "$(stat -c %a "$(dirname "$CREDS")")" 700
 assert_eq "a token by repository" "$(bash "$STORE" get acme/app)" tok-acme
 assert_eq "whatever the letter case" "$(bash "$STORE" get other/tool)" tok-other
 assert_eq "an unknown repository has none" "$(bash "$STORE" get acme/nothere; echo $?)" 1
-record acme/app tok-2 | bash "$STORE"
+record acme/app tok-2 | send
 assert_eq "the next stream replaces the token" "$(bash "$STORE" get acme/app)" tok-2
 assert_eq "a repository it lacks loses its entry" "$(bash "$STORE" get other/tool; echo $?)" 1
 assert_eq "no temporary file is left" "$(ls -A "$(dirname "$CREDS")")" git-credentials
-printf 'protocol=https\nhost=github.com\npath=acme/cut.git\npassword=tok-cut\n' | bash "$STORE"
+printf 'protocol=https\nhost=github.com\npath=acme/cut.git\npassword=tok-cut\n' | send
 assert_eq "a record with no closing blank line is none" "$(bash "$STORE" get acme/cut; echo $?)" 1
-printf 'protocol=https\nhost=bitbucket.org\npath=acme/app.git\npassword=tok-bb\n\n' | bash "$STORE"
+printf 'protocol=https\nhost=bitbucket.org\npath=acme/app.git\npassword=tok-bb\n\n' | send
 assert_eq "another host's record is not GitHub's" "$(bash "$STORE" get acme/app; echo $?)" 1
-: | bash "$STORE"
-assert_eq "an empty stream empties the set" "$(stat -c %s "$CREDS")" 0
+: | send
+assert_eq "a set of no record empties the set" "$? $(grep -c password "$CREDS")" "0 0"
+# a stream cut short installs nothing
+record acme/app tok-kept | send
+{ record acme/app tok-new; printf 'protocol=https\nhost=github.com\npa'; } | bash "$STORE" 2>/dev/null; RC=$?
+assert_ne "a cut stream: a failure" "$RC" 0
+assert_eq "and the set stands" "$(bash "$STORE" get acme/app)" tok-kept
+{ record acme/app tok-new; printf 'end=ai-sandbox-cred'; } | bash "$STORE" 2>/dev/null
+assert_eq "a cut end line counts as cut" "$(bash "$STORE" get acme/app)" tok-kept
+: | bash "$STORE" 2>/dev/null
+assert_eq "so does a stream of nothing" "$(bash "$STORE" get acme/app)" tok-kept
+assert_eq "no temporary file is left by a refused stream" "$(ls -A "$(dirname "$CREDS")")" git-credentials
 assert_eq "git's configuration is untouched" "$(cat "$HOME/.gitconfig")" "$config_before"
 assert_contains "the default path is on tmpfs" "$(cat "$STORE")" ':-/dev/shm/'
 
@@ -172,6 +184,8 @@ assert_contains "no delivery yet: the status says why" "$ERR" "offline"
 rm -f "$W/status/credentials"
 asis "no list, no set: gh as before" "$https" issue list
 
+assert_eq "no status mount path of its own" "$(grep -c '/run/ai-sandbox' "$WRAP")" 0
+
 # --- the two sides of one format: what the host's token issue writes is what the image reads
 . "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"   # again: its paths follow the fake HOME
 . "$REPO_ROOT/bin/ai/ai-sandbox-git.sh"
@@ -183,9 +197,7 @@ export SECRET_STUB_KEY="$W/app-key.pem" CURL_STUB_STATE="$W/gh-state" CURL_STUB_
 OLD_PATH=$PATH; export PATH="$REPO_ROOT/tests/ai-sandbox/stub-github:$PATH"
 ai_sandbox_tokens_issue "$W/sdir"
 PATH=$OLD_PATH
-printf '%s' "$AI_SANDBOX_TOKEN_STREAM" | bash "$STORE"
-assert_eq "no status mount path of its own" "$(grep -c '/run/ai-sandbox' "$WRAP")" 0
-
+ai_sandbox_tokens_stream | bash "$STORE"
 printf '%s' "$AI_SANDBOX_TOKEN_STATUS" > "$W/status/credentials"
 assert_contains "the host's records are read" "$(bash "$STORE" get acme/app)" ghs_stubtoken_acme
 gh_in "$https" issue list

@@ -420,6 +420,7 @@ fresh; run ai-sandbox true
 assert_eq "ai-sandbox starts and delivers" "$RC" 0
 assert_eq "after up, on docker exec -i" "$(order)" "up deliver"
 assert_eq "the records" "$(delivered)" "acme/app.git"
+assert_eq "the stream ends with its end line" "$(tail -n 1 "$CREDS")" end=ai-sandbox-credentials
 assert_eq "O14: line 1" "$(head -1 "$ST" | grep -c -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8} ok .')" 1
 assert_eq "O14: the repository's line" "$(sed -n 2p "$ST" | grep -c -E '^repo=acme/app expires=[0-9-]{10}T[0-9:]{8}Z$')" 1
 assert_eq "O14: nothing else" "$(wc -l < "$ST")" 2
@@ -442,7 +443,7 @@ assert_eq "add delivers to a running sandbox" "$RC $(delivered)" "0 acme/app.git
 fresh; DOCKER_STUB_RUNNING=true run ai-sandbox-repos remove tool
 assert_eq "remove replaces the set" "$RC $(delivered)" "0 acme/app.git"
 fresh; DOCKER_STUB_RUNNING=true run ai-sandbox-repos remove .
-assert_eq "removing the last empties the set" "$RC $(delivered)$(wc -c < "$CREDS")" "0 0"
+assert_eq "removing the last empties the set" "$RC $(delivered)$(cat "$CREDS")" "0 end=ai-sandbox-credentials"
 one
 fresh; OUT=$(cd "$P2" && printf 'y\n' | "$AI_SANDBOX_ROOT/bin/ai-sandbox-repos" add github:other/tool --as tool 2>&1); RC=$?
 assert_contains "add to a stopped sandbox says when tokens come" "$OUT" "next start"
