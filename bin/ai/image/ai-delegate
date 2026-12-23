@@ -184,6 +184,8 @@ Your role is given in full above; you do not need to look it up or read a role f
 
 $data_line
 
+The repository is at $top; relative paths in the task are relative to it.
+
 $(cat "$task")"
 
 # Writer and second-reviewer are told only their report shape; agy runs with --dangerously-skip-permissions, so only the container's own limits bound what it may run.
