@@ -135,6 +135,12 @@ SECRET_STUB_FAIL=1 refused "keyring unreadable" 3 add github:acme/app
 assert_contains "it names the keyring" "$OUT" "keyring"
 CURL_STUB_UNREACHABLE=1 refused "GitHub unreachable" 1 add github:acme/app
 assert_contains "it says so" "$OUT" "reach"
+for st in 401 403; do
+    CURL_STUB_DENY=$st refused "GitHub refuses the app's credentials ($st)" 1 add github:acme/app
+    assert_contains "$st names the client id setting" "$OUT" "GITHUB_APP_CLIENT_ID"
+    assert_contains "$st names the keyring item" "$OUT" "kind=github-app-key"
+    assert_eq "$st is not reported as unreachable" "$(printf '%s' "$OUT" | grep -c 'could not reach')" 0
+done
 mv "$AI_SANDBOX_ROOT/git-hosting" "$S/git-hosting"
 refused "no app configured" 1 add github:acme/app
 assert_contains "it names the file" "$OUT" "git-hosting"

@@ -109,6 +109,11 @@ ai_sandbox_repo_option() {   # <options> <key>: its value, empty when absent
 
 ai_sandbox_b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 
+# What to look at when GitHub refuses the app: the two things the user set up by hand.
+ai_sandbox_github_credentials_hint() {
+    printf '%s' "check GITHUB_APP_CLIENT_ID in $AI_SANDBOX_GIT_HOSTING and the app's key in the keyring (service=ai-sandbox kind=github-app-key app=<client id>)"
+}
+
 # The app's assertion (RS256, inside GitHub's ten minutes). 3: the keyring gives no usable key.
 # reads-outside: the keyring item the user stores with secret-tool (PROJECT_MAP.md coupling register).
 ai_sandbox_github_assertion() {   # <client id>
@@ -135,7 +140,7 @@ ai_sandbox_github_call() {   # <assertion> <method> <path> [<json body>]
 
 # The id of the app's installation that covers <owner>/<repo>.
 # 0 printed; 1 not installed there, or no such repository; 2 GitHub gave no answer;
-# 3 keyring; 4 no app configured.
+# 3 keyring; 4 no app configured; 5 GitHub refuses the app's credentials.
 ai_sandbox_github_installation() {   # <slug>
     local client jwt out id
     client=$(ai_sandbox_github_client_id "${1%/*}") || return 4
@@ -145,6 +150,7 @@ ai_sandbox_github_installation() {   # <slug>
         200) id=$(printf '%s' "${out%$'\n'*}" | python3 -I -c 'import json,sys; print(int(json.load(sys.stdin)["id"]))' 2>/dev/null) || return 2
              printf '%s\n' "$id" ;;
         404) return 1 ;;
+        401|403) return 5 ;;
         *)   return 2 ;;
     esac
 }
