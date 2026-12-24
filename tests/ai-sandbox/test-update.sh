@@ -397,6 +397,10 @@ running; DOCKER_STUB_FAIL=up run --yes --force
 assert_eq "a failed restart: updated, not running, exit 1" "$(gen "$D1") $(state_of "$N1") $rc" "$want  1"
 assert_contains "said" "$out" "$N1: updated, not started: run 'ai-sandbox' in $work/$P1."
 assert_contains "and listed at the end" "$out" "Stopped by this run and not running now:"
+running; DOCKER_STUB_FAIL=down run --yes --force
+assert_eq "a failed removal of the old container: it is not started, exit 1" \
+    "$(steps "$N1")| $(gen "$D1") $(state_of "$N1") $rc" "stop down | $want exited 1"
+assert_contains "a failed removal: said" "$out" "$N1: updated, not started: run 'ai-sandbox' in $work/$P1."
 
 # --- the refusals of a running sandbox: no stop reaches it and it is named
 kept_running() {   # <label> <text>
