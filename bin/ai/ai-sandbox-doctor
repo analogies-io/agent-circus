@@ -110,6 +110,22 @@ lost_text() {   # <state> <size>: what an update takes away
 }
 
 updated=0; failed=0; refused=0
+working=""   # the directory of the sandbox being updated
+
+# Ctrl-C ends the whole run: bash by itself goes on when the program it waits for exits on its own.
+interrupted() {
+    local name
+    trap '' INT TERM
+    echo
+    echo "Interrupted: nothing more is updated or removed."
+    if [ -n "$working" ]; then
+        name=$(basename "$working")
+        if [ -n "$(update_reason "$working")" ]; then say "$name: its update did not finish; ai-sandbox-doctor offers it again."
+        else say "$name: it is updated; 'ai-sandbox' in $(ai_sandbox_project_dir "$working") uses it."; fi
+    fi
+    outdated_agent_stop
+    exit 1
+}
 
 not_updated() { say "$1: not updated: $2"; refused=$((refused + 1)); }
 
@@ -133,6 +149,7 @@ update_one() {
     else
         project=$(ai_sandbox_project_dir "$d")
         say "$name: updating ($why)"
+        working=$d
         # create's child of the bulk run: it builds and writes, starts nothing, and relies on the lock held here
         AI_SANDBOX_BULK_CHILD=1 "$HERE/create-ai-sandbox.sh" "$project" {CACHES_LOCK_FD}>&- || rc=$?
         if [ "$rc" -ne 0 ]; then
@@ -154,6 +171,7 @@ update_one() {
             [ "$state" != stopped ] || removed_sizes+=("$size")
             say "$name: updated; 'ai-sandbox' in $project creates its new container."
         fi
+        working=""
     fi
     ai_sandbox_unlock_sandbox
 }
@@ -253,6 +271,7 @@ if ! ai_sandbox_docker_answers; then
     exit 1
 fi
 leaving=(); removed_sizes=()
+[ "$dry_run" = yes ] || trap interrupted INT TERM
 updates
 if [ "$dry_run" = yes ]; then
     [ "${#removed_sizes[@]}" -eq 0 ] || ai_sandbox_containers_freed "would free" "${removed_sizes[@]}"

@@ -317,5 +317,29 @@ assert_eq "one agent for two updates" "$(grep -c '^ssh-agent -s' "$tmp/ssh.log")
 assert_eq "and it is stopped" "$(grep -c '^ssh-agent -k' "$tmp/ssh.log")" 1
 rm -f "${AI_KNOWLEDGE_CONFIG:?}"
 
+# --- Ctrl-C ends the whole run
+ctrl_c() {   # <args...>: ^C when the hook writes INTERRUPT-NOW to the terminal
+    rc=0; out=$(python3 "$PTY" --prompt INTERRUPT-NOW --interrupt --timeout 60 -- bash "$DOCTOR" "$@" 2>&1) || rc=$?
+}
+at_point='echo INTERRUPT-NOW >/dev/tty; sleep 30'
+reset old; printf 'REMOTE=x\nINTEGRATOR=\n' > "$AI_KNOWLEDGE_CONFIG"; : > "$tmp/ssh.log"
+for d in "$D1" "$D2"; do ai_sandbox_env_set "$d" SANDBOX_KNOWLEDGE 2; done
+SSH_AGENT_PID= PATH="$tmp/ssh:$PATH" DOCKER_STUB_IMAGES= DOCKER_STUB_ON_BUILD=$at_point ctrl_c --yes
+assert_eq "Ctrl-C during a build: exit 1, neither container removed" "$rc $(has_ctr "$N1") $(has_ctr "$N2")" "1 yes yes"
+assert_eq "the second sandbox is not started on, nothing is removed" \
+    "$(grep -c "$N2: updating" <<<"$out") $(grep -cE '^(compose .* down|rmi) ' "$DOCKER_STUB_LOG")" "0 0"
+assert_contains "it says it was interrupted" "$out" "Interrupted: nothing more is updated or removed."
+assert_contains "and how the sandbox it was on stands" "$out" "$N1: its update did not finish; ai-sandbox-doctor offers it again."
+assert_eq "no failure is claimed" "$(grep -c 'FAILED' <<<"$out")" 0
+assert_eq "the run's ssh-agent is stopped" "$(grep -c '^ssh-agent -k' "$tmp/ssh.log")" 1
+rm -f "${AI_KNOWLEDGE_CONFIG:?}"
+reset; DOCKER_STUB_ON_DOWN=$at_point ctrl_c --yes
+assert_contains "Ctrl-C while the old container goes: the sandbox is updated" "$out" \
+    "$N1: it is updated; 'ai-sandbox' in $work/$P1 uses it."
+assert_eq "and the next one is left" "$(updated "$D2") $rc" "outdated yes 1"
+reset; rc=0; out=$(python3 "$PTY" --interrupt --timeout 60 -- bash "$DOCTOR" 2>&1) || rc=$?
+assert_eq "Ctrl-C at a question: exit 1, nothing changed" "$rc $(changes)" "1 0"
+assert_contains "and said" "$out" "Interrupted: nothing more is updated or removed."
+
 chmod -R u+w "${tmp:?}" 2>/dev/null; rm -rf "${tmp:?}"
 finish
