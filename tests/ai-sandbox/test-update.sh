@@ -450,8 +450,14 @@ printf '#!/bin/sh\n[ "$1" = ps ] && [ "$2" != -a ] && exit 1\nexec "%s" "$@"\n' 
 chmod +x "$tmp/running-fails/docker"
 running; PATH="$tmp/running-fails:$PATH" run --yes --force
 kept_running "the running ones cannot be listed" "$N1: not updated: docker could not list the running containers."
-# docker finishes a stop whose client is gone: here it takes effect 2 s after the ^C
-late_stop="(sleep 2; awk -F'\t' -v OFS='\t' '\$3 == \"$N1\" { \$4 = \"exited\" } 1' '$DOCKER_STUB_STATE/containers' > '$tmp/late'; cp '$tmp/late' '$DOCKER_STUB_STATE/containers') >/dev/null 2>&1 </dev/null &"
+# docker finishes a stop whose client is gone: here it takes effect 2 s after the ^C, in a session of its own,
+# which the ^C cannot reach
+cat > "$tmp/late-stop.sh" <<LATE
+sleep 2
+awk -F'\t' -v OFS='\t' '\$3 == "$N1" { \$4 = "exited" } 1' '$DOCKER_STUB_STATE/containers' > '$tmp/late'
+cp '$tmp/late' '$DOCKER_STUB_STATE/containers'
+LATE
+late_stop="setsid -f bash '$tmp/late-stop.sh' >/dev/null 2>&1 </dev/null;"
 running; DOCKER_STUB_ON_STOP="$late_stop $at_point" ctrl_c --yes --force
 assert_eq "Ctrl-C during the stop: it is waited for, exit 1" "$(state_of "$N1") $rc" "exited 1"
 assert_contains "the wait is said" "$out" "Waiting up to 20 s to see whether $N1 still goes down."
