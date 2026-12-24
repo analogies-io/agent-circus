@@ -262,6 +262,8 @@ printf 'project|github|acme/app|\nlib|none||\nx|bitbucket|acme/x|\n' > "$dir/rep
 assert_contains "switched on" "$(line)" "on: display xpra, docker, audio, host logins, git repos 2;"
 ai_sandbox_env_set "$dir" SANDBOX_KNOWLEDGE 2
 assert_contains "knowledge is named" "$(line)" "audio, knowledge, host logins"
+ai_sandbox_env_set "$dir" SANDBOX_WITH_AUDIO 1   # written while audio was the default: the host's sound is shared
+assert_contains "audio shared by the old default is named" "$(line)" "docker, audio, knowledge"
 ai_sandbox_env_set "$dir" SANDBOX_KNOWLEDGE 0
 ai_sandbox_env_unset "$dir" SANDBOX_HOST_LOGINS; : > "$dir/.seeded"
 assert_contains "logins of a sandbox from before the mode was recorded" "$(line)" "host logins not recorded"

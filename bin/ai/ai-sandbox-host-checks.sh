@@ -211,7 +211,7 @@ ai_sandbox_hc_switched_on() {   # <sandbox dir>
     v=$(ai_sandbox_env_value "$d" SANDBOX_DISPLAY_MODE)
     [ -z "$v" ] || [ "$v" = none ] || out+=", display $v"
     [ "$(ai_sandbox_env_value "$d" SANDBOX_WITH_DOCKER)" != 1 ] || out+=", docker"
-    [ "$(ai_sandbox_env_value "$d" SANDBOX_WITH_AUDIO)" != 2 ] || out+=", audio"
+    case $(ai_sandbox_env_value "$d" SANDBOX_WITH_AUDIO) in 1|2) out+=", audio" ;; esac   # 1: shared by the old default
     v=$(ai_sandbox_knowledge_stamp "$d")
     [ -z "$v" ] || [ "$v" = 0 ] || out+=", knowledge"
     v=$(ai_sandbox_env_value "$d" SANDBOX_HOST_LOGINS)
