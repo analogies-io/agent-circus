@@ -124,7 +124,7 @@ for dir in "$AI_SANDBOX_ROOT"/*-agent; do
     [ -d "$dir" ] || continue
     presence=$(ai_sandbox_project_presence "$dir")
     case $presence in
-        present) ;;
+        present) [ "$(ai_sandbox_recorded_paths "$dir" | wc -l)" -le 1 ] || listed_only+=("$dir|disagree") ;;
         unrecorded) [ ! -f "$dir/docker-compose.yml" ] || listed_only+=("$dir|$presence") ;;
         unavailable) listed_only+=("$dir|$presence") ;;
         gone)
@@ -207,6 +207,13 @@ print_files_total() {
 
 clone_keep="$AI_SANDBOX_ROOT/orphaned-knowledge"
 shown() { printf '%s' "$1" | ai_sandbox_display_clean; }
+disagrees() { [ "$(ai_sandbox_recorded_paths "$1" | wc -l)" -gt 1 ]; }
+note() { shown "$(ai_sandbox_project_note "$1")"; }
+# "its project <path> is gone", or what each path is when the two recorded ones differ
+says_gone() {   # <sandbox dir>
+    if disagrees "$1"; then note "$1"
+    else echo "its project $(shown "$(ai_sandbox_project_dir "$1")") is gone"; fi
+}
 
 # The sandboxes this command only lists, with the command that removes each where there is one.
 print_listed_only() {
@@ -216,10 +223,11 @@ print_listed_only() {
         project=$(ai_sandbox_project_dir "$d")
         case $why in
             unrecorded) echo "$name: no recorded project; nothing of it is removed ($d)." ;;
-            running) echo "$name: running, but its project $(shown "$project") is gone; stop it with: docker stop $name" ;;
-            unknown) echo "$name: its project $(shown "$project") is gone and its container's state is unknown; nothing of it is removed." ;;
+            running) echo "$name: running, but $(says_gone "$d"); stop it with: docker stop $name" ;;
+            unknown) echo "$name: $(says_gone "$d"); its container's state is unknown, so nothing of it is removed." ;;
+            disagree) echo "$name: $(note "$d"); nothing of it is removed ($d)." ;;
             unavailable)
-                echo "$name: project unavailable: $(shown "$project") is not there and the directory above it is missing, empty or unreadable (a disk not mounted?)."
+                echo "$name: project unavailable: $(note "$d")."
                 # ai-sandbox-rm takes its sandbox from the current directory: offered only where that is this one
                 if [ -f "$d/docker-compose.yml" ] && ai_sandbox_stamped "$project" && [ "$(ai_sandbox_dir_for "$project")" = "$d" ]; then
                     p=$(printf '%q' "$project")
@@ -233,7 +241,8 @@ print_listed_only() {
 print_orphan() {   # <sandbox dir>
     local d=$1 name project state size p
     name=$(basename "$d"); project=$(ai_sandbox_project_dir "$d"); state=${orphan_state[$d]}
-    echo "$name: its project $(shown "$project") is not there (deleted, moved, or on a disk that is not mounted)."
+    if disagrees "$d"; then echo "$name: $(note "$d")."
+    else echo "$name: its project $(shown "$project") is not there (deleted, moved, or on a disk that is not mounted)."; fi
     if [ "$state" = none ]; then echo "    container: none"
     else size=${csize[$name]:-}; echo "    container: stopped, ${size:-size unknown}"; fi
     echo "    directory: $(du -sh "$d" 2>/dev/null | cut -f1)  $d"
@@ -434,7 +443,7 @@ fi
 if [ "$nothing_old" = yes ]; then
     if [ "$rc" = 0 ] && [ $(( ${#orphans[@]} + ${#listed_only[@]} + AI_SANDBOX_SWEEP_COUNT )) -eq 0 ]; then
         echo "Nothing to reclaim."
-    else
+    elif [ "$revs_kept" = no ] && [ "${#held[@]}" -eq 0 ]; then
         echo "No old files or revisions are left to reclaim."
     fi
 fi

@@ -10,24 +10,64 @@ AI_SANDBOX_IMAGE_MARKER=/etc/ai-sandbox-release
 
 ai_sandbox_docker_answers() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
 
-# <sandbox dir> -> present | unrecorded | unavailable | gone, from every recorded project path (the .env stamp
-# and project-path). Only 'gone' may be removed: nothing is at any recorded path, and each path's parent can
-# be listed, is not empty and has no entry of that name. An unmounted disk leaves a missing or empty parent,
-# or an entry that nothing can stat.
-ai_sandbox_project_presence() {
-    local p parent listing state=unrecorded
+# <recorded path, absolute> -> present | gone, or why it cannot be told: missing-above | empty-above |
+# unreadable-above | unreachable. 'gone' needs a parent that can be listed, is not empty and has no entry of
+# that name: an unmounted disk leaves a missing or empty parent, or an entry that nothing can stat.
+ai_sandbox_path_presence() {
+    local p=$1 parent listing
+    [ "$p" = / ] || p=${p%/}
+    if [ -e "$p" ] || [ -L "$p" ]; then echo present; return 0; fi
+    parent=${p%/*}; parent=${parent:-/}
+    if [ ! -d "$parent" ]; then echo missing-above
+    elif [ ! -x "$parent" ] || ! listing=$(command ls -A -N -- "$parent" 2>/dev/null); then echo unreadable-above
+    elif [ -z "$listing" ]; then echo empty-above
+    elif grep -qxF -- "${p##*/}" <<<"$listing"; then echo unreachable
+    else echo gone; fi
+}
+
+# The project paths a sandbox directory records, each once: the .env stamp first, then project-path.
+ai_sandbox_recorded_paths() {   # <sandbox dir>
+    local p first=""
     for p in "$(ai_sandbox_env_value "$1" SANDBOX_PROJECT_DIR)" "$(head -n 1 "$1/project-path" 2>/dev/null)"; do
-        case $p in /) echo present; return 0 ;; /*) p=${p%/} ;; *) continue ;; esac
-        if [ -e "$p" ] || [ -L "$p" ]; then echo present; return 0; fi
-        parent=${p%/*}; parent=${parent:-/}
-        if [ -x "$parent" ] && listing=$(command ls -A -N -- "$parent" 2>/dev/null) && [ -n "$listing" ] \
-           && ! grep -qxF -- "${p##*/}" <<<"$listing"; then
-            [ "$state" != unrecorded ] || state=gone
-        else
-            state=unavailable
-        fi
+        case $p in /*) ;; *) continue ;; esac
+        [ "$p" = "$first" ] || printf '%s\n' "$p"
+        first=${first:-$p}
     done
+}
+
+# <sandbox dir> -> present | unrecorded | unavailable | gone, from every recorded path. Only 'gone' may be
+# removed: nothing is at any of them, and that can be told for each.
+ai_sandbox_project_presence() {
+    local p state=unrecorded
+    while IFS= read -r p; do
+        case $(ai_sandbox_path_presence "$p") in
+            present) echo present; return 0 ;;
+            gone) [ "$state" != unrecorded ] || state=gone ;;
+            *) state=unavailable ;;
+        esac
+    done < <(ai_sandbox_recorded_paths "$1")
     echo "$state"
+}
+
+# What ai-sandbox-gc and ai-sandbox-doctor both say of the recorded paths, naming each with its own state.
+# Prints nothing for a sandbox whose one recorded path is there, or that records none.
+ai_sandbox_project_note() {   # <sandbox dir>
+    local p state words out="" n=0 odd=no
+    while IFS= read -r p; do
+        state=$(ai_sandbox_path_presence "$p")
+        [ "$state" = present ] || odd=yes
+        case $state in
+            present) words="is there" ;;
+            gone) words="is not there" ;;
+            missing-above) words="is not there and the directory above it is missing (a disk not mounted?)" ;;
+            empty-above) words="is not there and the directory above it is empty (a disk not mounted?)" ;;
+            unreadable-above) words="cannot be told: the directory above it cannot be read" ;;
+            unreachable) words="is listed in the directory above it but cannot be reached (a disk not mounted?)" ;;
+        esac
+        n=$((n + 1)); out+="${out:+ and }$p $words"
+    done < <(ai_sandbox_recorded_paths "$1")
+    if [ "$n" -gt 1 ]; then echo "its recorded paths disagree: $out"
+    elif [ "$odd" = yes ]; then echo "$out"; fi
 }
 
 # <container name> -> running | stopped | none (no such container) | unknown. Paused and restarting count

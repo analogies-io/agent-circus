@@ -143,6 +143,7 @@ assert_no_file "the printed command removes that sandbox" "$d"
 orphan; mkdir "$tmp/ls"; printf '#!/bin/sh\n%s "$@" || exit\necho gone\n' "$(command -v ls)" > "$tmp/ls/ls"; chmod +x "$tmp/ls/ls"
 PATH="$tmp/ls:$PATH" keeps "the parent lists a name that cannot be stat'ed"
 assert_contains "listed but not there: unavailable" "$out" "unavailable"
+assert_contains "and the reason is true" "$out" "is listed in the directory above it but cannot be reached"
 orphan running; keeps "a running container"
 assert_contains "running: listed with docker stop" "$out" "docker stop $n"
 orphan paused; keeps "a paused container"
@@ -152,7 +153,21 @@ reset; mk "$work/gone" exited; rm -f "${d:?}/project-path" "${d:?}/.env"; keeps 
 assert_contains "no recorded project: listed" "$out" "no recorded project"
 assert_eq "and without a command" "$(printf '%s\n' "$out" | grep -c 'ai-sandbox-rm')" 0
 
-# --- checked again just before the removal
+# --- recorded paths that disagree, and the reason said for each path
+reset; mk "$work/gone" exited; mkdir "$work/real"; printf '%s\n' "$work/real" > "$d/project-path"; keeps "disagree, one is there"
+assert_contains "disagree: said" "$out" "recorded paths disagree"
+assert_contains "disagree: the .env path and its state" "$out" "$work/gone is not there"
+assert_contains "disagree: the project-path one and its state" "$out" "$work/real is there"
+assert_eq "disagree: not 'Nothing to reclaim.'" "$(printf '%s\n' "$out" | grep -c 'Nothing to reclaim')" 0
+reset; mk "$work/gone" exited; printf '%s\n' "$work/disk/p" > "$d/project-path"; keeps "disagree, one unavailable"
+assert_contains "the unavailable path is named with its reason" "$out" "$work/disk/p is not there and the directory above it is missing"
+assert_contains "and the other is only not there" "$out" "$work/gone is not there and"
+assert_eq "no false reason for it" "$(printf '%s\n' "$out" | grep -c "$work/gone is not there and the directory")" 0
+reset; mk "$work/gone" exited; printf '%s\n' "$work/gone2" > "$d/project-path"; run
+assert_contains "disagree, both gone: the question's listing names both" "$out" "$work/gone2 is not there"
+reset; mk "$work/disk/p" exited; mkdir "$work/disk"; run
+assert_contains "empty parent: said" "$out" "the directory above it is empty"
+
 for how in c d; do
     orphan; export DOCKER_STUB_ON_SIZES="mkdir -p '$work/gone'"; tty $how; unset DOCKER_STUB_ON_SIZES
     assert_eq "$how: the project came back after the listing: nothing removed" "$(state) downs=$(downs)" "dir=kept ctr=kept downs=0"
@@ -240,7 +255,19 @@ assert_contains "the sweep comes last" "${out##*own layers}" "Removing unused un
 orphan; sed -i 's/\t12MB.*$/\t?/' "$DOCKER_STUB_STATE/containers"; run --container-only
 assert_contains "a size docker did not give is said" "$out" "size unknown"
 
-# --- the dry run with every parameter
+# --- a "Kept:" line is not followed by "No old files or revisions are left"
+for kept in revisions stores; do
+    orphan; image
+    if [ $kept = revisions ]; then
+        mkdir -p "$AI_SANDBOX_ROOT/installed/rev/old"; DOCKER_STUB_PS=x-agent run
+    else
+        mkdir -p "$AI_SANDBOX_ROOT/shared/cache"; printf '      - "%s/shared/cache:/c"\n' "$AI_SANDBOX_ROOT" >> "$d/docker-compose.yml"; run
+    fi
+    assert_contains "kept $kept: said" "$out" "Kept: "
+    assert_eq "kept $kept: nothing says no old files or revisions are left" "$(printf '%s\n' "$out" | grep -c 'No old files or revisions')" 0
+    rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/old" "${AI_SANDBOX_ROOT:?}/shared/cache"
+done
+
 for opts in "" "--yes" "--container-only" "--container-and-data" "--yes --container-and-data"; do
     for how in tty pipe; do
         orphan; clone; before=$(snap "$HOME")

@@ -190,7 +190,7 @@ rc=$(doctor); assert_eq "an INTEGRATOR= naming a gone directory: exit 0, info" "
 assert_contains "the info line names the config line" "$(cat "$T/out")" "change or clear the INTEGRATOR= line"
 
 # --- check 6: sandboxes ----------------------------------------------------------------------------------------------------
-healthy; proj="$T/work/p"; mkdir -p "$proj"
+healthy; proj="$T/work/p"; mkdir -p "$proj" "$T/work/neighbour"   # an empty parent would read as an unmounted disk
 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$proj" >"$T/c.out" 2>&1 || cat "$T/c.out"
 dir=$(ai_sandbox_dir_for "$proj"); name=$(basename "$dir")
 rc=$(doctor); assert_eq "a current sandbox: exit 0" "$rc" 0
@@ -208,6 +208,13 @@ expect_finding "a stale (unstamped) sandbox" "$name (stopped) is unstamped" "cre
 rm -rf "${proj:?}"
 rc=$(doctor); assert_eq "an orphan (project gone) is an info line, exit 0" "$rc" 0
 assert_contains "named" "$(cat "$T/out")" "its project $proj is gone"
+# the state of the project is ai-sandbox-gc's (ai_sandbox_project_presence), not '[ -d ]'
+mkdir -p "$T/work/other"; printf '%s\n' "$T/work/other" > "$dir/project-path"
+rc=$(doctor); assert_contains "disagreeing paths: both named" "$(cat "$T/out")" "recorded paths disagree: $proj is not there and $T/work/other is there"
+assert_eq "and not called gone" "$(grep -c 'is gone' "$T/out")" 0
+printf '%s\n' "$T/nodisk/p" > "$dir/project-path"; ai_sandbox_env_set "$dir" SANDBOX_PROJECT_DIR "$T/nodisk/p"
+rc=$(doctor); assert_contains "an unmounted disk: unavailable" "$(cat "$T/out")" "project unavailable: $T/nodisk/p is not there and the directory above it is missing"
+assert_eq "not called gone" "$(grep -c 'is gone' "$T/out")" 0
 
 # --- round 2 of T06's review: one definition, the writer's predicate, the display rule ------------------------------
 # I-1: the lib decides whether a revision is installed; the doctor takes its word, whatever the anchors say.

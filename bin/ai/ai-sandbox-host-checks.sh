@@ -9,6 +9,8 @@
 # "info<TAB><text>" or "ok<TAB><text>"; nothing printed is an ok. The order of the rows is the order
 # of the output. B1H adds its optional rows here, B1K completes check 5's integrator wording.
 
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-housekeeping.sh"   # check 6: project and container state
+
 AI_SANDBOX_HOST_CHECKS=(
     "1|Install|ai_sandbox_hostcheck_install|C-INSTALL: current, the anchors, the bin link, the bashrc block"
     "2|Prerequisites|ai_sandbox_hostcheck_prerequisites|project_prerequisites (the lib): git, docker, compose, buildx, rsync, python3; with git hosting also secret-tool, openssl, curl"
@@ -214,10 +216,20 @@ ai_sandbox_hostcheck_sandboxes() {
         project=$(ai_sandbox_project_dir "$d")
         if [ "$docker_ok" = no ]; then state=unknown
         elif printf '%s\n' "$running" | grep -qxF -- "$name"; then state=running; else state=stopped; fi
-        if [ -n "$project" ] && [ ! -d "$project" ]; then
-            ai_sandbox_hc_info "$name ($state): its project $project is gone (it blocks nothing)"
-            continue
-        fi
+        case $(ai_sandbox_project_presence "$d") in
+            gone)
+                if [ "$(ai_sandbox_recorded_paths "$d" | wc -l)" -gt 1 ]; then why=$(ai_sandbox_project_note "$d")
+                else why="its project $project is gone"; fi
+                ai_sandbox_hc_info "$name ($state): $why (it blocks nothing)"
+                continue ;;
+            unavailable)
+                ai_sandbox_hc_info "$name ($state): project unavailable: $(ai_sandbox_project_note "$d")"
+                continue ;;
+            present)
+                if [ "$(ai_sandbox_recorded_paths "$d" | wc -l)" -gt 1 ]; then
+                    ai_sandbox_hc_info "$name ($state): $(ai_sandbox_project_note "$d")"
+                fi ;;
+        esac
         why=$(ai_sandbox_stale_reason "$d")
         if [ -n "$why" ]; then
             ai_sandbox_hc_finding "$name ($state) is $why" "$(ai_sandbox_recreate_command "$d")"
