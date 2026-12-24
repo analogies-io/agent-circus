@@ -217,7 +217,8 @@ done
 df=$(cat "$B/Dockerfile")
 assert_contains "gh on PATH is the program" "$df" "COPY sandbox-gh /usr/local/bin/gh"
 assert_contains "the store beside it" "$df" "COPY sandbox-git-credentials /usr/local/bin/sandbox-git-credentials"
-assert_contains "both are made executable" "$df" "/usr/local/bin/gh /usr/local/bin/sandbox-git-credentials"
+assert_contains "gh is made executable, before the smoke test" "$df" "RUN chmod +x /usr/local/bin/gh"
+assert_contains "and the store (in the chmod list)" "$df" "                /usr/local/bin/sandbox-git-credentials \\"
 assert_contains "the build fails if another gh shadows it" "$df" '[ "$(command -v gh)" = /usr/local/bin/gh ]'
 
 rm -rf "$T" "$W"
