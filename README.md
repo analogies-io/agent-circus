@@ -182,9 +182,11 @@ one) is no finding: it starts and works.
 
 With no terminal and no `--yes` the doctor only reports. Otherwise it then asks, one sandbox at a time and
 before changing any, whether to update each stopped one that is stale, outdated or on an older image (`--yes`
-answers yes). An update needs the network, and it **removes the container: packages and files saved only in it
-are lost**; the next `ai-sandbox` creates the new one. Last, unused untagged `ai-sandbox` images are removed
-without a question. The exit status is 1 when something is still to fix, an update failed or one was refused.
+answers yes). An update needs the network: it may build an image, and with a shared knowledge repository it
+syncs, which can ask for your ssh passphrase and, for the integrator's sandbox, whether to push; `--yes` does not
+answer those. It **removes the container: packages and files saved only in it are lost**; the next `ai-sandbox`
+creates the new one. Last, unused untagged `ai-sandbox` images are removed without a question.
+The exit status is 1 when something is still to fix, an update failed or one was refused.
 `create-ai-sandbox.sh --outdated` still re-creates all stopped stale or outdated sandboxes at once; it does
 not take one whose image alone is older.
 
@@ -201,9 +203,9 @@ Running sandboxes are only named. `ai-sandbox-doctor --force` (`-f`) updates the
 
 ## Reclaiming space
 
-`ai-sandbox-gc` lists old duplicates, stores, revisions and images and removes them on one yes (`--yes`
-answers it). Then, at a terminal, for each stopped sandbox whose project directory is gone (deleted or moved), it asks:
-keep it, remove the container, or remove the container and the data. Removing the data deletes its logins,
+`ai-sandbox-gc` lists old duplicates, stores, revisions and images of the old naming scheme and removes them on
+one yes (`--yes` answers it). Then, at a terminal, for each stopped sandbox whose project directory is gone
+(deleted or moved), it asks: keep it, remove the container, or remove the container and the data. Removing the data deletes its logins,
 conversations, gcloud credentials and caches for good; a non-empty knowledge clone is moved to
 `~/.ai-sandbox/orphaned-knowledge/` instead (do not run git in it on the host). A project whose parent
 directory is missing or empty (a disk not mounted) is only listed, and so is a running sandbox. A project
@@ -211,7 +213,7 @@ directory that itself disappears when its drive is unplugged can look deleted.
 
 `--container-only` or `--container-and-data` answer for every such sandbox and ask nothing; the first list is
 then removed only with `--yes`, which by itself never answers for a sandbox. Unused untagged `ai-sandbox`
-images go last, without a question, at a terminal or with one of those parameters.
+images go last, without a question, at a terminal, with `--yes` or with one of those two parameters.
 
 Both commands take `--dry-run`: it shows what the same command would do, asks nothing and changes nothing.
 
