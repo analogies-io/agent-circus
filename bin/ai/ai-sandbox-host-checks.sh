@@ -1,13 +1,18 @@
-# Host-only checks of the host's own state (C-DOCTOR), sourced by ai-sandbox-doctor and, from T07,
-# by the install's finish. Outside the MANIFEST kind 'generation' on purpose: nothing here is read by
+# Host-only checks of the host's own state (C-DOCTOR), sourced by ai-sandbox-doctor and by the install's
+# finish (ai-sandbox-finish.sh). Outside the MANIFEST kind 'generation' on purpose: nothing here is read by
 # create, so editing it marks no sandbox outdated (a test hashes the tree with this file changed).
 # Needs ai-sandbox-lib.sh sourced first. Changes nothing, makes no network call, asks docker only
-# 'info', 'ps', 'image inspect' and the client-side 'compose version' / 'buildx version'.
+# 'info', 'ps -a' (also with -s), 'inspect -f', 'image inspect' and the client-side 'compose version' /
+# 'buildx version'. The sandbox check prints one line per sandbox: running or stopped, configuration (current,
+# outdated, stale, unstamped, or its project gone or unavailable), image (current, older, no container), memory,
+# what is switched on, container size, last start; "unknown" where docker or the directory cannot say.
 #
 # The table: one row per check, "<number>|<name>|<function>|<what triggers it>". A check function
 # prints one line per result, tab separated: "finding<TAB><what><TAB><the one command that fixes it>",
 # "info<TAB><text>" or "ok<TAB><text>"; nothing printed is an ok. The order of the rows is the order
 # of the output. B1H adds its optional rows here, B1K completes check 5's integrator wording.
+
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-housekeeping.sh"   # check 6: project and container state
 
 AI_SANDBOX_HOST_CHECKS=(
     "1|Install|ai_sandbox_hostcheck_install|C-INSTALL: current, the anchors, the bin link, the bashrc block"
@@ -15,7 +20,7 @@ AI_SANDBOX_HOST_CHECKS=(
     "3|Memory budget|ai_sandbox_hostcheck_budget|the budget refusal: unset or invalid"
     "4|Host files|ai_sandbox_hostcheck_hostfiles|a root-owned ~/.claude or ~/.gemini; the Claude Code settings entries"
     "5|Shared knowledge|ai_sandbox_hostcheck_knowledge|the render, the agy placement, the integrator record"
-    "6|Sandboxes|ai_sandbox_hostcheck_sandboxes|stale, outdated and orphaned sandboxes"
+    "6|Sandboxes|ai_sandbox_hostcheck_sandboxes|stale, outdated and orphaned sandboxes, older images"
 )
 
 # Output helpers: one place for the line shapes the runner parses.
@@ -202,33 +207,91 @@ ai_sandbox_hostcheck_knowledge() {
     fi
 }
 
+# What a sandbox has switched on, from its .env and its repository list.
+ai_sandbox_hc_switched_on() {   # <sandbox dir>
+    local d=$1 v n out=""
+    v=$(ai_sandbox_env_value "$d" SANDBOX_DISPLAY_MODE)
+    [ -z "$v" ] || [ "$v" = none ] || out+=", display $v"
+    [ "$(ai_sandbox_env_value "$d" SANDBOX_WITH_DOCKER)" != 1 ] || out+=", docker"
+    case $(ai_sandbox_env_value "$d" SANDBOX_WITH_AUDIO) in 1|2) out+=", audio" ;; esac   # 1: shared by the old default
+    v=$(ai_sandbox_knowledge_stamp "$d")
+    [ -z "$v" ] || [ "$v" = 0 ] || out+=", knowledge"
+    v=$(ai_sandbox_env_value "$d" SANDBOX_HOST_LOGINS)
+    if [ "$v" = 1 ]; then out+=", host logins"
+    elif [ -z "$v" ] && [ -f "$d/.seeded" ]; then out+=", host logins not recorded"; fi   # it may hold copies
+    n=$(grep -cE '^[^|]*\|(github|bitbucket)\|' "$(ai_sandbox_repos_file "$d")" 2>/dev/null) || n=${n:-0}
+    [ "${n:-0}" = 0 ] || out+=", git repos $n"
+    out=${out#, }
+    echo "${out:-nothing}"
+}
+
+# <container name>: its last start in local time, "never" or "unknown".
+ai_sandbox_hc_last_start() {
+    local at
+    at=$(docker inspect -f '{{.State.StartedAt}}' "$1" 2>/dev/null) || { echo unknown; return 0; }
+    case $at in
+        0001-01-01T*) echo never ;;
+        ?*) date -d "$at" '+%Y-%m-%d %H:%M' 2>/dev/null || echo unknown ;;
+        *) echo unknown ;;
+    esac
+}
+
+# One line per sandbox: state, configuration, image, memory, what is switched on, container size, last start.
+# A stale configuration makes the line a finding; everything else is info.
 ai_sandbox_hostcheck_sandboxes() {
-    local d project name state why running="" docker_ok=no n=0
-    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    local d project name state why note config image size start line memory sizes="" sizes_known=no docker_ok=no n=0
+    local -A csize=()
+    if ai_sandbox_docker_answers; then
         docker_ok=yes
-        running=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
+        if sizes=$(ai_sandbox_container_sizes); then
+            sizes_known=yes
+            while IFS=$'\t' read -r name size; do
+                [ -z "$name" ] || csize[$name]=$size
+            done <<<"$sizes"
+        fi
     fi
     while IFS=$'\t' read -r -u3 d _; do
         n=$((n + 1))
         name=$(basename "$d")
         project=$(ai_sandbox_project_dir "$d")
-        if [ "$docker_ok" = no ]; then state=unknown
-        elif printf '%s\n' "$running" | grep -qxF -- "$name"; then state=running; else state=stopped; fi
-        if [ -n "$project" ] && [ ! -d "$project" ]; then
-            ai_sandbox_hc_info "$name ($state): its project $project is gone (it blocks nothing)"
-            continue
-        fi
+        state=unknown; image=unknown; size=unknown; start=unknown
+        [ "$docker_ok" = no ] || state=$(ai_sandbox_container_state "$name")
+        case $state in
+            none) state=stopped; image="no container"; size=none; start=none ;;
+            running|stopped)
+                image=$(ai_sandbox_image_state "$d" "$name")
+                [ "$sizes_known" = no ] || size=${csize[$name]:-unknown}
+                start=$(ai_sandbox_hc_last_start "$name") ;;
+        esac
+        [ "$image" != none ] || image="no container"
+        # a malformed value is the sandbox directory's text: not printed, and no default stated as its size
+        memory=$(ai_sandbox_env_value "$d" SANDBOX_MEMORY_GB)
+        if [ -z "$memory" ] || ai_sandbox_whole_gb "$memory"; then memory="$(ai_sandbox_memory_gb "$d") GB"
+        else memory=unknown; fi
+        line="image $image; memory $memory; on: $(ai_sandbox_hc_switched_on "$d"); container $size; last start $start"
+        note=""
+        case $(ai_sandbox_project_presence "$d") in
+            gone)
+                if [ "$(ai_sandbox_recorded_paths "$d" | wc -l)" -gt 1 ]; then why=$(ai_sandbox_project_note "$d")
+                else why="its project $project is gone"; fi
+                ai_sandbox_hc_info "$name ($state): orphaned, $why (it blocks nothing; remove it with ai-sandbox-gc); $line"
+                continue ;;
+            unavailable)
+                ai_sandbox_hc_info "$name ($state): project unavailable: $(ai_sandbox_project_note "$d"); $line"
+                continue ;;
+            unrecorded) note=" (no recorded project)" ;;
+            present)
+                [ "$(ai_sandbox_recorded_paths "$d" | wc -l)" -le 1 ] || note=" ($(ai_sandbox_project_note "$d"))" ;;
+        esac
         why=$(ai_sandbox_stale_reason "$d")
         if [ -n "$why" ]; then
-            ai_sandbox_hc_finding "$name ($state) is $why" "$(ai_sandbox_recreate_command "$d")"
+            ai_sandbox_hc_finding "$name ($state) is $why$note; $line" "$(ai_sandbox_recreate_command "$d")"
             continue
         fi
         why=$(ai_sandbox_outdated_reason "$d")
-        if [ -n "$why" ]; then
-            ai_sandbox_hc_info "$name ($state) is $why; re-create all with $AI_SANDBOX_BULK_COMMAND"
-        else
-            ai_sandbox_hc_info "$name ($state): current"
-        fi
+        config=current
+        [ -z "$why" ] || config="$why (re-create all with $AI_SANDBOX_BULK_COMMAND)"
+        ai_sandbox_hc_info "$name ($state): $config$note; $line"
     done 3< <(ai_sandbox_list)
     [ "$n" -gt 0 ] || ai_sandbox_hc_info "no sandbox yet: create one with create-ai-sandbox.sh <project dir>"
 }

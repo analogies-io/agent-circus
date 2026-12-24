@@ -13,11 +13,15 @@ for c in git ssh; do
     printf '#!/bin/sh\nprintf "%s %%s\\n" "$*" >> "$NET_LOG"\nexec %s "$@"\n' "$c" "$(command -v $c)" > "$T/wrap/$c"; chmod +x "$T/wrap/$c"
 done
 
+HOMES=()      # removed at the end: their read-only tools/ would resist a plain 'rm -rf' of TMPDIR
 healthy() {   # a HOME that passes every check
-    fake_home >/dev/null; . "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"   # its paths follow AI_SANDBOX_ROOT
+    fake_home >/dev/null; HOMES+=("$FAKE_HOME_DIR"); . "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"   # its paths follow AI_SANDBOX_ROOT
     export PATH="$T/wrap:$AI_SANDBOX_ROOT/bin:$PATH"
     touch "$HOME/.bashrc"; ai_sandbox_write_bashrc_block "$HOME/.bashrc"
     ai_sandbox_write_claude_settings "$HOME/.claude/settings.json" >/dev/null
+    # As a real install (ai-sandbox-install makes a revision read-only): the hook programs of check 4 import
+    # from tools/, and python would otherwise write __pycache__ there and fail the "HOME unchanged" asserts.
+    chmod -R a-w "$AI_SANDBOX_ROOT/installed/rev/test/tools"
     export DOCKER_STUB_IMAGES="ai-sandbox:base-u$(id -u) ai-sandbox:base-gui-u$(id -u) ai-sandbox:docker-u$(id -u) ai-sandbox:docker-gui-u$(id -u)"
 }
 doctor() { bash "$DOCTOR" "$@" >"$T/out" 2>"$T/err"; echo $?; }
@@ -44,7 +48,7 @@ assert_eq "no finding" "$(grep -c 'finding:' "$T/out")" 0
 assert_eq "it changed nothing under HOME (names, modes, sizes, times, bytes)" "$(snapshot)" "$before"
 assert_eq "no fetch, clone, ls-remote, push or ssh call" "$(grep -c -E 'fetch|clone|ls-remote|push|pull|^ssh' "$NET_LOG")" 0
 assert_eq "docker is asked only read-only questions" \
-    "$(awk '{print $1" "$2}' "$DOCKER_STUB_LOG" | sort -u | grep -v -E '^(info|ps|image inspect|compose version|buildx version)' | grep -c .)" 0
+    "$(awk '{print $1" "$2}' "$DOCKER_STUB_LOG" | sort -u | grep -v -E '^(info|ps|inspect -f|image inspect|compose version|buildx version)' | grep -c .)" 0
 assert_contains "no sandbox is an info line with the create command" "$out" "create-ai-sandbox.sh <project dir>"
 assert_eq "--help: exit 0" "$(doctor --help)" 0
 assert_contains "--help prints the usage" "$(cat "$T/out")" "ai-sandbox-doctor"
@@ -52,7 +56,7 @@ assert_eq "an argument: exit 2" "$(doctor extra)" 2
 assert_eq "two arguments: exit 2" "$(doctor a b)" 2
 
 # --- check 1: install, each anchor in turn, the link, the block ------------------------------------------------
-healthy; rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"
+healthy; chmod -R u+w "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"; rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"
 expect_finding "no tools" "has no tools directory" "ai-sandbox-install"
 healthy; rm -f "${AI_SANDBOX_ROOT:?}/installed/rev/test/bin/ai/ai-sandbox-install"
 expect_finding "no installer" "no installer is on PATH" "git clone <url>"
@@ -186,7 +190,7 @@ rc=$(doctor); assert_eq "an INTEGRATOR= naming a gone directory: exit 0, info" "
 assert_contains "the info line names the config line" "$(cat "$T/out")" "change or clear the INTEGRATOR= line"
 
 # --- check 6: sandboxes ----------------------------------------------------------------------------------------------------
-healthy; proj="$T/work/p"; mkdir -p "$proj"
+healthy; proj="$T/work/p"; mkdir -p "$proj" "$T/work/neighbour"   # an empty parent would read as an unmounted disk
 bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$proj" >"$T/c.out" 2>&1 || cat "$T/c.out"
 dir=$(ai_sandbox_dir_for "$proj"); name=$(basename "$dir")
 rc=$(doctor); assert_eq "a current sandbox: exit 0" "$rc" 0
@@ -204,10 +208,92 @@ expect_finding "a stale (unstamped) sandbox" "$name (stopped) is unstamped" "cre
 rm -rf "${proj:?}"
 rc=$(doctor); assert_eq "an orphan (project gone) is an info line, exit 0" "$rc" 0
 assert_contains "named" "$(cat "$T/out")" "its project $proj is gone"
+# the state of the project is ai-sandbox-gc's (ai_sandbox_project_presence), not '[ -d ]'
+mkdir -p "$T/work/other"; printf '%s\n' "$T/work/other" > "$dir/project-path"
+rc=$(doctor); assert_contains "disagreeing paths: both named" "$(cat "$T/out")" "recorded paths disagree: $proj is not there and $T/work/other is there"
+assert_eq "and not called gone" "$(grep -c 'is gone' "$T/out")" 0
+printf '%s\n' "$T/nodisk/p" > "$dir/project-path"; ai_sandbox_env_set "$dir" SANDBOX_PROJECT_DIR "$T/nodisk/p"
+rc=$(doctor); assert_contains "an unmounted disk: unavailable" "$(cat "$T/out")" "project unavailable: $T/nodisk/p is not there and the directory above it is missing"
+assert_eq "not called gone" "$(grep -c 'is gone' "$T/out")" 0
+
+# --- check 6: every field of the line (C-DOCTOR), each state ------------------------------------------------------
+healthy; proj="$T/work/l"; mkdir -p "$proj" "$T/work/neighbour"
+bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=none "$proj" >"$T/c.out" 2>&1 || cat "$T/c.out"
+dir=$(ai_sandbox_dir_for "$proj"); name=$(basename "$dir")
+tag=$(sed -n 's/^    image: "\(.*\)"$/\1/p' "$dir/docker-compose.yml")
+export DOCKER_STUB_STATE="$T/dstate" TZ=UTC; mkdir -p "$DOCKER_STUB_STATE"
+NEW="sha256:bbbb$(printf '%060d' 0)"; OLD="sha256:cccc$(printf '%060d' 0)"
+printf '%s\t3GB\t1GB\tyes\t%s\n' "$NEW" "$tag" > "$DOCKER_STUB_STATE/images"
+ctr() {   # <image> <state> [<started>]
+    printf 'c1\t%s\t%s\t%s\t12MB (virtual 3.1GB)\t%s\n' "$1" "$name" "$2" "${3:-2026-12-23T10:11:12.5Z}" > "$DOCKER_STUB_STATE/containers"
+}
+line() { rc=$(doctor); grep -F -- "$name (" "$T/out"; }
+ai_sandbox_env_set "$dir" SANDBOX_MEMORY_GB 8
+ai_sandbox_env_set "$dir" SANDBOX_DISPLAY_MODE none
+for key in SANDBOX_WITH_DOCKER SANDBOX_WITH_AUDIO SANDBOX_KNOWLEDGE SANDBOX_HOST_LOGINS; do ai_sandbox_env_set "$dir" $key 0; done
+rm -f "${dir:?}/repos" "${dir:?}/.seeded"
+ctr "$NEW" exited
+assert_eq "the whole line of a stopped, current sandbox" "$(line | sed 's/^ *info: //')" \
+    "$name (stopped): current; image current; memory 8 GB; on: nothing; container 12MB (virtual 3.1GB); last start 2026-12-23 10:11"
+ctr "$OLD" running
+assert_contains "running, on an older image" "$(line)" "$name (running): current; image older;"
+ctr "$NEW" exited 0001-01-01T00:00:00Z
+assert_contains "never started" "$(line)" "last start never"
+: > "$DOCKER_STUB_STATE/containers"
+assert_contains "no container" "$(line)" "$name (stopped): current; image no container; memory 8 GB; on: nothing; container none; last start none"
+ctr "$NEW" exited
+for fail in ps inspect imageinspect; do
+    rc=$(DOCKER_STUB_FAIL=$fail doctor); l=$(grep -F -- "$name (" "$T/out")
+    assert_contains "'$fail' fails: the image is unknown" "$l" "image unknown"
+    case $fail in
+        ps) assert_contains "a failed ps: the state is unknown, not stopped" "$l" "$name (unknown)"
+            assert_contains "a failed ps: the size too" "$l" "container unknown" ;;
+        inspect) assert_contains "a failed inspect: the last start is unknown" "$l" "last start unknown" ;;
+    esac
+done
+rc=$(DOCKER_STUB_NO_DAEMON=1 doctor); l=$(grep -F -- "$name (" "$T/out")
+assert_contains "no daemon: state, image, size and start unknown" "$l" "$name (unknown): current; image unknown; memory 8 GB; on: nothing; container unknown; last start unknown"
+# what is switched on
+ai_sandbox_env_set "$dir" SANDBOX_DISPLAY_MODE xpra
+ai_sandbox_env_set "$dir" SANDBOX_WITH_DOCKER 1
+ai_sandbox_env_set "$dir" SANDBOX_WITH_AUDIO 2
+ai_sandbox_env_set "$dir" SANDBOX_HOST_LOGINS 1
+printf 'project|github|acme/app|\nlib|none||\nx|bitbucket|acme/x|\n' > "$dir/repos"
+assert_contains "switched on" "$(line)" "on: display xpra, docker, audio, host logins, git repos 2;"
+ai_sandbox_env_set "$dir" SANDBOX_KNOWLEDGE 2
+assert_contains "knowledge is named" "$(line)" "audio, knowledge, host logins"
+ai_sandbox_env_set "$dir" SANDBOX_WITH_AUDIO 1   # written while audio was the default: the host's sound is shared
+assert_contains "audio shared by the old default is named" "$(line)" "docker, audio, knowledge"
+ai_sandbox_env_set "$dir" SANDBOX_KNOWLEDGE 0
+ai_sandbox_env_unset "$dir" SANDBOX_HOST_LOGINS; : > "$dir/.seeded"
+assert_contains "logins of a sandbox from before the mode was recorded" "$(line)" "host logins not recorded"
+# a memory value that is not a whole number: not stated as a fact, and nothing of it reaches the terminal
+ai_sandbox_env_set "$dir" SANDBOX_MEMORY_GB $'8x\033[31m'
+assert_contains "a malformed memory value reads unknown" "$(line)" "; memory unknown; on:"
+assert_eq "and nothing of it is printed, on either stream" "$(cat "$T/out" "$T/err" | grep -c '8x')" 0
+ai_sandbox_env_set "$dir" SANDBOX_MEMORY_GB 8
+# the report over sandboxes with containers only reads
+before=$(snapshot); : > "$DOCKER_STUB_LOG"; rc=$(doctor)
+assert_eq "with a container: HOME unchanged" "$(snapshot)" "$before"
+assert_eq "with a container: docker asked only read-only questions" \
+    "$(awk '{print $1" "$2}' "$DOCKER_STUB_LOG" | sort -u | grep -v -E '^(info|ps -a|ps --format|inspect -f|image inspect|compose version|buildx version)' | grep -c .)" 0
+# the configuration column
+ai_sandbox_env_unset "$dir" "$AI_SANDBOX_GENERATION_KEY"
+assert_contains "outdated, with the command, and the other fields" "$(line)" "outdated: it records no generation, so it was not made by the installed revision's create (re-create all with create-ai-sandbox.sh --outdated); image current;"
+ai_sandbox_env_unset "$dir" SANDBOX_KNOWLEDGE
+assert_contains "stale or unstamped is a finding with the other fields" "$(line)" "finding: $name (stopped) is unstamped: it was created before the knowledge stamp existed; image current; memory 8 GB;"
+assert_contains "and its fix" "$(cat "$T/out")" "fix: create-ai-sandbox.sh $proj"
+rm -rf "${proj:?}"
+assert_contains "orphaned, with ai-sandbox-gc" "$(line)" "$name (stopped): orphaned, its project $proj is gone (it blocks nothing; remove it with ai-sandbox-gc); image current;"
+rm -f "${dir:?}/project-path"; ai_sandbox_env_unset "$dir" SANDBOX_PROJECT_DIR
+assert_contains "no recorded project, its configuration still judged" "$(line)" "$name (stopped) is unstamped"
+assert_contains "and said" "$(line)" "no recorded project"
+assert_eq "one line per sandbox" "$(rc=$(doctor); grep -c -E "(info|finding): $name " "$T/out")" 1
+unset DOCKER_STUB_STATE TZ
 
 # --- round 2 of T06's review: one definition, the writer's predicate, the display rule ------------------------------
 # I-1: the lib decides whether a revision is installed; the doctor takes its word, whatever the anchors say.
-healthy; rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"
+healthy; chmod -R u+w "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"; rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"
 out=$(bash -c '. "$1/bin/ai/ai-sandbox-lib.sh"; . "$1/bin/ai/ai-sandbox-host-checks.sh"; ai_sandbox_rev_installed() { return 0; }; ai_sandbox_hostcheck_install' _ "$REPO_ROOT" 2>&1)
 assert_eq "a revision the lib counts as installed is no finding, whatever the anchors" "$(printf '%s' "$out" | grep -c '^finding')" 0
 healthy
@@ -267,7 +353,7 @@ assert_contains "the info line names both" "$(cat "$T/out")" "names the integrat
 assert_eq "knowledge and a sandbox: HOME unchanged" "$(snapshot)" "$before"
 assert_eq "knowledge and a sandbox: no fetch, clone, ls-remote, push or ssh call" "$(grep -c -E 'fetch|clone|ls-remote|push|pull|^ssh' "$NET_LOG")" 0
 assert_eq "knowledge and a sandbox: docker asked only read-only questions" \
-    "$(awk '{print $1" "$2}' "$DOCKER_STUB_LOG" | sort -u | grep -v -E '^(info|ps|image inspect|compose version|buildx version)' | grep -c .)" 0
+    "$(awk '{print $1" "$2}' "$DOCKER_STUB_LOG" | sort -u | grep -v -E '^(info|ps|inspect -f|image inspect|compose version|buildx version)' | grep -c .)" 0
 printf 'hi\n\n<!-- ai-knowledge integrator: %s:%s -->\n' "$(hostname)" "$T/integ" > "$AI_KNOWLEDGE_ROOT/main/README.md"
 (cd "$AI_KNOWLEDGE_ROOT/main" && git -c user.name=t -c user.email=t@t commit -q -am r2 && git update-ref refs/remotes/origin/main HEAD)
 rc=$(doctor); assert_eq "this host's own record: exit 0" "$rc" 0
@@ -282,5 +368,5 @@ assert_contains "no budget" "$(cat "$T/out")" "memory budget is not set"
 assert_contains "no sandbox" "$(cat "$T/out")" "no sandbox yet"
 assert_eq "still one line per check" "$(grep -c -E '^[0-9]\. ' "$T/out")" 6
 
-chmod -R u+w "${T:?}" 2>/dev/null; rm -rf "${T:?}"
+chmod -R u+w "${T:?}" "${HOMES[@]}" 2>/dev/null; rm -rf "${T:?}" "${HOMES[@]}"
 finish

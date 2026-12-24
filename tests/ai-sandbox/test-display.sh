@@ -95,5 +95,85 @@ assert_contains "L8: the failure text says it could not make the directory and p
     "$(cat "$tmp/start2.out")" "could not make $sockdir (see the line above)"
 rm -f "$sockdir"
 
+# --- The requirements of a display mode: what create refuses with, word for word
+# A PATH without the display programs, so that the result does not depend on what this host has.
+farm="$tmp/farm"; mkdir -p "$farm"
+IFS=: read -r -a pathdirs <<<"$PATH"
+for d in "${pathdirs[@]}"; do
+    for f in "$d"/*; do
+        case ${f##*/} in xpra|Xvfb|Xephyr|xauth|mcookie) continue ;; esac
+        [ -e "$farm/${f##*/}" ] || [ -L "$farm/${f##*/}" ] || ln -s "$f" "$farm/${f##*/}"
+    done
+done
+have="$tmp/have"
+tools() { rm -rf "${have:?}"; mkdir -p "$have"; local t; for t in "$@"; do cp "$stubs/Xvfb" "$have/$t"; done; }
+pr="$tmp/work/req"; mkdir -p "$pr" "$tmp/rt"
+denv() { env -u WAYLAND_DISPLAY -u DISPLAY PATH="$have:$farm" XDG_RUNTIME_DIR="$tmp/rt" "$@"; }
+# refuses <label> <mode> <expected message> [VAR=value...]
+refuses() {
+    local label=$1 mode=$2 want=$3 rc=0 out; shift 3
+    out=$(denv "$@" bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display="$mode" --no-start "$pr" 2>&1) || rc=$?
+    assert_eq "$label: create exits 1" "$rc" 1
+    assert_eq "$label: create's message" "$(sed -n '/^ERROR: /,$p' <<<"$out")" "ERROR: $want"
+}
+tools
+refuses "wayland, no variable" wayland "--display=wayland but WAYLAND_DISPLAY is not set."
+refuses "wayland, no socket" wayland "Wayland socket $tmp/rt/wl-9 not found." WAYLAND_DISPLAY=wl-9
+refuses "xpra, nothing" xpra "'xpra' is required but not installed. Install with: sudo apt install xpra xvfb"
+tools xpra
+refuses "xpra, no Xvfb" xpra "'Xvfb' is required but not installed. Install with: sudo apt install xvfb"
+tools xpra Xvfb
+refuses "xpra, no xauth" xpra "'xauth' is required but not installed."
+tools xpra Xvfb xauth
+refuses "xpra, no mcookie" xpra "'mcookie' is required but not installed. Part of the 'util-linux' package."
+tools
+refuses "nested, nothing" nested "'Xephyr' is required but not installed. Install with: sudo apt install xserver-xephyr"
+tools Xephyr
+refuses "nested, no xauth" nested "'xauth' is required but not installed."
+tools Xephyr xauth
+refuses "nested, no mcookie" nested "'mcookie' is required but not installed. Part of the 'util-linux' package."
+refuses "host, no DISPLAY" host "--display=host but DISPLAY is not set."
+tools
+refuses "host, no xauth" host "'xauth' is required but not installed." DISPLAY=:0
+nobackend="No isolated display backend available.
+  This host has no Wayland session, and neither xpra nor Xephyr is installed.
+  Fix with one of:
+    sudo apt install xpra xvfb           # then re-run (seamless windows, isolated)
+    sudo apt install xserver-xephyr      # then re-run (one nested window, isolated)
+    $REPO_ROOT/bin/ai/create-ai-sandbox.sh --display=none                    # CLI agents only
+    $REPO_ROOT/bin/ai/create-ai-sandbox.sh --display=host                    # UNSAFE: shares your real X display"
+refuses "auto, no backend" auto "$nobackend"
+tools xpra Xvfb
+out=$(denv bash "$REPO_ROOT/bin/ai/create-ai-sandbox.sh" --display=auto --no-start "$pr" 2>&1) || true
+assert_eq "auto: the backend is chosen first, its other programs are asked for later" \
+    "$(grep -E '^  mode: |^ERROR: ' <<<"$out")" "  mode: xpra
+ERROR: 'xauth' is required but not installed."
+
+# display_unmet: the same requirements, reported to a caller that has none of create's helpers
+unmet() {   # <mode> [VAR=value...]; prints the message, then the status
+    local mode=$1; shift
+    denv "$@" bash -c 'set -euo pipefail; . "$1"; rc=0; display_unmet "$2" || rc=$?; echo "rc=$rc"' \
+        unmet "$REPO_ROOT/bin/ai/create.d/display.sh" "$mode" 2>&1
+}
+tools
+assert_eq "display_unmet: none asks for nothing" "$(unmet none)" "rc=0"
+assert_eq "display_unmet: a value create does not remember asks for nothing" "$(unmet '')" "rc=0"
+assert_eq "display_unmet: wayland without its variable" "$(unmet wayland)" \
+    "--display=wayland but WAYLAND_DISPLAY is not set.
+rc=1"
+python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$tmp/rt/wl-1"
+assert_eq "display_unmet: wayland with its socket" "$(unmet wayland WAYLAND_DISPLAY=wl-1)" "rc=0"
+assert_eq "display_unmet: xpra names the first missing program" "$(unmet xpra)" \
+    "'xpra' is required but not installed. Install with: sudo apt install xpra xvfb
+rc=1"
+assert_contains "display_unmet: auto with no backend" "$(unmet auto)" "No isolated display backend available."
+assert_eq "display_unmet: auto with a Wayland session" "$(unmet auto WAYLAND_DISPLAY=wl-1)" "rc=0"
+tools xpra Xvfb xauth mcookie
+assert_eq "display_unmet: xpra with everything" "$(unmet xpra)" "rc=0"
+tools Xephyr xauth mcookie
+assert_eq "display_unmet: nested with everything" "$(unmet nested)" "rc=0"
+tools xauth
+assert_eq "display_unmet: host with everything" "$(unmet host DISPLAY=:0)" "rc=0"
+
 rm -rf "$tmp"
 finish
