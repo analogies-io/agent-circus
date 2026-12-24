@@ -24,6 +24,54 @@ RUN set -eux; \
     chmod 700 "/run/user/${USER_ID}"; \
     echo '. /etc/ai-sandbox-bashrc.sh' >> "${USER_HOME}/.bashrc"
 
+# The harness's own scripts come last, so that a change of one rebuilds only these small layers;
+# after the user step, whose recursive chown they would otherwise invalidate. Still root.
+COPY entrypoint.sh    /usr/local/bin/entrypoint.sh
+COPY sandbox-doctor   /usr/local/bin/sandbox-doctor
+COPY claude-plugins.list /usr/local/share/claude-plugins.list
+COPY sandbox-desktop  /usr/local/bin/sandbox-desktop
+COPY sandbox-bashrc.sh /etc/ai-sandbox-bashrc.sh
+COPY sandbox-env.sh   /etc/ai-sandbox-env.sh
+COPY sandbox-sdk      /usr/local/bin/sdk
+COPY ai-delegate       /usr/local/bin/ai-delegate
+COPY sandbox-knowledge-sync /usr/local/bin/sandbox-knowledge-sync
+COPY task-trailer-check /usr/local/bin/task-trailer-check
+COPY context-statusline /usr/local/bin/context-statusline
+COPY lead-rules-hook /usr/local/bin/lead-rules-hook
+COPY idle-handover /usr/local/bin/idle-handover
+COPY xdg-open         /usr/local/bin/xdg-open
+COPY claude-managed-settings.json /etc/claude-code/managed-settings.json
+# IntelliJ IDEA is not installed in the image: this only launches the host's
+# read-only mount, so it is inert on a host that has none.
+COPY sandbox-idea     /usr/local/bin/idea
+# /usr/local/bin/gh stands in front of the package's /usr/bin/gh (C-TOKEN).
+COPY sandbox-gh /usr/local/bin/gh
+COPY sandbox-git-credentials /usr/local/bin/sandbox-git-credentials
+RUN mv /usr/bin/xdg-open /usr/bin/xdg-open-original \
+    && chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/sandbox-doctor \
+                /usr/local/bin/sandbox-desktop /usr/local/bin/xdg-open \
+                /usr/local/bin/idea /usr/local/bin/sdk /usr/local/bin/ai-delegate \
+                /usr/local/bin/sandbox-knowledge-sync \
+                /usr/local/bin/task-trailer-check \
+                /usr/local/bin/context-statusline \
+                /usr/local/bin/lead-rules-hook \
+                /usr/local/bin/idle-handover \
+                /usr/local/bin/gh /usr/local/bin/sandbox-git-credentials \
+    && chmod 0644 /etc/claude-code/managed-settings.json \
+    && ln -s /etc/ai-sandbox-env.sh /etc/profile.d/ai-sandbox.sh \
+    && install -d -m 1777 /tmp/.X11-unix \
+    && echo "ai-sandbox" > /etc/ai-sandbox-release
+
+# Non-interactive 'bash -c' reads nothing but BASH_ENV; login shells get the
+# same file through /etc/profile.d, interactive ones through .bashrc. See the
+# comment on sandbox-env.sh in create-ai-sandbox.sh.
+ENV BASH_ENV=/etc/ai-sandbox-env.sh
+
+# Fail the build when gh on PATH is not the wrapper, or does not run.
+RUN set -eux; \
+    [ "$(command -v gh)" = /usr/local/bin/gh ]; \
+    gh --version
+
 USER ${USER_NAME}
 WORKDIR ${USER_HOME}
 

@@ -115,5 +115,36 @@ create --display=auto "$d"
 assert_eq "auto resolved to xpra: -gui" "$(image_of "$d")" "image: \"ai-sandbox:base-gui-u${uid}\""
 assert_eq "the remembered mode is the resolved one" "$(sed -n 's/^SANDBOX_DISPLAY_MODE=//p' "$(dirname "$(compose_of "$d")")/.env")" xpra
 
+# --- the scripts are copied last -------------------------------------------
+# A change of a harness script must leave the docker and gui layers cached: its COPY follows
+# every step of those parts and the recursive chown of the user step, and precedes USER (root-owned).
+# The build's check of gh runs after sandbox-gh is in place.
+last_step() { grep -v -e '^#' -e '^$' "$REPO_ROOT/bin/ai/image/Dockerfile.$1" | tail -n 1; }
+line_of() { grep -nF -- "$1" <<<"$df" | head -n 1 | cut -d: -f1; }
+for spec in 'base|--display=none|' 'docker|--display=none --with-docker|docker' \
+            'base-gui|--display=xpra|gui' 'docker-gui|--display=xpra --with-docker|docker gui'; do
+    IFS='|' read -r variant flags parts <<<"$spec"
+    v="$tmp/work/last-$variant"; mkdir -p "$v"
+    # shellcheck disable=SC2086
+    create $flags "$v"
+    df=$(bdf)
+    assert_eq "$variant: the variant under test" "$(image_of "$v")" "image: \"ai-sandbox:${variant}-u${uid}\""
+    after=$(line_of 'chown -R "${USER_ID}:${GROUP_ID}"')
+    for part in $parts; do
+        l=$(line_of "$(last_step "$part")")
+        assert_ne "$variant: the last $part step is found" "$l" ''
+        [ "${l:-0}" -le "$after" ] || after=$l
+    done
+    user=$(line_of 'USER ${USER_NAME}')
+    early=$(awk -v a="$after" -v u="$user" '/^COPY / && (NR <= a || NR >= u) {print $2}' <<<"$df" | tr '\n' ' ')
+    assert_eq "$variant: no script is copied before the last heavy step or after USER" "$early" ''
+    copy=$(line_of 'COPY sandbox-gh ')
+    for check in '[ "$(command -v gh)" = /usr/local/bin/gh ]' 'gh --version'; do
+        l=$(line_of "$check")
+        assert_eq "$variant: the build runs '$check' on the copied gh" "$([ "${l:-0}" -gt "$copy" ] && [ "${l:-0}" -lt "$user" ] && echo yes)" yes
+    done
+    assert_eq "$variant: one step writes the release marker" "$(grep -cF 'echo "ai-sandbox" > /etc/ai-sandbox-release' <<<"$df")" 1
+done
+
 rm -rf "$tmp"
 finish
