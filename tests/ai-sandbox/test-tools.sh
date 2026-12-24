@@ -280,7 +280,7 @@ done
 # within the pinned SIZE_E and SIZE_E_LEAD of bin/ai/ai-knowledge, the reserves its size budgets subtract.
 mkdir -p "$tmp/idea"
 # the display notes differ in length (rules.sh DISPLAY_NOTE: xpra is the longest, then wayland, none the shortest): measure
-# the block for each of those modes and take the larger; xpra needs stub xpra, Xvfb, xauth, mcookie on PATH (display.sh require)
+# the block for each of those modes and take the larger; xpra needs stub xpra, Xvfb, xauth, mcookie on PATH (display.sh display_unmet)
 mkdir -p "$tmp/xstub"; for b in xpra Xvfb xauth mcookie; do printf '#!/bin/sh\nexit 0\n' > "$tmp/xstub/$b"; chmod +x "$tmp/xstub/$b"; done
 mkdir -p "$tmp/xdg"; python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$tmp/xdg/wl-o20"
 size_e=$(sed -n 's/^SIZE_E=//p' "$REPO_ROOT/bin/ai/ai-knowledge"); size_el=$(sed -n 's/^SIZE_E_LEAD=//p' "$REPO_ROOT/bin/ai/ai-knowledge")

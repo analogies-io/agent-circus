@@ -2,23 +2,77 @@
 # Sourced by create-ai-sandbox.sh, never run: definitions only; the entry calls the
 # stage functions in order and they set the script's globals.
 
-display_resolve() {
-if [ "$DISPLAY_MODE" = "auto" ]; then
-    if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${XDG_RUNTIME_DIR:-/run/user/$HOST_UID}/${WAYLAND_DISPLAY}" ]; then
-        DISPLAY_MODE="wayland"
+# The requirements of the display modes have one home, the three functions below: create dies with what
+# display_unmet prints, ai-sandbox-doctor asks it before it stops a container. They need no create.d
+# helper and no create global.
+
+display_wayland_socket() {   # the path of the host's socket; WAYLAND_DISPLAY must be set
+    printf '%s' "${XDG_RUNTIME_DIR:-/run/user/${HOST_UID:-$(id -u)}}/${WAYLAND_DISPLAY}"
+}
+
+# What 'auto' picks on this host, in this shell; nothing when there is no isolated backend.
+display_backend() {
+    if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "$(display_wayland_socket)" ]; then
+        echo wayland
     elif command -v xpra >/dev/null 2>&1 && command -v Xvfb >/dev/null 2>&1; then
-        DISPLAY_MODE="xpra"
+        echo xpra
     elif command -v Xephyr >/dev/null 2>&1; then
-        DISPLAY_MODE="nested"
-    else
-        die "No isolated display backend available.
+        echo nested
+    fi
+}
+
+# <display mode> -> 0 and nothing when create can use the mode from this shell; 1 and create's refusal
+# otherwise. 'none' and any value create does not remember ask for nothing. The 'auto' refusal names $0,
+# which is create's own path; a remembered mode is never 'auto'.
+display_unmet() {
+    local need hint
+    local -a needs=()
+    case "$1" in
+      auto)
+          [ -z "$(display_backend)" ] || return 0
+          printf '%s\n' "No isolated display backend available.
   This host has no Wayland session, and neither xpra nor Xephyr is installed.
   Fix with one of:
     sudo apt install xpra xvfb           # then re-run (seamless windows, isolated)
     sudo apt install xserver-xephyr      # then re-run (one nested window, isolated)
     $0 --display=none                    # CLI agents only
     $0 --display=host                    # UNSAFE: shares your real X display"
-    fi
+          return 1
+          ;;
+      wayland)
+          if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+              echo "--display=wayland but WAYLAND_DISPLAY is not set."; return 1
+          fi
+          if [ ! -S "$(display_wayland_socket)" ]; then
+              echo "Wayland socket $(display_wayland_socket) not found."; return 1
+          fi
+          ;;
+      xpra)
+          needs=("xpra|Install with: sudo apt install xpra xvfb" "Xvfb|Install with: sudo apt install xvfb"
+                 "xauth|" "mcookie|Part of the 'util-linux' package.")
+          ;;
+      nested)
+          needs=("Xephyr|Install with: sudo apt install xserver-xephyr"
+                 "xauth|" "mcookie|Part of the 'util-linux' package.")
+          ;;
+      host)
+          if [ -z "${DISPLAY:-}" ]; then echo "--display=host but DISPLAY is not set."; return 1; fi
+          needs=("xauth|")
+          ;;
+    esac
+    for need in ${needs[@]+"${needs[@]}"}; do
+        command -v "${need%%|*}" >/dev/null 2>&1 && continue
+        hint=${need#*|}
+        echo "'${need%%|*}' is required but not installed.${hint:+ $hint}"
+        return 1
+    done
+}
+
+display_resolve() {
+local why
+if [ "$DISPLAY_MODE" = "auto" ]; then
+    DISPLAY_MODE=$(display_backend)
+    if [ -z "$DISPLAY_MODE" ]; then why=$(display_unmet auto) || die "$why"; fi
 fi
 log "mode: $DISPLAY_MODE"
 
@@ -78,14 +132,15 @@ display_environment() {
 DISPLAY_ENV_LINES=""
 DISPLAY_VOL_LINES=""
 
+local why
+why=$(display_unmet "$DISPLAY_MODE") || die "$why"
+
 add_env() { DISPLAY_ENV_LINES="${DISPLAY_ENV_LINES}      - $1"$'\n'; }
 add_vol() { DISPLAY_VOL_LINES="${DISPLAY_VOL_LINES}      - $1"$'\n'; }
 
 case "$DISPLAY_MODE" in
   wayland)
-      [ -n "${WAYLAND_DISPLAY:-}" ] || die "--display=wayland but WAYLAND_DISPLAY is not set."
-      host_wl="${XDG_RUNTIME_DIR:-/run/user/$HOST_UID}/${WAYLAND_DISPLAY}"
-      [ -S "$host_wl" ] || die "Wayland socket $host_wl not found."
+      host_wl=$(display_wayland_socket)
       ctr_wl="/run/user/${HOST_UID}/${WAYLAND_DISPLAY}"
       add_env "WAYLAND_DISPLAY=${WAYLAND_DISPLAY}"
       add_env "XDG_SESSION_TYPE=wayland"
@@ -97,10 +152,6 @@ case "$DISPLAY_MODE" in
       log "Host Wayland socket only. X11-only apps get a container-private Xwayland on :99."
       ;;
   xpra)
-      require xpra "Install with: sudo apt install xpra xvfb"
-      require Xvfb "Install with: sudo apt install xvfb"
-      require xauth
-      require mcookie "Part of the 'util-linux' package."
       add_env "DISPLAY=:${NESTED_DISPLAY_NUM}"
       add_env "XAUTHORITY=${CONTAINER_XAUTH}"
       # xpra acts as the window manager on the virtual display and hands each
@@ -112,9 +163,6 @@ case "$DISPLAY_MODE" in
       log "Private Xvfb display :${NESTED_DISPLAY_NUM}, forwarded window-by-window by xpra."
       ;;
   nested)
-      require Xephyr "Install with: sudo apt install xserver-xephyr"
-      require xauth
-      require mcookie "Part of the 'util-linux' package."
       add_env "DISPLAY=:${NESTED_DISPLAY_NUM}"
       add_env "SANDBOX_START_WM=1"
       add_env "XAUTHORITY=${CONTAINER_XAUTH}"
@@ -125,8 +173,6 @@ case "$DISPLAY_MODE" in
       log "Run 'sandbox-desktop' inside the sandbox to start a window manager."
       ;;
   host)
-      [ -n "${DISPLAY:-}" ] || die "--display=host but DISPLAY is not set."
-      require xauth
       warn "--display=host shares your real X display. Anything running in this
    sandbox can read your keystrokes and capture your screen, in every
    application, for as long as the container is running."
@@ -135,7 +181,7 @@ case "$DISPLAY_MODE" in
       add_vol "\"/tmp/.X11-unix:/tmp/.X11-unix\""
       add_vol "\"${XAUTH_DIR}:/run/sandbox-x11auth:ro\""
       if [ -n "${WAYLAND_DISPLAY:-}" ]; then
-          host_wl="${XDG_RUNTIME_DIR:-/run/user/$HOST_UID}/${WAYLAND_DISPLAY}"
+          host_wl=$(display_wayland_socket)
           if [ -S "$host_wl" ]; then
               add_env "WAYLAND_DISPLAY=${WAYLAND_DISPLAY}"
               add_vol "\"${host_wl}:/run/user/${HOST_UID}/${WAYLAND_DISPLAY}\""
