@@ -237,7 +237,7 @@ ai_sandbox_hc_last_start() {
 # One line per sandbox: state, configuration, image, memory, what is switched on, container size, last start.
 # A stale configuration makes the line a finding; everything else is info.
 ai_sandbox_hostcheck_sandboxes() {
-    local d project name state why note config image size start line sizes="" sizes_known=no docker_ok=no n=0
+    local d project name state why note config image size start line memory sizes="" sizes_known=no docker_ok=no n=0
     local -A csize=()
     if ai_sandbox_docker_answers; then
         docker_ok=yes
@@ -262,7 +262,11 @@ ai_sandbox_hostcheck_sandboxes() {
                 start=$(ai_sandbox_hc_last_start "$name") ;;
         esac
         [ "$image" != none ] || image="no container"
-        line="image $image; memory $(ai_sandbox_memory_gb "$d") GB; on: $(ai_sandbox_hc_switched_on "$d"); container $size; last start $start"
+        # a malformed value is the sandbox directory's text: not printed, and no default stated as its size
+        memory=$(ai_sandbox_env_value "$d" SANDBOX_MEMORY_GB)
+        if [ -z "$memory" ] || ai_sandbox_whole_gb "$memory"; then memory="$(ai_sandbox_memory_gb "$d") GB"
+        else memory=unknown; fi
+        line="image $image; memory $memory; on: $(ai_sandbox_hc_switched_on "$d"); container $size; last start $start"
         note=""
         case $(ai_sandbox_project_presence "$d") in
             gone)

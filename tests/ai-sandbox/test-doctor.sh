@@ -267,6 +267,11 @@ assert_contains "audio shared by the old default is named" "$(line)" "docker, au
 ai_sandbox_env_set "$dir" SANDBOX_KNOWLEDGE 0
 ai_sandbox_env_unset "$dir" SANDBOX_HOST_LOGINS; : > "$dir/.seeded"
 assert_contains "logins of a sandbox from before the mode was recorded" "$(line)" "host logins not recorded"
+# a memory value that is not a whole number: not stated as a fact, and nothing of it reaches the terminal
+ai_sandbox_env_set "$dir" SANDBOX_MEMORY_GB $'8x\033[31m'
+assert_contains "a malformed memory value reads unknown" "$(line)" "; memory unknown; on:"
+assert_eq "and nothing of it is printed, on either stream" "$(cat "$T/out" "$T/err" | grep -c '8x')" 0
+ai_sandbox_env_set "$dir" SANDBOX_MEMORY_GB 8
 # the report over sandboxes with containers only reads
 before=$(snapshot); : > "$DOCKER_STUB_LOG"; rc=$(doctor)
 assert_eq "with a container: HOME unchanged" "$(snapshot)" "$before"
