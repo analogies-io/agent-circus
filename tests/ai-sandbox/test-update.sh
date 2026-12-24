@@ -431,6 +431,8 @@ kept_running "the keyring locked after the question" "$N1: not updated: ai-sandb
 rm -f "${AI_SANDBOX_ROOT:?}/git-hosting"
 running exited; DOCKER_STUB_ON_DOWN=": > '$AI_SANDBOX_ROOT/config'" run --yes --force
 kept_running "the budget gone after the question" "$N1: not updated: No memory budget"
+running; ai_sandbox_env_set "$D1" SANDBOX_MEMORY_GB $'6\e[31m'; run --dry-run --yes --force
+assert_eq "a malformed memory size does not reach the terminal raw" "$(grep -c $'\e' <<<"$out")" 0
 # ai-sandbox-restart takes the nearest stamped directory: with a repository of its own and no stamp, another
 running; mkdir -p "$work/$P1/.git"; printf '%s\n' elsewhere > "$D1/project-path"
 up_dir=$(ai_sandbox_dir_for "$work"); mkdir -p "$up_dir"; printf '%s\n' "$work" > "$up_dir/project-path"

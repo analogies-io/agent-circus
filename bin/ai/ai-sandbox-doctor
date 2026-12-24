@@ -119,7 +119,7 @@ restart_refusal() {
     [ "$there" = "$1" ] || { echo "ai-sandbox-restart in $project would act on $(basename "$there")."; return 0; }
     # the capacity check reads a failed listing as nothing running
     docker ps -q >/dev/null 2>&1 || { echo "docker could not list the running containers."; return 0; }
-    out=$(ai_sandbox_check_capacity "$name" "$(ai_sandbox_memory_gb "$1")" 2>&1) || { printf '%s\n' "$out"; return 0; }
+    out=$(ai_sandbox_check_capacity "$name" "$(ai_sandbox_memory_gb "$1" 2>/dev/null)" 2>&1) || { printf '%s\n' "$out"; return 0; }
     out=$("$HERE/ai-sandbox-repos" --sandbox "$name" start-check 2>&1) \
         || printf '%s\n' "${out:-ai-sandbox-repos start-check failed.}"
 }
