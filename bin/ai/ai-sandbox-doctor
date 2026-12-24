@@ -12,9 +12,13 @@
 # older image, is offered for an update, one question each (--yes answers them), all before the first change.
 # An update re-creates the sandbox as 'create-ai-sandbox.sh --outdated' does (it uses the network: image
 # build, knowledge sync) and removes the old container, with the packages and files saved only in it; the
-# next 'ai-sandbox' creates the new one. A running sandbox is named and left alone, and so is one started, or
-# given a new container, after its question. Last, unused untagged ai-sandbox images are removed without a
-# question.
+# next 'ai-sandbox' creates the new one. A running sandbox is named and left alone. A sandbox started, or
+# given a new container, after its question is left alone too. Last, unused untagged ai-sandbox images are
+# removed without a question.
+#   --force, -f  takes running sandboxes too: each is stopped, which interrupts the agents working in it,
+#              re-created and started again. What would refuse its update or its start is checked before
+#              the stop. With --yes also one started after the question. Stopped sandboxes go first, then
+#              running ones, the knowledge integrator's last.
 #   --dry-run  shows what this command would do; asks nothing and changes nothing
 #
 # Exit: 0 nothing needs fixing, 1 something does (after updates: a finding is left, an update failed or one
@@ -30,11 +34,11 @@ HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 . "$HERE/create.d/outdated.sh"   # outdated_order, outdated_agent
 
 usage() { sed -n '2,/^set -/{/^set -/d;s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; }
-assume_yes=no; dry_run=no
+assume_yes=no; dry_run=no; force=no
 for arg in "$@"; do
     case $arg in
         --yes) assume_yes=yes ;;
-        --force|-f) ;;
+        --force|-f) force=yes ;;
         --dry-run) dry_run=yes ;;
         -h|--help) usage; exit 0 ;;
         *) echo "ai-sandbox-doctor: unknown argument: $arg" >&2; usage >&2; exit 2 ;;
@@ -104,13 +108,73 @@ project_skip() {
     esac
 }
 
+# <sandbox dir> -> why a running sandbox must not be stopped: what ai-sandbox-restart would refuse after
+# the re-creation and can be told before it. Nothing when it can be started again.
+restart_refusal() {
+    local name project root there out
+    name=$(basename "$1"); project=$(ai_sandbox_project_dir "$1")
+    # ai-sandbox-restart takes the sandbox of the directory it runs in, the nearest stamped one
+    root=$(ai_sandbox_project_root "$project") || { echo "$project cannot be entered."; return 0; }
+    there=$(ai_sandbox_dir_for "$root")
+    [ "$there" = "$1" ] || { echo "ai-sandbox-restart in $project would act on $(basename "$there")."; return 0; }
+    # the capacity check reads a failed listing as nothing running
+    docker ps -q >/dev/null 2>&1 || { echo "docker could not list the running containers."; return 0; }
+    out=$(ai_sandbox_check_capacity "$name" "$(ai_sandbox_memory_gb "$1")" 2>&1) || { printf '%s\n' "$out"; return 0; }
+    out=$("$HERE/ai-sandbox-repos" --sandbox "$name" start-check 2>&1) \
+        || printf '%s\n' "${out:-ai-sandbox-repos start-check failed.}"
+}
+
+# <sandbox dir> <state> -> why nothing may be done to it in that state; nothing when it may.
+refusal_for() {
+    local out
+    out=$(sandbox_refusal "$1")
+    [ -n "$out" ] || [ "$2" != running ] || out=$(restart_refusal "$1")
+    printf '%s' "$out"
+}
+
 lost_text() {   # <state> <size>: what an update takes away
     if [ "$1" = none ]; then echo "It has no container, so nothing saved in one is lost."
+    elif [ "$1" = running ]; then
+        echo "Its container ($2) is stopped and replaced: packages and files saved only in it are lost, and the work of the agents in it is interrupted."
     else echo "Its container ($2) is removed: packages and files saved only in it are lost."; fi
 }
 
 updated=0; failed=0; refused=0
 working=""   # the directory of the sandbox being updated
+declare -A down=()   # name -> directory: stopped by this run and not known to run again
+
+# <sandbox dir> -> what brings it back. 'ai-sandbox' refuses to start a stale one.
+get_back() {
+    if [ -n "$(ai_sandbox_stale_reason "$1")" ]; then echo "run '$(ai_sandbox_recreate_command "$1")'"
+    else echo "run 'ai-sandbox' in $(ai_sandbox_project_dir "$1")"; fi
+}
+
+report_down() {
+    local name
+    local -a lines=()
+    [ "${#down[@]}" -gt 0 ] || return 0
+    for name in "${!down[@]}"; do
+        [ "$(ai_sandbox_container_state "$name")" = running ] || lines+=("  $name: $(get_back "${down[$name]}")")
+    done
+    [ "${#lines[@]}" -gt 0 ] || return 0
+    echo "Stopped by this run and not running now:"
+    for name in "${lines[@]}"; do say "$name"; done
+}
+
+# <sandbox dir>: after a failure, the container this run stopped is started again as it is; says how it stands.
+bring_back() {
+    local name
+    name=$(basename "$1")
+    docker start "$name" >/dev/null 2>&1 || true
+    case $(ai_sandbox_container_state "$name") in
+        running)
+            unset "down[$name]"
+            say "$name: its old container runs again; it gets its git tokens at the next 'ai-sandbox' in $(ai_sandbox_project_dir "$1")." ;;
+        none) say "$name: it has no container now; $(get_back "$1")." ;;
+        stopped) say "$name: its old container could not be started again; $(get_back "$1")." ;;
+        *) say "$name: docker could not say whether it runs again; $(get_back "$1")." ;;
+    esac
+}
 
 # Ctrl-C ends the whole run: bash by itself goes on when the program it waits for exits on its own.
 interrupted() {
@@ -123,16 +187,93 @@ interrupted() {
         if [ -n "$(update_reason "$working")" ]; then say "$name: its update did not finish; ai-sandbox-doctor offers it again."
         else say "$name: it is updated; 'ai-sandbox' in $(ai_sandbox_project_dir "$working") uses it."; fi
     fi
+    report_down
     outdated_agent_stop
     exit 1
 }
 
 not_updated() { say "$1: not updated: $2"; refused=$((refused + 1)); }
 
+# create's child of the bulk run: it builds and writes, starts nothing, and relies on the lock held here.
+recreate() {   # <project>
+    AI_SANDBOX_BULK_CHILD=1 "$HERE/create-ai-sandbox.sh" "$1" {CACHES_LOCK_FD}>&-
+}
+
+# <sandbox dir> <size of its container> <state: stopped|none> <why>
+update_stopped() {
+    local d=$1 size=$2 state=$3 name project skip rc=0
+    name=$(basename "$d"); project=$(ai_sandbox_project_dir "$d")
+    say "$name: updating ($4)"
+    recreate "$project" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        failed=$((failed + 1))
+        skip=""
+        [ "$state" = none ] || case $(ai_sandbox_container_state "$name") in
+            none) skip="; create had already removed its old container" ;;
+            unknown) skip="; docker could not say whether its old container is still there" ;;
+            *) skip="; its old container is kept" ;;
+        esac
+        say "$name: update FAILED (exit $rc); it stays outdated$skip."
+    elif [ "$state" = stopped ] && ! ai_sandbox_remove_container "$d" "$name"; then
+        failed=$((failed + 1))
+        # without the generation it reads as outdated, so the next run offers it again
+        ai_sandbox_env_unset "$d" "$AI_SANDBOX_GENERATION_KEY"
+        say "$name: re-created, but its old container could not be removed; the next run tries again."
+    else
+        updated=$((updated + 1))
+        [ "$state" != stopped ] || removed_sizes+=("$size")
+        say "$name: updated; 'ai-sandbox' in $project creates its new container."
+    fi
+}
+
+# <sandbox dir> <size of its container> <why>: stop, re-create, start. The display stays up, so that the
+# old container can be started again when the re-creation fails.
+update_running() {
+    local d=$1 size=$2 name project state rc=0
+    name=$(basename "$d"); project=$(ai_sandbox_project_dir "$d")
+    say "$name: stopping it to update it ($3)"
+    down[$name]=$d
+    docker compose -f "$d/docker-compose.yml" --env-file "$d/.env" stop >/dev/null 2>&1 || true
+    state=$(ai_sandbox_container_state "$name")
+    if [ "$state" != stopped ]; then
+        failed=$((failed + 1))
+        if [ "$state" = running ]; then
+            unset "down[$name]"
+            say "$name: update FAILED: it could not be stopped; it is still running and unchanged."
+        else
+            say "$name: update FAILED: docker did not leave it stopped."
+            bring_back "$d"
+        fi
+        return 0
+    fi
+    say "$name: updating ($3)"
+    recreate "$project" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        failed=$((failed + 1))
+        say "$name: update FAILED (exit $rc); it stays outdated."
+        bring_back "$d"
+        return 0
+    fi
+    ai_sandbox_unlock_sandbox   # ai-sandbox-restart takes it itself
+    (cd "$project" && "$HERE/ai-sandbox-restart") || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        updated=$((updated + 1)); removed_sizes+=("$size"); unset "down[$name]"
+        say "$name: updated and running again; open your sessions again with 'ai-sandbox' in $project."
+    elif [ "$(ai_sandbox_container_state "$name")" = running ]; then
+        failed=$((failed + 1)); unset "down[$name]"
+        say "$name: updated and running, but ai-sandbox-restart reported a failure (see above)."
+    else
+        failed=$((failed + 1))
+        say "$name: updated, not started: $(get_back "$d")."
+    fi
+}
+
 # <sandbox dir> <size of its container> <its state at the question> <its mark then>: one accepted update,
-# under the sandbox's lock.
+# under the sandbox's lock. Everything that can refuse it is asked again here, right before the first change.
 update_one() {
-    local d=$1 size=$2 asked=$3 mark=$4 name project why state skip known=yes rc=0
+    local d=$1 size=$2 asked=$3 mark=$4 name why state skip known=yes all=no
+    # '--yes --force' asks nothing, so it covers whatever the sandbox has become
+    [ "$assume_yes$force" != yesyes ] || all=yes
     name=$(basename "$d")
     ai_sandbox_lock_sandbox "$d" nowait || { not_updated "$name" "in use by another run."; return 0; }
     why=$(update_reason "$d") || known=no
@@ -140,37 +281,18 @@ update_one() {
     if [ -z "$why" ] && [ "$known" = no ]; then
         not_updated "$name" "docker could not say whether its container runs an older image."
     elif [ -z "$why" ]; then say "$name: nothing to update any more."
-    elif [ "$state" = running ]; then not_updated "$name" "it was started after the question."
     elif [ "$state" = unknown ]; then not_updated "$name" "its container's state is unknown."
-    elif skip=$(question_outdated "$asked" "$mark" "$state" "$name"); [ -n "$skip" ]; then
+    elif [ "$state" = running ] && [ "$asked" != running ] && [ "$all" = no ]; then
+        not_updated "$name" "it was started after the question."
+    elif [ "$all" = no ] && skip=$(question_outdated "$asked" "$mark" "$state" "$name") && [ -n "$skip" ]; then
         not_updated "$name" "$skip"
     elif skip=$(project_skip "$d"); [ -n "$skip" ]; then not_updated "$name" "$skip"
-    elif skip=$(sandbox_refusal "$d"); [ -n "$skip" ]; then not_updated "$name" "$skip"
+    elif [ "$state" = running ] && skip=$(common_refusal) && [ -n "$skip" ]; then not_updated "$name" "$skip"
+    elif skip=$(refusal_for "$d" "$state"); [ -n "$skip" ]; then not_updated "$name" "$skip"
     else
-        project=$(ai_sandbox_project_dir "$d")
-        say "$name: updating ($why)"
         working=$d
-        # create's child of the bulk run: it builds and writes, starts nothing, and relies on the lock held here
-        AI_SANDBOX_BULK_CHILD=1 "$HERE/create-ai-sandbox.sh" "$project" {CACHES_LOCK_FD}>&- || rc=$?
-        if [ "$rc" -ne 0 ]; then
-            failed=$((failed + 1))
-            skip=""
-            [ "$state" = none ] || case $(ai_sandbox_container_state "$name") in
-                none) skip="; create had already removed its old container" ;;
-                unknown) skip="; docker could not say whether its old container is still there" ;;
-                *) skip="; its old container is kept" ;;
-            esac
-            say "$name: update FAILED (exit $rc); it stays outdated$skip."
-        elif [ "$state" = stopped ] && ! ai_sandbox_remove_container "$d" "$name"; then
-            failed=$((failed + 1))
-            # without the generation it reads as outdated, so the next run offers it again
-            ai_sandbox_env_unset "$d" "$AI_SANDBOX_GENERATION_KEY"
-            say "$name: re-created, but its old container could not be removed; the next run tries again."
-        else
-            updated=$((updated + 1))
-            [ "$state" != stopped ] || removed_sizes+=("$size")
-            say "$name: updated; 'ai-sandbox' in $project creates its new container."
-        fi
+        if [ "$state" = running ]; then update_running "$d" "$size" "$why"
+        else update_stopped "$d" "$size" "$state" "$why"; fi
         working=""
     fi
     ai_sandbox_unlock_sandbox
@@ -178,10 +300,11 @@ update_one() {
 
 # Offers, then performs (or, with --dry-run, names) the updates. Fills 'leaving' for the sweep.
 updates() {
-    local d name why state skip size common="" answer i sizes="" planned=no mark known
+    local d name why state skip size common="" answer i sizes="" planned=no mark known integrator="" rank
     local -A csize=()
-    local -a order=() dirs=() reasons=() states=() marks=() accepted=()
+    local -a order=() dirs=() reasons=() states=() marks=() ranks=() turn=() accepted=()
     while IFS= read -r d; do order+=("$d"); done < <(outdated_order)
+    ai_knowledge_configured && integrator=$(ai_knowledge_read_config INTEGRATOR)
     if sizes=$(ai_sandbox_container_sizes); then
         while IFS=$'\t' read -r name size; do
             [ -z "$name" ] || csize[$name]=$size
@@ -198,28 +321,40 @@ updates() {
         mark=$(container_mark "$name")
         state=$(ai_sandbox_container_state "$name")
         case $state in
-            running) [ -z "$why" ] || say "$name: running: not updated ($why)"; continue ;;
+            running) [ "$force" = yes ] || { [ -z "$why" ] || say "$name: running: not updated ($why)"; continue; } ;;
             unknown) not_updated "$name" "its container's state is unknown."; continue ;;
         esac
         [ -n "$why" ] || { not_updated "$name" "docker could not say whether its container runs an older image."; continue; }
         # a yes for a container that cannot be inspected would be refused under the lock, so it is not asked for
-        [ "$state" != stopped ] || [ -n "$mark" ] \
+        [ "$state" = none ] || [ -n "$mark" ] || [ "$assume_yes$force" = yesyes ] \
             || { not_updated "$name" "docker could not inspect its container."; continue; }
-        dirs+=("$d"); reasons+=("$why"); states+=("$state"); marks+=("$mark")
+        # stopped ones first, so that a shared image is built before anything stops; then the running; the
+        # integrator's last whatever its state, as outdated_order has it
+        rank=0; [ "$state" != running ] || rank=1
+        [ -z "$integrator" ] || [ "$(ai_sandbox_project_dir "$d")" != "$integrator" ] || rank=2
+        dirs+=("$d"); reasons+=("$why"); states+=("$state"); marks+=("$mark"); ranks+=("$rank")
     done
     if [ "${#dirs[@]}" -eq 0 ]; then
-        [ "$refused" -gt 0 ] || echo "No stopped sandbox to update."
+        if [ "$refused" -eq 0 ]; then
+            if [ "$force" = yes ]; then echo "No sandbox to update."; else echo "No stopped sandbox to update."; fi
+        fi
         return 0
     fi
     common=$(common_refusal)
     if [ -n "$common" ]; then
         say "No sandbox can be updated: $common"
         refused=$((refused + ${#dirs[@]}))
+        for i in "${!dirs[@]}"; do
+            [ "${states[$i]}" != running ] || say "$(basename "${dirs[$i]}"): not updated: it keeps running."
+        done
         return 0
     fi
-    for i in "${!dirs[@]}"; do
+    for rank in 0 1 2; do
+        for i in "${!dirs[@]}"; do [ "${ranks[$i]}" != "$rank" ] || turn+=("$i"); done
+    done
+    for i in "${turn[@]}"; do
         d=${dirs[$i]}; name=$(basename "$d"); size=${csize[$name]:-size unknown}
-        skip=$(sandbox_refusal "$d")
+        skip=$(refusal_for "$d" "${states[$i]}")
         [ -z "$skip" ] || { not_updated "$name" "$skip"; continue; }
         why="(${reasons[$i]}). $(lost_text "${states[$i]}" "$size")"
         if [ "$dry_run" = yes ]; then
@@ -249,6 +384,7 @@ updates() {
         update_one "$d" "${csize[$name]:-}" "${states[$i]}" "${marks[$i]}"
     done
     outdated_agent_stop
+    report_down
     echo "$updated updated, $failed failed, $refused refused."
 }
 

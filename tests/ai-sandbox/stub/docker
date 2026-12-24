@@ -5,6 +5,11 @@ printf '%s\n' "$*" >> "${DOCKER_STUB_LOG:-/dev/null}"
 # Names 'compose down'/'stop'/'rm' has stopped, cleared by 'compose up'/'start'.
 # Lives next to DOCKER_STUB_LOG, so a fresh fake_home starts with none recorded.
 STOPPED_FILE="${DOCKER_STUB_LOG:-/dev/null}.stopped"
+set_state() {   # <name> <state>: in the DOCKER_STUB_STATE containers file, with a new StartedAt when running
+    awk -F'\t' -v OFS='\t' -v n="$1" -v s="$2" -v t="$(date +%Y-%m-%dT%H:%M:%S.%NZ)" \
+        '$3 == n { $4 = s; if (s == "running") $6 = t } 1' "$DOCKER_STUB_STATE/containers" > "$DOCKER_STUB_STATE/containers.new"
+    mv "$DOCKER_STUB_STATE/containers.new" "$DOCKER_STUB_STATE/containers"
+}
 case "$1 ${2:-}" in
     "compose version") exit 0 ;;
     "buildx version") [ -z "${DOCKER_STUB_NO_BUILDX:-}" ] || exit 1; exit 0 ;;
@@ -20,6 +25,9 @@ fi
 # or '{{.Image}} {{.Name}}';
 # 'image inspect -f {{.Id}} <tag>' answers from the images file.
 # 'compose down' takes its container out of the file (DOCKER_STUB_DOWN_KEEPS=1: succeeds and leaves it).
+# 'compose stop' marks it exited (DOCKER_STUB_STOP_KEEPS=1: succeeds and leaves it running); 'compose up' and
+# 'docker start <name>' mark it running with a new StartedAt, 'up' adding it when it is gone. DOCKER_STUB_FAIL
+# also takes stop, up and start. DOCKER_STUB_ON_STOP / _ON_UP / _ON_START: run before the change.
 # DOCKER_STUB_ON_SIZES / DOCKER_STUB_ON_DOWN=<shell command>: run when 'ps -a -s' is asked / on 'compose
 # down' (DOCKER_STUB_ON_BUILD on 'build'), so a test can change the world between a listing, a removal and what follows. DOCKER_STUB_LEGACY="<repo:tag>\t<size>" lines: what 'images' lists.
 # DOCKER_STUB_FAIL=<words>: queries that fail: imagels imageinspect ps inspect history df, and rmi:<id>;
@@ -270,7 +278,7 @@ JSON
             cp "$envf" "${DOCKER_STUB_LOG:-/dev/null}.up-env" 2>/dev/null || true
         fi
         case " ${DOCKER_STUB_FAIL:-} " in
-            *" down "*) [ "$sub" != down ] || { echo "stub: down fails" >&2; exit 1; } ;;
+            *" $sub "*) case "$sub" in down|stop|up) echo "stub: $sub fails" >&2; exit 1 ;; esac ;;
         esac
         name=""
         if [ -n "$file" ] && [ -f "$file" ]; then
@@ -284,9 +292,23 @@ JSON
                         awk -F'\t' -v n="$name" '$3 != n' "$DOCKER_STUB_STATE/containers" > "$DOCKER_STUB_STATE/containers.new"
                         mv "$DOCKER_STUB_STATE/containers.new" "$DOCKER_STUB_STATE/containers"
                     fi
+                    if [ "$sub" = stop ]; then
+                        [ -z "${DOCKER_STUB_ON_STOP:-}" ] || eval "$DOCKER_STUB_ON_STOP"
+                        [ -z "${DOCKER_STUB_STATE:-}" ] || [ -n "${DOCKER_STUB_STOP_KEEPS:-}" ] || set_state "$name" exited
+                    fi
                     grep -qxF "$name" "$STOPPED_FILE" 2>/dev/null || printf '%s\n' "$name" >> "$STOPPED_FILE"
                     ;;
                 up|start)
+                    [ "$sub" != up ] || [ -z "${DOCKER_STUB_ON_UP:-}" ] || eval "$DOCKER_STUB_ON_UP"
+                    if [ -n "${DOCKER_STUB_STATE:-}" ]; then
+                        if ! awk -F'\t' -v n="$name" '$3 == n { f = 1 } END { exit !f }' "$DOCKER_STUB_STATE/containers"; then
+                            tag=$(sed -n 's/^    image: "\(.*\)"$/\1/p' "$file")
+                            printf 'c-new-%s\t%s\t%s\texited\t0B\n' "$name" \
+                                "$(awk -F'\t' -v t="$tag" '$5 == t { print $1 }' "$DOCKER_STUB_STATE/images")" "$name" \
+                                >> "$DOCKER_STUB_STATE/containers"
+                        fi
+                        set_state "$name" running
+                    fi
                     printf '%s\n' "$name" >> "${DOCKER_STUB_LOG}.up"
                     if [ -f "$STOPPED_FILE" ]; then
                         grep -vxF "$name" "$STOPPED_FILE" > "$STOPPED_FILE.tmp" 2>/dev/null || : > "$STOPPED_FILE.tmp"
@@ -301,6 +323,16 @@ JSON
             while [ -n "${DOCKER_STUB_ENTRY_WAIT:-}" ] && [ -e "$DOCKER_STUB_ENTRY_WAIT" ]; do sleep 0.1; done
             break
         done
+        exit 0
+        ;;
+    start)
+        [ -z "${DOCKER_STUB_ON_START:-}" ] || eval "$DOCKER_STUB_ON_START"
+        case " ${DOCKER_STUB_FAIL:-} " in *" start "*) echo "stub: start fails" >&2; exit 1 ;; esac
+        if [ -n "${DOCKER_STUB_STATE:-}" ]; then
+            awk -F'\t' -v n="${2:-}" '$3 == n { f = 1 } END { exit !f }' "$DOCKER_STUB_STATE/containers" \
+                || { echo "stub: no such container" >&2; exit 1; }
+            set_state "$2" running
+        fi
         exit 0
         ;;
     run)

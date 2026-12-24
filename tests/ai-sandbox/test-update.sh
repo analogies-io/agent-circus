@@ -341,5 +341,143 @@ reset; rc=0; out=$(python3 "$PTY" --interrupt --timeout 60 -- bash "$DOCTOR" 2>&
 assert_eq "Ctrl-C at a question: exit 1, nothing changed" "$rc $(changes)" "1 0"
 assert_contains "and said" "$out" "Interrupted: nothing more is updated or removed."
 
+# --- --force: running sandboxes
+state_of() { awk -F'\t' -v n="$1" '$3 == n { print $4 }' "$DOCKER_STUB_STATE/containers"; }
+running() {   # [state of the second]: the first runs; the second wants an update only when its state is given
+    reset; set_ctr "$N1" "$NEW" running
+    if [ $# -gt 0 ]; then set_ctr "$N2" "$NEW" "$1"; else ai_sandbox_env_set "$D2" SANDBOX_GENERATION "$want"; fi
+}
+steps() { grep -oE "^(compose -f [^ ]*/$1/.* (stop|down|up -d)$|start $1$)" "$DOCKER_STUB_LOG" | grep -oE '(stop|down|up -d|^start)( .*)?$' | sed "s/ $1\$//" | tr '\n' ' '; }
+order_of() { printf '%s\n' "$out" | sed -n 's/^\([^ :]*\): updating (.*/\1/p' | tr '\n' ' '; }
+stops() { grep -cE '^compose .* stop$' "$DOCKER_STUB_LOG"; }
+export DOCKER_STUB_IMAGES="$BASE_IMAGES"
+
+running; tty n --force
+assert_eq "no: the running one is not stopped" "$(stops) $(updated "$D1") $(state_of "$N1") $rc" "0 outdated yes running 0"
+assert_contains "the question says its agents are interrupted" "$out" "the work of the agents in it is interrupted"
+assert_contains "and that what is only in the container is lost" "$out" "packages and files saved only in it are lost"
+running; tty y -f
+assert_eq "yes: stopped, re-created, restarted" "$(steps "$N1")| $(state_of "$N1") $(gen "$D1") $rc" "stop down up -d | running $want 0"
+assert_contains "said, with what to do" "$out" "$N1: updated and running again; open your sessions again with 'ai-sandbox' in $work/$P1."
+assert_contains "the old layers are counted" "$out" "freed 12 MB"
+assert_eq "nothing is left stopped" "$(grep -c 'not running now' <<<"$out")" 0
+
+# the order: stopped first, then running, the integrator's last even when stopped
+running exited; run --yes --force
+assert_eq "stopped before running" "$(order_of)" "$N2 $N1 "
+assert_eq "--yes --force asks nothing and takes both" "$(asked) $(updated "$D1"), $(state_of "$N1") $rc" "0 current yes, running 0"
+running exited; printf 'REMOTE=x\nINTEGRATOR=%s\n' "$work/$P2" > "$AI_KNOWLEDGE_CONFIG"; run --dry-run --yes --force
+assert_eq "the integrator's is last, also when it is the stopped one" \
+    "$(printf '%s\n' "$out" | sed -n 's/^\([^ :]*\): would be updated.*/\1/p' | tr '\n' ' ')" "$N1 $N2 "
+rm -f "${AI_KNOWLEDGE_CONFIG:?}"
+
+# --- failures: the user is told the state and the way back
+running; DOCKER_STUB_IMAGES= DOCKER_STUB_BUILD_FAIL=1 run --yes --force
+assert_eq "a failed re-creation: the old container runs again, exit 1" "$(steps "$N1")| $(state_of "$N1") $rc" "stop start | running 1"
+assert_contains "said" "$out" "$N1: update FAILED (exit 1); it stays outdated."
+assert_contains "with where its tokens come from" "$out" "$N1: its old container runs again; it gets its git tokens at the next 'ai-sandbox' in $work/$P1."
+running; DOCKER_STUB_IMAGES= DOCKER_STUB_BUILD_FAIL=1 DOCKER_STUB_FAIL=start run --yes --force
+assert_contains "and it cannot be started again" "$out" \
+    "$N1: its old container could not be started again; run 'ai-sandbox' in $work/$P1."
+assert_contains "listed at the end" "$out" "Stopped by this run and not running now:
+  $N1: run 'ai-sandbox' in $work/$P1"
+running; ai_sandbox_env_set "$D1" SANDBOX_KNOWLEDGE 1
+DOCKER_STUB_ON_STOP=": > '$AI_SANDBOX_ROOT/config'" DOCKER_STUB_FAIL=start run --yes --force   # create dies early
+assert_contains "a stale one cannot be started by 'ai-sandbox': create is named" "$out" \
+    "$N1: its old container could not be started again; run 'create-ai-sandbox.sh $work/$P1'."
+running; DOCKER_STUB_ON_BUILD=": > '$DOCKER_STUB_STATE/containers'" DOCKER_STUB_IMAGES= DOCKER_STUB_BUILD_FAIL=1 run --yes --force
+assert_contains "create had removed it" "$out" "$N1: it has no container now; run 'ai-sandbox' in $work/$P1."
+for how in DOCKER_STUB_FAIL=stop DOCKER_STUB_STOP_KEEPS=1; do
+    running; export "${how?}"; run --yes --force; unset "${how%%=*}"
+    assert_eq "$how: nothing re-created, still running, exit 1" \
+        "$(steps "$N1" | grep -c down) $(gen "$D1")|$(state_of "$N1") $rc" "0 |running 1"
+    assert_contains "$how: said" "$out" "$N1: update FAILED: it could not be stopped; it is still running and unchanged."
+done
+running; DOCKER_STUB_FAIL=up run --yes --force
+assert_eq "a failed restart: updated, not running, exit 1" "$(gen "$D1") $(state_of "$N1") $rc" "$want  1"
+assert_contains "said" "$out" "$N1: updated, not started: run 'ai-sandbox' in $work/$P1."
+assert_contains "and listed at the end" "$out" "Stopped by this run and not running now:"
+
+# --- the refusals of a running sandbox: no stop reaches it and it is named
+kept_running() {   # <label> <text>
+    assert_eq "$1: no stop, it runs on, exit 1" "$(stops) $(state_of "$N1") $(gen "$D1") $rc" "0 running  1"
+    assert_contains "$1: named with the reason" "$out" "$2"
+}
+running
+tools="$AI_SANDBOX_ROOT/installed/rev/test/tools"; chmod u+w "$tools"; mv "$tools" "$tmp/tools.kept"; run --yes --force
+mv "$tmp/tools.kept" "$tools"; chmod u-w "$tools"
+kept_running "no installed revision" "$N1: not updated: it keeps running."
+running; DOCKER_STUB_NO_BUILDX=1 run --yes --force
+kept_running "a missing prerequisite" "$N1: not updated: it keeps running."
+running; rm -f "${AI_SANDBOX_ROOT:?}/config"; run --yes --force
+kept_running "no memory budget" "$N1: not updated: it keeps running."
+assert_contains "no memory budget: why" "$out" "No sandbox can be updated: No memory budget"
+running; ai_sandbox_env_set "$D1" SANDBOX_DISPLAY_MODE wayland
+rc=0; out=$(env -u WAYLAND_DISPLAY bash "$DOCTOR" --yes --force </dev/null 2>&1) || rc=$?
+kept_running "display" "$N1: not updated: --display=wayland but WAYLAND_DISPLAY is not set."
+running; mkdir -p "$AI_SANDBOX_ROOT/other-agent"; budget=$(sed -n 's/^AI_SANDBOX_MEMORY_BUDGET_GB=//p' "$AI_SANDBOX_ROOT/config")
+DOCKER_STUB_PS=other-agent DOCKER_STUB_MEMORY="other-agent=$((budget * 1073741824))" run --yes --force
+kept_running "the memory limit of the running" "$N1: not updated: Cannot start $N1"
+rmdir "$AI_SANDBOX_ROOT/other-agent"
+# a repository list that needs a token, and a keyring that gives none
+printf 'GITHUB_APP_CLIENT_ID=Iv1.stubclient\nGITHUB_APP_SLUG=stub\n' > "$AI_SANDBOX_ROOT/git-hosting"
+mkdir -p "$tmp/nokey"; printf '#!/bin/sh\nexit 1\n' > "$tmp/nokey/secret-tool"; chmod +x "$tmp/nokey/secret-tool"
+list_line='project|github|acme/app|.|prefix=agent/,default=merge,pipelines=issues:2026-01-01'
+running; printf '%s\n' "$list_line" > "$D1/repos"; PATH="$tmp/nokey:$PATH" run --yes --force
+kept_running "the keyring" "$N1: not updated: ai-sandbox: the keyring gives no key"
+running exited; PATH="$tmp/nokey:$PATH" DOCKER_STUB_ON_DOWN="printf '%s\n' '$list_line' > '$D1/repos'" run --yes --force
+assert_eq "setup: the stopped one went first" "$(order_of)" "$N2 "
+kept_running "the keyring locked after the question" "$N1: not updated: ai-sandbox: the keyring gives no key"
+rm -f "${AI_SANDBOX_ROOT:?}/git-hosting"
+running exited; DOCKER_STUB_ON_DOWN=": > '$AI_SANDBOX_ROOT/config'" run --yes --force
+kept_running "the budget gone after the question" "$N1: not updated: No memory budget"
+# ai-sandbox-restart takes the nearest stamped directory: with a repository of its own and no stamp, another
+running; mkdir -p "$work/$P1/.git"; printf '%s\n' elsewhere > "$D1/project-path"
+up_dir=$(ai_sandbox_dir_for "$work"); mkdir -p "$up_dir"; printf '%s\n' "$work" > "$up_dir/project-path"
+run --yes --force
+kept_running "a restart that would act on another sandbox" "$N1: not updated: ai-sandbox-restart in $work/$P1 would act on $(basename "$up_dir")."
+rm -rf "${work:?}/$P1/.git" "${up_dir:?}"
+running; DOCKER_STUB_FAIL=ps run --yes --force
+assert_eq "docker cannot list the containers: no stop" "$(stops) $rc" "0 1"
+mkdir -p "$tmp/running-fails"
+printf '#!/bin/sh\n[ "$1" = ps ] && [ "$2" != -a ] && exit 1\nexec "%s" "$@"\n' "$(command -v docker)" > "$tmp/running-fails/docker"
+chmod +x "$tmp/running-fails/docker"
+running; PATH="$tmp/running-fails:$PATH" run --yes --force
+kept_running "the running ones cannot be listed" "$N1: not updated: docker could not list the running containers."
+running; DOCKER_STUB_ON_STOP=$at_point ctrl_c --yes --force
+assert_eq "Ctrl-C before the stop took effect: no empty list" \
+    "$(state_of "$N1") $(grep -c 'not running now' <<<"$out") $rc" "running 0 1"
+
+# --- what changed after the question
+start_n2="awk -F'\t' -v OFS='\t' '\$3 == \"$N2\" { \$4 = \"running\"; \$6 = \"later\" } 1' '$DOCKER_STUB_STATE/containers' > '$tmp/c'; cp '$tmp/c' '$DOCKER_STUB_STATE/containers'"
+reset; DOCKER_STUB_ON_DOWN=$start_n2 run --yes --force
+assert_eq "--yes --force takes one started since as running" "$(steps "$N2")| $(state_of "$N2") $rc" "stop down up -d | running 0"
+reset; DOCKER_STUB_ON_DOWN=$start_n2 tty $'y\ny' --force
+assert_eq "--force alone leaves it: its question was of a stopped one" "$(stops) $(state_of "$N2") $rc" "0 running 1"
+assert_contains "and says so" "$out" "$N2: not updated: it was started after the question."
+running running; DOCKER_STUB_ON_UP=$start_n2 tty $'y\ny' --force
+assert_eq "one restarted since its question is not stopped" "$(steps "$N2")| $rc" "| 1"
+assert_contains "named" "$out" "$N2: not updated: it was started, or got a new container, after the question."
+running running; DOCKER_STUB_ON_UP="awk -F'\t' -v OFS='\t' '\$3 == \"$N2\" { \$4 = \"exited\" } 1' '$DOCKER_STUB_STATE/containers' > '$tmp/c'; cp '$tmp/c' '$DOCKER_STUB_STATE/containers'" tty $'y\ny' --force
+assert_eq "one the user stopped since is updated and not started" "$(steps "$N2")| $(updated "$D2") $rc" "down | current no 0"
+
+# --- Ctrl-C on a running one
+running; DOCKER_STUB_IMAGES= DOCKER_STUB_ON_BUILD=$at_point ctrl_c --yes --force
+assert_eq "Ctrl-C after the stop: nothing is started, exit 1" "$(grep -c "^compose .*$N1.* up\|^start " "$DOCKER_STUB_LOG") $(state_of "$N1") $rc" "0 exited 1"
+assert_contains "listed with the way back" "$out" "Stopped by this run and not running now:
+  $N1: run 'ai-sandbox' in $work/$P1"
+running; DOCKER_STUB_ON_UP=$at_point ctrl_c --yes --force
+assert_contains "Ctrl-C between the removal and the start: it reads current" "$out" "$N1: it is updated; 'ai-sandbox' in $work/$P1 uses it."
+assert_contains "and is still listed as not running" "$out" "  $N1: run 'ai-sandbox' in $work/$P1"
+
+# --- the dry run
+running; before=$(snapshot); run --dry-run --yes --force
+assert_eq "dry run --force: nothing changed" "$(changes) $rc $([ "$(snapshot)" = "$before" ] && echo same)" "0 0 same"
+assert_contains "the running one is previewed" "$out" "$N1: would be updated (outdated"
+assert_contains "with the interruption" "$out" "the work of the agents in it is interrupted"
+running; rc=0; ai_sandbox_env_set "$D1" SANDBOX_DISPLAY_MODE wayland
+out=$(env -u WAYLAND_DISPLAY bash "$DOCTOR" --dry-run --force </dev/null 2>&1) || rc=$?
+assert_contains "its refusals are previewed" "$out" "$N1: not updated: --display=wayland"
+
 chmod -R u+w "${tmp:?}" 2>/dev/null; rm -rf "${tmp:?}"
 finish
