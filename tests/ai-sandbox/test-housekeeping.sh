@@ -103,6 +103,25 @@ assert_eq "rmi fails: exit 1" "$rc" 1
 assert_contains "rmi fails: named" "$(out)" "aaaa00000000: could not be removed"
 assert_eq "rmi fails: the image is still there" "$(has_image "$MINE")" 1
 
+# a build in another terminal can give a listed image a tag again before the rmi: it stays
+reset_state; rc=$(DOCKER_STUB_TAG_LATE="$MINE" sweep remove)
+assert_eq "tagged since the listing: not removed" "$(removed)" ""
+assert_eq "tagged since the listing: exit 0" "$rc" 0
+assert_contains "tagged since the listing: said" "$(out)" "aaaa00000000  3.1GB  has a tag now; kept"
+reset_state; rc=$(DOCKER_STUB_FAIL=imageinspect sweep remove)
+assert_eq "tags unreadable: not removed" "$(removed)" ""
+assert_eq "tags unreadable: exit 1" "$rc" 1
+assert_contains "tags unreadable: said" "$(out)" "aaaa00000000: its tags could not be read; not removed"
+reset_state; rc=$(DOCKER_STUB_FAIL=inspect-empty sweep remove)
+assert_eq "an empty inspect answer: exit 1" "$rc" 1
+assert_contains "an empty inspect answer: a message" "$(out)" "could not inspect a container; nothing is removed"
+assert_eq "an empty inspect answer: no bash error" "$(grep -c 'bad array subscript' "$T/out")" 0
+# the stub refuses what the real client refuses, or a test of a wrong rmi would pass
+reset_state
+assert_eq "stub: rmi of an image a container uses fails" "$(docker rmi "$HELD" >/dev/null 2>&1; echo $?) $(has_image "$HELD")" "1 1"
+assert_eq "stub: rmi of an unknown id fails" "$(docker rmi sha256:beef >/dev/null 2>&1; echo $?)" 1
+assert_eq "stub: rmi by tag of an unused image works" "$(docker rmi "$FOREIGN" >/dev/null 2>&1; echo $?) $(has_image "$FOREIGN")" "0 0"
+
 reset_state; : > "$DOCKER_STUB_STATE/images"
 rc=$(sweep remove)
 assert_contains "no untagged image: says so" "$(out)" "No unused untagged ai-sandbox image"

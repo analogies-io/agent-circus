@@ -98,7 +98,7 @@ ai_sandbox_images_sweep() {   # <list|remove> [<container name>...]
         return 1
     fi
     for cid in $cids; do
-        if ! line=$(docker inspect -f '{{.Image}} {{.Name}}' "$cid" 2>/dev/null); then
+        if ! line=$(docker inspect -f '{{.Image}} {{.Name}}' "$cid" 2>/dev/null) || [ -z "${line%% *}" ]; then
             echo "Images: docker could not inspect a container; nothing is removed."
             return 1
         fi
@@ -141,6 +141,11 @@ ai_sandbox_images_sweep() {   # <list|remove> [<container name>...]
         for id in "${now[@]}"; do
             short=${id#sha256:}; short=${short:0:12}
             if [ "$mode" = list ]; then echo "  $short  ${size[$id]}"
+            # The listing can be old by now ('system df' runs in between), and 'rmi <id>' of an image that
+            # has gained a tag takes the tag with it: ask again. A container made meanwhile makes rmi refuse.
+            elif ! out=$(docker image inspect -f '{{len .RepoTags}}' "$id" 2>/dev/null); then
+                echo "  $short: its tags could not be read; not removed"; rc=1
+            elif [ "$out" != 0 ]; then echo "  $short  ${size[$id]}  has a tag now; kept"
             elif out=$(docker rmi "$id" 2>&1); then echo "  $short  ${size[$id]}  removed"
             else echo "  $short: could not be removed: ${out%%$'\n'*}"; rc=1; fi
         done

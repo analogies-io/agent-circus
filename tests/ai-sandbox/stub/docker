@@ -16,7 +16,9 @@ fi
 # DOCKER_STUB_STATE=<dir>: the images and containers of the housekeeping queries. Files, tab separated:
 #   images      <id> <size> <unique size> <marker yes|no> <tag, or - for untagged>
 #   containers  <container id> <image id> <name> <state: running|exited|...>
-# DOCKER_STUB_FAIL=<words>: queries that fail: imagels ps inspect history df, and rmi:<id>.
+# DOCKER_STUB_FAIL=<words>: queries that fail: imagels imageinspect ps inspect history df, and rmi:<id>;
+# inspect-empty answers a container's 'inspect' with nothing. DOCKER_STUB_TAG_LATE=<id>: the image has a tag
+# when asked for its tags, though the listing showed none. 'rmi' refuses an image in use and an unknown one.
 # DOCKER_STUB_DF_SLEEP=<s>, DOCKER_STUB_DF_RAW=<text>: a slow and an unreadable 'system df -v'.
 # Flags the caller depends on are honoured (--filter dangling=true, --no-trunc, ps -a).
 if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
@@ -31,6 +33,17 @@ if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
                 printf '%s\t%s\n' "$(cut_id "$id")" "$size"
             done < "$DOCKER_STUB_STATE/images"
             exit 0 ;;
+        "image inspect")
+            case $args in
+                *RepoTags*)
+                    failing imageinspect
+                    while IFS=$'\t' read -r id _ _ _ tag; do
+                        [ "$id" = "${!#}" ] || continue
+                        if [ "$tag" = - ] && [ "${DOCKER_STUB_TAG_LATE:-}" != "$id" ]; then echo 0; else echo 1; fi
+                        exit 0
+                    done < "$DOCKER_STUB_STATE/images"
+                    echo "stub: no such image" >&2; exit 1 ;;
+            esac ;;
         "history "*)
             failing history
             while IFS=$'\t' read -r id _ _ marker _; do
@@ -51,6 +64,7 @@ if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
             exit 0 ;;
         "inspect -f")
             failing inspect
+            case " ${DOCKER_STUB_FAIL:-} " in *" inspect-empty "*) exit 0 ;; esac
             while IFS=$'\t' read -r cid image name _; do
                 [ "$cid" = "${!#}" ] || continue
                 printf '%s /%s\n' "$image" "$name"; exit 0
@@ -72,6 +86,10 @@ if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
             exit 0 ;;
         "rmi "*)
             failing "rmi:${!#}"
+            awk -F'\t' -v i="${!#}" '$1 == i || $5 == i { f = 1 } END { exit !f }' "$DOCKER_STUB_STATE/images" \
+                || { echo "stub: no such image" >&2; exit 1; }
+            ! awk -F'\t' -v i="${!#}" '$2 == i { f = 1 } END { exit !f }' "$DOCKER_STUB_STATE/containers" \
+                || { echo "stub: conflict: image is being used by a container" >&2; exit 1; }
             grep -v "^${!#}"$'\t' "$DOCKER_STUB_STATE/images" > "$DOCKER_STUB_STATE/images.new" || true
             mv "$DOCKER_STUB_STATE/images.new" "$DOCKER_STUB_STATE/images"
             exit 0 ;;
