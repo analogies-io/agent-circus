@@ -13,8 +13,9 @@ for c in git ssh; do
     printf '#!/bin/sh\nprintf "%s %%s\\n" "$*" >> "$NET_LOG"\nexec %s "$@"\n' "$c" "$(command -v $c)" > "$T/wrap/$c"; chmod +x "$T/wrap/$c"
 done
 
+HOMES=()      # removed at the end: their read-only tools/ would resist a plain 'rm -rf' of TMPDIR
 healthy() {   # a HOME that passes every check
-    fake_home >/dev/null; . "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"   # its paths follow AI_SANDBOX_ROOT
+    fake_home >/dev/null; HOMES+=("$FAKE_HOME_DIR"); . "$REPO_ROOT/bin/ai/ai-sandbox-lib.sh"   # its paths follow AI_SANDBOX_ROOT
     export PATH="$T/wrap:$AI_SANDBOX_ROOT/bin:$PATH"
     touch "$HOME/.bashrc"; ai_sandbox_write_bashrc_block "$HOME/.bashrc"
     ai_sandbox_write_claude_settings "$HOME/.claude/settings.json" >/dev/null
@@ -285,5 +286,5 @@ assert_contains "no budget" "$(cat "$T/out")" "memory budget is not set"
 assert_contains "no sandbox" "$(cat "$T/out")" "no sandbox yet"
 assert_eq "still one line per check" "$(grep -c -E '^[0-9]\. ' "$T/out")" 6
 
-chmod -R u+w "${T:?}" 2>/dev/null; rm -rf "${T:?}"
+chmod -R u+w "${T:?}" "${HOMES[@]}" 2>/dev/null; rm -rf "${T:?}" "${HOMES[@]}"
 finish
