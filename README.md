@@ -171,16 +171,49 @@ tokens for every listed repository of that owner until you also `remove` it.
 
 ## Check and repair
 
-`ai-sandbox-doctor` checks the host and changes nothing: 1 the install and your `~/.bashrc` block, 2 the
-prerequisites (`git`, `rsync`, `python3`, Docker with `compose` and `buildx`; `secret-tool`, `openssl` and
-`curl` where git hosting is used), 3 the memory budget, 4 the Claude
-Code settings entries, 5 the shared knowledge, 6 your sandboxes (current, stale, outdated, orphaned). Each
-finding names the command that fixes it; most are `ai-sandbox-install`, which writes the missing entries again
-and asks for a missing budget. The doctor exits 1 when there is a finding; `ai-sandbox-install` ends with checks
-1 to 5 and exits 4 when it could not repair one. An outdated sandbox (made by another revision's create than the
-installed one) is no finding: it starts and works. `create-ai-sandbox.sh --outdated` re-creates every stopped
-stale or outdated sandbox with its options remembered and leaves it stopped; a running one is named, stop it and
-run it again. With a shared knowledge repository it asks for your ssh passphrase at most once.
+`ai-sandbox-doctor` checks the host: 1 the install and your `~/.bashrc` block, 2 the prerequisites (`git`,
+`rsync`, `python3`, Docker with `compose` and `buildx`; `secret-tool`, `openssl` and `curl` where git hosting is
+used), 3 the memory budget, 4 the Claude Code settings entries, 5 the shared knowledge, 6 your sandboxes, one line
+each: running or stopped, configuration (current, outdated, stale, orphaned, ...), image, memory, what is switched
+on, container size, last start. Each finding names the command that fixes it; most are `ai-sandbox-install`, which
+writes the missing entries again and asks for a missing budget. `ai-sandbox-install` ends with checks 1 to 5 and
+exits 4 when it could not repair one. An outdated sandbox (made by another revision's create than the installed
+one) is no finding: it starts and works.
+
+With no terminal and no `--yes` the doctor only reports. Otherwise it then asks, one sandbox at a time and
+before changing any, whether to update each stopped one that is stale, outdated or on an older image (`--yes`
+answers yes). An update needs the network, and it **removes the container: packages and files saved only in it
+are lost**; the next `ai-sandbox` creates the new one. Last, unused untagged `ai-sandbox` images are removed
+without a question. The exit status is 1 when something is still to fix, an update failed or one was refused.
+`create-ai-sandbox.sh --outdated` still re-creates all stopped stale or outdated sandboxes at once; it does
+not take one whose image alone is older.
+
+Running sandboxes are only named. `ai-sandbox-doctor --force` (`-f`) updates them too:
+
+- it **interrupts the agents working in them**, and a sandbox is down for its whole update, an image build
+  included; then it is started again, and you open your sessions again;
+- what can be told beforehand to refuse the update or the start is checked before the stop. After a failure it
+  cannot foresee, such as a failed image build, it starts the old container again where it can, or says how;
+- Ctrl-C ends the run and lists what it stopped and did not start, with the command for each (during a stop it
+  first waits up to 20 s);
+- a closed terminal or a lost ssh connection says nothing and leaves that sandbox stopped, and no later run
+  starts it: run it where the terminal survives (`tmux`, `screen`), or run `ai-sandbox` in the project.
+
+## Reclaiming space
+
+`ai-sandbox-gc` lists old duplicates, stores, revisions and images and removes them on one yes (`--yes`
+answers it). Then, at a terminal, for each stopped sandbox whose project directory is gone (deleted or moved), it asks:
+keep it, remove the container, or remove the container and the data. Removing the data deletes its logins,
+conversations, gcloud credentials and caches for good; a non-empty knowledge clone is moved to
+`~/.ai-sandbox/orphaned-knowledge/` instead (do not run git in it on the host). A project whose parent
+directory is missing or empty (a disk not mounted) is only listed, and so is a running sandbox. A project
+directory that itself disappears when its drive is unplugged can look deleted.
+
+`--container-only` or `--container-and-data` answer for every such sandbox and ask nothing; the first list is
+then removed only with `--yes`, which by itself never answers for a sandbox. Unused untagged `ai-sandbox`
+images go last, without a question, at a terminal or with one of those parameters.
+
+Both commands take `--dry-run`: it shows what the same command would do, asks nothing and changes nothing.
 
 ## Delegation to agy and codex
 

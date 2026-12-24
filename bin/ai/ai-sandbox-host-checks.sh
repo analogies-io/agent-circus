@@ -1,9 +1,11 @@
-# Host-only checks of the host's own state (C-DOCTOR), sourced by ai-sandbox-doctor and, from T07,
-# by the install's finish. Outside the MANIFEST kind 'generation' on purpose: nothing here is read by
+# Host-only checks of the host's own state (C-DOCTOR), sourced by ai-sandbox-doctor and by the install's
+# finish (ai-sandbox-finish.sh). Outside the MANIFEST kind 'generation' on purpose: nothing here is read by
 # create, so editing it marks no sandbox outdated (a test hashes the tree with this file changed).
 # Needs ai-sandbox-lib.sh sourced first. Changes nothing, makes no network call, asks docker only
-# 'info', 'ps' (also with -a and -s), 'inspect -f', 'image inspect' and the client-side 'compose version' /
-# 'buildx version'.
+# 'info', 'ps -a' (also with -s), 'inspect -f', 'image inspect' and the client-side 'compose version' /
+# 'buildx version'. The sandbox check prints one line per sandbox: running or stopped, configuration (current,
+# outdated, stale, unstamped, or its project gone or unavailable), image (current, older, no container), memory,
+# what is switched on, container size, last start; "unknown" where docker or the directory cannot say.
 #
 # The table: one row per check, "<number>|<name>|<function>|<what triggers it>". A check function
 # prints one line per result, tab separated: "finding<TAB><what><TAB><the one command that fixes it>",

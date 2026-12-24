@@ -146,6 +146,7 @@ ai_sandbox_images_range() {   # <image id>...
 }
 
 # "<name>\t<size>" per container, the size as 'docker ps -s' prints it: "<own layers> (virtual <all>)".
+# reads-outside: that text; ai_sandbox_containers_freed reads its first word.
 ai_sandbox_container_sizes() { docker ps -a -s --format '{{.Names}}'$'\t''{{.Size}}' 2>/dev/null; }
 
 # One line for the space the removed containers' own layers take. An argument is the size of one container

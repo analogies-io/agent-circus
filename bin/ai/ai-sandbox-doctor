@@ -6,7 +6,9 @@
 # First the report: one line per check, in order (install, prerequisites, memory budget, host files, shared
 # knowledge, sandboxes), each finding with the one command that fixes it, then one verdict line. The report
 # reads only: no network call, read-only docker questions. The checks are the table in
-# ai-sandbox-host-checks.sh, the same one the install's finish runs. With no terminal and no --yes that is all.
+# ai-sandbox-host-checks.sh, the same one the install's finish runs; the sandbox check has one line per sandbox
+# (running or stopped, configuration, image, memory, what is switched on, container size, last start).
+# With no terminal and no --yes that is all.
 #
 # At a terminal, or with --yes: each stopped sandbox that is stale or outdated, or whose container runs an
 # older image, is offered for an update, one question each (--yes answers them), all before the first change.
@@ -20,6 +22,10 @@
 #              the stop. With --yes also one started after the question. Stopped sandboxes go first, then
 #              running ones, the knowledge integrator's last.
 #   --dry-run  shows what this command would do; asks nothing and changes nothing
+#
+# A failed update leaves the sandbox outdated; a running one is started again on its old container where it
+# can be. Ctrl-C ends the run, lists what it stopped and did not start, and starts nothing (during a stop it
+# first waits up to 20 s). A closed terminal ends the run without that list.
 #
 # Exit: 0 nothing needs fixing, 1 something does (after updates: a finding is left, an update failed or one
 # was refused), 2 usage, 3 the refusal to run from a tree a sandbox can write.
@@ -50,7 +56,8 @@ at_tty=no
 # Text read from a sandbox's directory (names, paths, reasons) reaches the terminal only through this.
 say() { printf '%s\n' "$1" | ai_sandbox_display_clean; }
 
-# Why create could not re-create anything on this host; nothing when it could. create's own checks.
+# Why create could not re-create anything on this host; nothing when it could. create's own checks, asked
+# here by name: a refusal added to create is not seen until it is added here (PROJECT_MAP.md, coupling register).
 common_refusal() {
     local out
     out=$(die() { printf '%s\n' "$*"; exit 1; }; install_require_revision) || { printf '%s\n' "$out"; return 0; }
@@ -87,7 +94,7 @@ question_outdated() {
 }
 
 # <sandbox dir> -> why create cannot be run for it: nothing when it can. Its project, then what create would
-# refuse in this shell; checked before the question and again under the lock.
+# refuse in this shell; checked before the question and again under the lock. A new refusal of create belongs here.
 sandbox_refusal() {
     local project root there
     project=$(ai_sandbox_project_dir "$1")
@@ -109,7 +116,8 @@ project_skip() {
 }
 
 # <sandbox dir> -> why a running sandbox must not be stopped: what ai-sandbox-restart would refuse after
-# the re-creation and can be told before it. Nothing when it can be started again.
+# the re-creation and can be told before it. Nothing when it can be started again. A new refusal of
+# ai-sandbox-restart belongs here.
 restart_refusal() {
     local name project root there out
     name=$(basename "$1"); project=$(ai_sandbox_project_dir "$1")
@@ -145,7 +153,7 @@ declare -A down=()   # name -> directory: stopped by this run and not known to r
 # A sandbox being stopped or started, its state not looked at since. When the program that asks is interrupted,
 # docker finishes a stop it was sent; a start it finishes or gives up, by how far it got; or neither was sent
 # yet. So what docker says of the container just then can still change.
-stopping=""; starting=""
+stopping=""; starting=""   # reads-outside: what docker does with a stop or start whose client is gone
 declare -A start_failed=()   # name -> "start-failed": 'docker start' did not bring it back, so it is not advised
 
 # <sandbox dir> [start-failed] -> what brings it back. 'ai-sandbox' refuses to start a stale one, and one

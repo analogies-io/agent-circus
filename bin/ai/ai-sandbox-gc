@@ -6,14 +6,17 @@
 # longer current, with the partial exports an interrupted install left behind and the damaged ones it set aside.
 #
 # Migration never deletes. This does -- so it lists everything first and removes
-# nothing of the above without confirmation or --yes.
+# nothing of the above without confirmation or --yes. A piped answer confirms this list only.
 #
 # Then the sandboxes whose project is gone, one question each at a terminal (no / the container / the
-# container and the data), or all of them as --container-only or --container-and-data says; --yes does
-# not answer for them. A non-empty knowledge clone is moved to orphaned-knowledge/, never deleted.
+# container and the data), or all of them as --container-only or --container-and-data says, which asks
+# nothing and only lists what is above unless --yes is given too; --yes does not answer for them. A non-empty
+# knowledge clone is moved to orphaned-knowledge/, never deleted. A running one, one whose project is only
+# unavailable and one with no recorded project are only listed.
 #
-# Last it sweeps the unused untagged ai-sandbox images (ai-sandbox-housekeeping.sh), which it removes
-# without a question.
+# Last it sweeps the unused untagged ai-sandbox images (ai-sandbox-housekeeping.sh): without a question at a
+# terminal, with --yes or with a container parameter, else it only lists them.
+# --dry-run shows what the same command would do, with the space it frees; asks nothing and changes nothing.
 # Exit: 0; 1 when docker does not answer, the image sweep failed, a duplicate or stale store could not be
 # deleted or a sandbox could not be removed, also after other things were removed; 2 usage; 3 run from
 # a tree a sandbox can write.
