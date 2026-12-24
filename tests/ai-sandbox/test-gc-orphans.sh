@@ -168,6 +168,7 @@ assert_contains "disagree, both gone: the question's listing names both" "$out" 
 reset; mk "$work/disk/p" exited; mkdir "$work/disk"; run
 assert_contains "empty parent: said" "$out" "the directory above it is empty"
 
+# --- checked again just before the removal
 for how in c d; do
     orphan; export DOCKER_STUB_ON_SIZES="mkdir -p '$work/gone'"; tty $how; unset DOCKER_STUB_ON_SIZES
     assert_eq "$how: the project came back after the listing: nothing removed" "$(state) downs=$(downs)" "dir=kept ctr=kept downs=0"
@@ -268,6 +269,7 @@ for kept in revisions stores; do
     rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/old" "${AI_SANDBOX_ROOT:?}/shared/cache"
 done
 
+# --- the dry run with every parameter
 for opts in "" "--yes" "--container-only" "--container-and-data" "--yes --container-and-data"; do
     for how in tty pipe; do
         orphan; clone; before=$(snap "$HOME")
