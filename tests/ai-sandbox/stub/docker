@@ -20,7 +20,7 @@ fi
 # 'image inspect -f {{.Id}} <tag>' answers from the images file.
 # 'compose down' takes its container out of the file (DOCKER_STUB_DOWN_KEEPS=1: succeeds and leaves it).
 # DOCKER_STUB_ON_SIZES / DOCKER_STUB_ON_DOWN=<shell command>: run when 'ps -a -s' is asked / on 'compose
-# down', so a test can change the world between a listing, a removal and what follows. DOCKER_STUB_LEGACY="<repo:tag>\t<size>" lines: what 'images' lists.
+# down' (DOCKER_STUB_ON_BUILD on 'build'), so a test can change the world between a listing, a removal and what follows. DOCKER_STUB_LEGACY="<repo:tag>\t<size>" lines: what 'images' lists.
 # DOCKER_STUB_FAIL=<words>: queries that fail: imagels imageinspect ps inspect history df, and rmi:<id>;
 # inspect-empty answers a container's 'inspect' with nothing; 'down' fails 'compose down' (also without STATE). DOCKER_STUB_TAG_LATE=<id>: the image has a tag
 # when asked for its tags, though the listing showed none. 'rmi' refuses an image in use and an unknown one.
@@ -367,6 +367,7 @@ JSON
                     "$(ls -l /proc/self/fd 2>/dev/null | grep -c '\.lock$')" >> "${DOCKER_STUB_LOG:-/dev/null}.lockprobe"
             done
         fi
+        [ -z "${DOCKER_STUB_ON_BUILD:-}" ] || eval "$DOCKER_STUB_ON_BUILD"
         [ -z "${DOCKER_STUB_BUILD_FAIL:-}" ] || { echo "stub: the build fails" >&2; exit 1; }; exit 0 ;;
     images) [ -z "${DOCKER_STUB_LEGACY:-}" ] || printf '%s\n' "$DOCKER_STUB_LEGACY"; exit 0 ;;
     rename|rm|rmi|inspect) exit 0 ;;

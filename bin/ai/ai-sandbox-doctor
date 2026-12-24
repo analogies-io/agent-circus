@@ -1,34 +1,237 @@
 #!/usr/bin/env bash
-# ai-sandbox-doctor -- check this host (sandbox-doctor checks a sandbox from inside).
+# ai-sandbox-doctor -- check this host and update its sandboxes (sandbox-doctor checks a sandbox from inside).
 #
-#   ai-sandbox-doctor
+#   ai-sandbox-doctor [--yes] [--force|-f] [--dry-run]
 #
-# One line per check, in order (install, prerequisites, memory budget, host files, shared knowledge,
-# sandboxes), each finding with the one command that fixes it, then one verdict line. Changes nothing
-# and makes no network call; asks docker only read-only questions. The checks are the table in
-# ai-sandbox-host-checks.sh, the same one the install's finish runs.
+# First the report: one line per check, in order (install, prerequisites, memory budget, host files, shared
+# knowledge, sandboxes), each finding with the one command that fixes it, then one verdict line. The report
+# reads only: no network call, read-only docker questions. The checks are the table in
+# ai-sandbox-host-checks.sh, the same one the install's finish runs. With no terminal and no --yes that is all.
 #
-# Exit: 0 nothing needs fixing, 1 something does, 2 usage, 3 the refusal to run from a tree a
-# sandbox can write.
+# At a terminal, or with --yes: each stopped sandbox that is stale or outdated, or whose container runs an
+# older image, is offered for an update, one question each (--yes answers them), all before the first change.
+# An update re-creates the sandbox as 'create-ai-sandbox.sh --outdated' does (it uses the network: image
+# build, knowledge sync) and removes the old container, with the packages and files saved only in it; the
+# next 'ai-sandbox' creates the new one. A running sandbox is named and left alone. Last, unused untagged
+# ai-sandbox images are removed without a question.
+#   --dry-run  shows what this command would do; asks nothing and changes nothing
+#
+# Exit: 0 nothing needs fixing, 1 something does (after updates: a finding is left, an update failed or one
+# was refused), 2 usage, 3 the refusal to run from a tree a sandbox can write.
 set -uo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-lib.sh"
 ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-host-checks.sh"
+# The refusals and the order of an update are create's own functions; these files hold definitions only.
+CREATE_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+. "$CREATE_DIR/create.d/install.sh"    # install_require_revision
+. "$CREATE_DIR/create.d/display.sh"    # display_unmet
+. "$CREATE_DIR/create.d/outdated.sh"   # outdated_order, outdated_agent
 
 usage() { sed -n '2,/^set -/{/^set -/d;s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; }
-case ${1-} in
-    '') ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "ai-sandbox-doctor: takes no argument: $1" >&2; usage >&2; exit 2 ;;
-esac
-[ $# -le 1 ] || { usage >&2; exit 2; }
+assume_yes=no; dry_run=no
+for arg in "$@"; do
+    case $arg in
+        --yes) assume_yes=yes ;;
+        --force|-f) ;;
+        --dry-run) dry_run=yes ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "ai-sandbox-doctor: unknown argument: $arg" >&2; usage >&2; exit 2 ;;
+    esac
+done
+at_tty=no
+{ [ -t 0 ] && [ -t 1 ]; } && at_tty=yes
+
+# Text read from a sandbox's directory (names, paths, reasons) reaches the terminal only through this.
+say() { printf '%s\n' "$1" | ai_sandbox_display_clean; }
+
+# Why create could not re-create anything on this host; nothing when it could. create's own checks.
+common_refusal() {
+    local out
+    out=$(die() { printf '%s\n' "$*"; exit 1; }; install_require_revision) || { printf '%s\n' "$out"; return 0; }
+    out=$(ai_sandbox_prerequisite_findings)
+    [ -z "$out" ] || { echo "host prerequisites are missing (see the report above)."; return 0; }
+    out=$(ai_sandbox_memory_budget_gb 2>&1 >/dev/null) || printf '%s\n' "$out"
+}
+
+# <sandbox dir> -> why it wants an update; nothing when it wants none.
+update_reason() {
+    local why
+    why=$(ai_sandbox_recreate_reason "$1")
+    [ "$(ai_sandbox_image_state "$1" "$(basename "$1")")" != older ] \
+        || why="${why:+$why; }its container runs an older image"
+    printf '%s' "$why"
+}
+
+# <sandbox dir> -> why create cannot be run for it: nothing when it can. Its project, then what create would
+# refuse in this shell; checked before the question and again under the lock.
+sandbox_refusal() {
+    local project root there
+    project=$(ai_sandbox_project_dir "$1")
+    root=$(ai_sandbox_create_root "$project") || { echo "$project cannot be entered."; return 0; }
+    there=$(ai_sandbox_dir_for "$root")
+    # create resolves the sandbox from the path, not from the directory listed here
+    [ "$there" = "$1" ] || { echo "$project resolves to $(basename "$there")."; return 0; }
+    display_unmet "$(ai_sandbox_env_value "$1" SANDBOX_DISPLAY_MODE)" || true
+}
+
+# <sandbox dir> -> why it has no project create could be run for; nothing when it has one.
+project_skip() {
+    case $(ai_sandbox_project_presence "$1") in
+        gone) echo "its project is gone (ai-sandbox-gc removes the sandbox of a deleted project)" ;;
+        unavailable) echo "its project is unavailable" ;;
+        unrecorded) echo "it records no project: run create-ai-sandbox.sh <project dir>" ;;
+        *) [ -d "$(ai_sandbox_project_dir "$1")" ] || echo "its project is not where create would look for it" ;;
+    esac
+}
+
+lost_text() {   # <state> <size>: what an update takes away
+    if [ "$1" = none ]; then echo "It has no container, so nothing saved in one is lost."
+    else echo "Its container ($2) is removed: packages and files saved only in it are lost."; fi
+}
+
+updated=0; failed=0; refused=0
+
+not_updated() { say "$1: not updated: $2"; refused=$((refused + 1)); }
+
+# <sandbox dir> <size of its container>: one accepted update, under the sandbox's lock.
+update_one() {
+    local d=$1 size=$2 name project why state skip rc=0
+    name=$(basename "$d")
+    ai_sandbox_lock_sandbox "$d" nowait || { not_updated "$name" "in use by another run."; return 0; }
+    why=$(update_reason "$d")
+    state=$(ai_sandbox_container_state "$name")
+    if [ -z "$why" ]; then say "$name: nothing to update any more."
+    elif [ "$state" = running ]; then not_updated "$name" "it was started after the question."
+    elif [ "$state" = unknown ]; then not_updated "$name" "its container's state is unknown."
+    elif skip=$(project_skip "$d"); [ -n "$skip" ]; then not_updated "$name" "$skip"
+    elif skip=$(sandbox_refusal "$d"); [ -n "$skip" ]; then not_updated "$name" "$skip"
+    else
+        project=$(ai_sandbox_project_dir "$d")
+        say "$name: updating ($why)"
+        # create's child of the bulk run: it builds and writes, starts nothing, and relies on the lock held here
+        AI_SANDBOX_BULK_CHILD=1 "$CREATE_DIR/create-ai-sandbox.sh" "$project" {CACHES_LOCK_FD}>&- || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            failed=$((failed + 1))
+            if [ "$state" = none ]; then say "$name: update FAILED (exit $rc); it stays outdated."
+            elif [ "$(ai_sandbox_container_state "$name")" = none ]; then
+                say "$name: update FAILED (exit $rc); create had already removed its old container."
+            else
+                say "$name: update FAILED (exit $rc); it stays as it was, its old container is kept."
+            fi
+        elif [ "$state" = stopped ] && ! ai_sandbox_remove_container "$d" "$name"; then
+            failed=$((failed + 1))
+            # without the generation it reads as outdated, so the next run offers it again
+            ai_sandbox_env_unset "$d" "$AI_SANDBOX_GENERATION_KEY"
+            say "$name: re-created, but its old container could not be removed; the next run tries again."
+        else
+            updated=$((updated + 1))
+            [ "$state" != stopped ] || removed_sizes+=("$size")
+            say "$name: updated; 'ai-sandbox' in $project creates its new container."
+        fi
+    fi
+    ai_sandbox_unlock_sandbox
+}
+
+# Offers, then performs (or, with --dry-run, names) the updates. Fills 'leaving' for the sweep.
+updates() {
+    local d name why state skip size common="" answer i sizes="" planned=no
+    local -A csize=()
+    local -a order=() dirs=() reasons=() states=() accepted=()
+    while IFS= read -r d; do order+=("$d"); done < <(outdated_order)
+    if sizes=$(ai_sandbox_container_sizes); then
+        while IFS=$'\t' read -r name size; do
+            [ -z "$name" ] || csize[$name]=$size
+        done <<<"$sizes"
+    fi
+    for d in ${order[@]+"${order[@]}"}; do
+        name=$(basename "$d")
+        why=$(update_reason "$d")
+        [ -n "$why" ] || continue
+        skip=$(project_skip "$d")
+        [ -z "$skip" ] || { say "$name: skipped: $skip"; continue; }
+        state=$(ai_sandbox_container_state "$name")
+        case $state in
+            running) say "$name: running: not updated ($why)"; continue ;;
+            unknown) not_updated "$name" "its container's state is unknown."; continue ;;
+        esac
+        dirs+=("$d"); reasons+=("$why"); states+=("$state")
+    done
+    [ "${#dirs[@]}" -gt 0 ] || { echo "No stopped sandbox to update."; return 0; }
+    common=$(common_refusal)
+    if [ -n "$common" ]; then
+        say "No sandbox can be updated: $common"
+        refused=$((refused + ${#dirs[@]}))
+        return 0
+    fi
+    for i in "${!dirs[@]}"; do
+        d=${dirs[$i]}; name=$(basename "$d"); size=${csize[$name]:-size unknown}
+        skip=$(sandbox_refusal "$d")
+        [ -z "$skip" ] || { not_updated "$name" "$skip"; continue; }
+        why="(${reasons[$i]}). $(lost_text "${states[$i]}" "$size")"
+        if [ "$dry_run" = yes ]; then
+            if [ "$assume_yes" = yes ]; then say "$name: would be updated $why"
+            else say "$name: would ask to update $why"; fi
+            planned=yes
+            [ "${states[$i]}" = none ] || { leaving+=("$name"); removed_sizes+=("$size"); }
+            continue
+        fi
+        if [ "$assume_yes" = no ]; then
+            printf '%s [y/N] ' "Update $name $why" | ai_sandbox_display_clean
+            answer=""; read -r answer || echo
+            case $answer in y|Y|yes) ;; *) continue ;; esac
+        fi
+        accepted+=("$i")
+    done
+    if [ "$dry_run" = yes ]; then
+        [ "$planned" = no ] && return 0
+        echo "The image an update would release cannot be shown: a rebuild untags the old one only then."
+        [ "$assume_yes$at_tty" != nono ] || echo "Without a terminal or --yes this command only reports."
+        return 0
+    fi
+    [ "${#accepted[@]}" -gt 0 ] || return 0
+    outdated_agent
+    for i in "${accepted[@]}"; do
+        d=${dirs[$i]}; name=$(basename "$d")
+        update_one "$d" "${csize[$name]:-}"
+    done
+    outdated_agent_stop
+    echo "$updated updated, $failed failed, $refused refused."
+}
 
 echo "ai-sandbox-doctor: checking this host (for a sandbox from inside, run sandbox-doctor there)"
 # The report cleans its own text (ai_sandbox_display_clean) and sets the findings count in this shell.
 ai_sandbox_host_checks_report
+status=0
 if [ "$AI_SANDBOX_HOST_FINDINGS" -eq 0 ]; then
     echo "Verdict: nothing needs fixing."
-    exit 0
+else
+    echo "Verdict: $AI_SANDBOX_HOST_FINDINGS finding(s) to fix."
+    status=1
 fi
-echo "Verdict: $AI_SANDBOX_HOST_FINDINGS finding(s) to fix."
-exit 1
+[ "$dry_run$assume_yes$at_tty" != nonono ] || exit "$status"
+
+echo
+if ! ai_sandbox_docker_answers; then
+    echo "Docker does not answer: nothing is updated or removed."
+    [ "$dry_run" = no ] || echo "Dry run: nothing is changed."
+    exit 1
+fi
+leaving=(); removed_sizes=()
+updates
+if [ "$dry_run" = yes ]; then
+    [ "${#removed_sizes[@]}" -eq 0 ] || ai_sandbox_containers_freed "would free" "${removed_sizes[@]}"
+    ai_sandbox_images_sweep list ${leaving[@]+"${leaving[@]}"} || status=1
+    echo "Dry run: nothing is changed."
+    exit "$status"
+fi
+[ "${#removed_sizes[@]}" -eq 0 ] || ai_sandbox_containers_freed freed "${removed_sizes[@]}"
+if [ "$updated" -gt 0 ]; then
+    ai_sandbox_host_checks_report >/dev/null   # for the count of the findings that are left
+    status=0
+    if [ "$AI_SANDBOX_HOST_FINDINGS" -eq 0 ]; then echo "After the updates: nothing needs fixing."
+    else echo "After the updates: $AI_SANDBOX_HOST_FINDINGS finding(s) to fix."; status=1; fi
+fi
+ai_sandbox_images_sweep remove || status=1
+[ $((failed + refused)) -eq 0 ] || status=1
+exit "$status"
