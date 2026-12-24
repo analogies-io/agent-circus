@@ -11,7 +11,7 @@ case "$1 ${2:-}" in
 esac
 # DOCKER_STUB_NO_DAEMON: the daemon is unreachable, so every query of it fails as with the real client.
 if [ -n "${DOCKER_STUB_NO_DAEMON:-}" ]; then
-    case "$1" in info|image|ps|inspect|history|system|rmi) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;; esac
+    case "$1" in info|image|container|volume|ps|inspect|history|system|rmi|compose|exec|run|build|rename|rm|images) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;; esac
 fi
 # DOCKER_STUB_STATE=<dir>: the images and containers of the housekeeping queries. Files, tab separated:
 #   images      <id> <size> <unique size> <marker yes|no> <tag, or - for untagged>

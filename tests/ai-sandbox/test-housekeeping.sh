@@ -107,6 +107,12 @@ reset_state; : > "$DOCKER_STUB_STATE/images"
 rc=$(sweep remove)
 assert_contains "no untagged image: says so" "$(out)" "No unused untagged ai-sandbox image"
 
+for m in dry-run ""; do
+    reset_state; rc=$(sweep "$m")
+    assert_eq "mode '$m': exit 2" "$rc" 2
+    assert_eq "mode '$m': docker is not asked and nothing is removed" "$(grep -c . "$DOCKER_STUB_LOG")" 0
+done
+
 # gc runs under 'set -euo pipefail': the sweep still finishes its report there.
 strict() { bash -c 'set -euo pipefail; . "$1/bin/ai/ai-sandbox-lib.sh"; . "$1/bin/ai/ai-sandbox-housekeeping.sh"; shift; ai_sandbox_images_sweep "$@"' _ "$REPO_ROOT" "$@" >"$T/out" 2>&1; echo $?; }
 reset_state

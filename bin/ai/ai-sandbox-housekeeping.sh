@@ -74,6 +74,7 @@ ai_sandbox_images_range() {   # <image id>...
 # Returns 1 when docker could not say or a removal failed.
 ai_sandbox_images_sweep() {   # <list|remove> [<container name>...]
     local mode=$1 listing cids cid line image name id history short rc=0 why_no_unique="" out n
+    case $mode in list|remove) ;; *) echo "ai_sandbox_images_sweep: list or remove, not '$mode'" >&2; return 2 ;; esac
     shift
     local -A size=() unique=() holders=() leaving=()
     local -a ids=() now=() later=() kept=()
