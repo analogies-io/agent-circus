@@ -152,6 +152,36 @@ reset
 DOCKER_STUB_ON_DOWN="awk -F'\t' -v OFS='\t' -v n=$N2 '\$3 == n { \$4 = \"running\" } 1' '$DOCKER_STUB_STATE/containers' > '$tmp/c'; cp '$tmp/c' '$DOCKER_STUB_STATE/containers'" run --yes
 assert_eq "one started meanwhile is left alone, exit 1" "$(updated "$D1"), $(updated "$D2") $rc" "current no, outdated yes 1"
 assert_contains "and named" "$out" "$N2: not updated: it was started after the question"
+
+# the yes was given for the container the question spoke of; each change is made while the first sandbox updates
+edit_n2() {   # <awk statement on N2's line>: the command for a stub hook
+    printf "awk -F'\\t' -v OFS='\\t' '\$3 == \"%s\" { %s } 1' '%s' > '%s'; cp '%s' '%s'" \
+        "$N2" "$1" "$DOCKER_STUB_STATE/containers" "$tmp/c" "$tmp/c" "$DOCKER_STUB_STATE/containers"
+}
+appears="printf 'c-new\t$NEW\t$N2\texited\t1GB (virtual 4GB)\n' >> '$DOCKER_STUB_STATE/containers'"
+reset; set_ctr "$N2" "$NEW" exited; awk -F'\t' -v n="$N2" '$3 != n' "$DOCKER_STUB_STATE/containers" > "$tmp/c"
+cp "$tmp/c" "$DOCKER_STUB_STATE/containers"; DOCKER_STUB_ON_DOWN=$appears tty $'y\ny'
+assert_contains "setup: its question said there is nothing to lose" "$out" "It has no container"
+assert_eq "a container that appeared after the question is left, exit 1" \
+    "$(gen "$D2")|$(has_ctr "$N2") $(grep -c "^compose .*$N2.* down" "$DOCKER_STUB_LOG") $rc" "|yes 0 1"
+assert_contains "and named" "$out" "$N2: not updated: it got a container after the question."
+assert_contains "counted as refused" "$out" "1 updated, 0 failed, 1 refused."
+for change in '$6 = "2026-12-24T12:00:00Z"' '$1 = "c-other"'; do
+    reset; DOCKER_STUB_ON_DOWN=$(edit_n2 "$change") run --yes
+    assert_eq "started or replaced since ($change): left, exit 1" "$(updated "$D2") $rc" "outdated yes 1"
+    assert_contains "and named ($change)" "$out" \
+        "$N2: not updated: it was started, or got a new container, after the question."
+done
+reset; DOCKER_STUB_ON_DOWN="awk -F'\t' '\$3 != \"$N2\"' '$DOCKER_STUB_STATE/containers' > '$tmp/c'; cp '$tmp/c' '$DOCKER_STUB_STATE/containers'" run --yes
+assert_eq "a container removed since takes nothing more with it: updated" \
+    "$(updated "$D2") $(grep -c '^compose .* down' "$DOCKER_STUB_LOG") $rc" "current no 1 0"
+# offered only for its older image, then docker cannot say: that is no "nothing to update"
+reset old; ai_sandbox_env_set "$D2" SANDBOX_GENERATION "$want"; set_ctr "$N2" "$OLD" exited
+rm -f "${tmp:?}/no-ps"; DOCKER_STUB_ON_DOWN=": > '$tmp/no-ps'" PATH="$tmp/ps-fails:$PATH" run --yes
+assert_contains "a failed query under the lock leaves it and says so" "$out" \
+    "$N2: not updated: docker could not say whether its container runs an older image."
+assert_eq "it is not called current" "$(grep -c "$N2: nothing to update" <<<"$out") $(has_ctr "$N2")" "0 yes"
+assert_contains "and counts as refused" "$out" "1 refused."
 reset; mkdir -p "$D1/build-caches"
 exec 8>"$D1/build-caches/.lock"; flock 8
 rc=0; out=$(bash "$DOCTOR" --yes </dev/null 2>&1 8>&-) || rc=$?
@@ -164,7 +194,11 @@ reset; DOCKER_STUB_FAIL=ps run --yes
 assert_eq "docker cannot list the containers: nothing updated, exit 1" "$(changes) $rc" "0 1"
 assert_contains "the state is unknown, said per sandbox" "$out" "$N1: not updated: its container's state is unknown"
 reset; DOCKER_STUB_FAIL=inspect run --yes
-assert_eq "a failed inspect: the outdated ones are still updated" "$(updated "$D1")" "current no"
+assert_eq "a failed inspect: a container that may have been started since is left, exit 1" \
+    "$(updated "$D1"), $(updated "$D2") $(changes) $rc" "outdated yes, outdated yes 0 1"
+assert_contains "and said so" "$out" "$N1: not updated: docker could not say whether its container was started after the question."
+reset; : > "$DOCKER_STUB_STATE/containers"; DOCKER_STUB_FAIL=inspect run --yes
+assert_eq "with no container there is nothing to inspect" "$(gen "$D1")|$(gen "$D2") $rc" "$want|$want 0"
 reset; cp -a "$D2" "$AI_SANDBOX_ROOT/zz-copy-0000-agent"; ai_sandbox_env_set "$D2" SANDBOX_GENERATION "$want"
 run --yes
 assert_contains "a project that resolves to another sandbox directory is not touched" "$out" \
