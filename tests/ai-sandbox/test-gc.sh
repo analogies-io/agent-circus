@@ -218,6 +218,39 @@ reset; DOCKER_STUB_NO_DAEMON=1 run
 assert_eq "no daemon, </dev/null: nothing removed, exit 1" "$(left) rc=$rc" "files=kept rmi=0 rc=1"
 reset; DOCKER_STUB_FAIL="rmi:$IMG" run --yes
 assert_eq "a failed rmi: exit 1, the files are gone" "$rc $([ -e "$trash" ] && echo kept || echo gone)" "1 gone"
+# --- an old target that cannot be deleted, the old-scheme images' sizes ---------------------------------------
+if [ "$(id -u)" != 0 ]; then
+    reset
+    mkdir -p "$AI_SANDBOX_ROOT/shared/npm/locked" "$AI_SANDBOX_ROOT/shared/zz"
+    echo x > "$AI_SANDBOX_ROOT/shared/npm/locked/f"; echo x > "$AI_SANDBOX_ROOT/shared/zz/f"
+    chmod 000 "$AI_SANDBOX_ROOT/shared/npm/locked"
+    run --yes
+    assert_eq "an undeletable stale store: exit 1" "$rc" 1
+    assert_contains "and it is named with the command that finishes it" "$out" "sudo rm -rf $AI_SANDBOX_ROOT/shared/npm"
+    assert_no_file "the rest of the old list is still removed" "$AI_SANDBOX_ROOT/shared/zz/f"
+    assert_eq "and the trash and the images" "$(left)" "files=gone rmi=1"
+    chmod 700 "$AI_SANDBOX_ROOT/shared/npm/locked"
+    rm -rf "${AI_SANDBOX_ROOT:?}/shared/npm" "${AI_SANDBOX_ROOT:?}/shared/zz"
+    # a duplicate that cannot be deleted, the other loop
+    reset
+    mkdir -p "$AI_SANDBOX_ROOT/p-agent/.antigravity/extensions/e/locked" "$AI_SANDBOX_ROOT/shared/antigravity-extensions/e"
+    echo x > "$AI_SANDBOX_ROOT/p-agent/.antigravity/extensions/e/locked/f"
+    chmod 000 "$AI_SANDBOX_ROOT/p-agent/.antigravity/extensions/e/locked"
+    run --yes
+    assert_eq "an undeletable duplicate: exit 1, the rest removed" "$rc $(left)" "1 files=gone rmi=1"
+    assert_contains "and it is named" "$out" "sudo rm -rf $AI_SANDBOX_ROOT/p-agent/.antigravity/extensions"
+    chmod 700 "$AI_SANDBOX_ROOT/p-agent/.antigravity/extensions/e/locked"
+    rm -rf "${AI_SANDBOX_ROOT:?}/p-agent/.antigravity" "${AI_SANDBOX_ROOT:?}/shared/antigravity-extensions"
+fi
+
+reset
+export DOCKER_STUB_LEGACY=$'ai-sandbox-old:latest\t2.5GB'
+run --dry-run
+assert_contains "old-scheme images: the dry run shows their size" "$out" "2.5GB  ai-sandbox-old:latest"
+run --yes
+assert_eq "old-scheme images: removed by their name" "$(grep -cx 'rmi ai-sandbox-old:latest' "$DOCKER_STUB_LOG")" 1
+unset DOCKER_STUB_LEGACY
+
 unset DOCKER_STUB_STATE
 rm -rf "$tmp3"
 finish

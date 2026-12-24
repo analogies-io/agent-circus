@@ -16,6 +16,7 @@ fi
 # DOCKER_STUB_STATE=<dir>: the images and containers of the housekeeping queries. Files, tab separated:
 #   images      <id> <size> <unique size> <marker yes|no> <tag, or - for untagged>
 #   containers  <container id> <image id> <name> <state: running|exited|...>
+# DOCKER_STUB_LEGACY="<repo:tag>\t<size>" lines: what 'images' lists.
 # DOCKER_STUB_FAIL=<words>: queries that fail: imagels imageinspect ps inspect history df, and rmi:<id>;
 # inspect-empty answers a container's 'inspect' with nothing; 'down' fails 'compose down' (also without STATE). DOCKER_STUB_TAG_LATE=<id>: the image has a tag
 # when asked for its tags, though the listing showed none. 'rmi' refuses an image in use and an unknown one.
@@ -86,6 +87,7 @@ if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
             exit 0 ;;
         "rmi "*)
             failing "rmi:${!#}"
+            case "${DOCKER_STUB_LEGACY:-}" in *"${!#}"$'\t'*) exit 0 ;; esac
             awk -F'\t' -v i="${!#}" '$1 == i || $5 == i { f = 1 } END { exit !f }' "$DOCKER_STUB_STATE/images" \
                 || { echo "stub: no such image" >&2; exit 1; }
             ! awk -F'\t' -v i="${!#}" '$2 == i { f = 1 } END { exit !f }' "$DOCKER_STUB_STATE/containers" \
@@ -344,6 +346,7 @@ JSON
             done
         fi
         [ -z "${DOCKER_STUB_BUILD_FAIL:-}" ] || { echo "stub: the build fails" >&2; exit 1; }; exit 0 ;;
-    rename|rm|rmi|images|inspect) exit 0 ;;
+    images) [ -z "${DOCKER_STUB_LEGACY:-}" ] || printf '%s\n' "$DOCKER_STUB_LEGACY"; exit 0 ;;
+    rename|rm|rmi|inspect) exit 0 ;;
 esac
 exit 0
