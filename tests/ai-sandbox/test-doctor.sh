@@ -18,6 +18,9 @@ healthy() {   # a HOME that passes every check
     export PATH="$T/wrap:$AI_SANDBOX_ROOT/bin:$PATH"
     touch "$HOME/.bashrc"; ai_sandbox_write_bashrc_block "$HOME/.bashrc"
     ai_sandbox_write_claude_settings "$HOME/.claude/settings.json" >/dev/null
+    # As a real install (ai-sandbox-install makes a revision read-only): the hook programs of check 4 import
+    # from tools/, and python would otherwise write __pycache__ there and fail the "HOME unchanged" asserts.
+    chmod -R a-w "$AI_SANDBOX_ROOT/installed/rev/test/tools"
     export DOCKER_STUB_IMAGES="ai-sandbox:base-u$(id -u) ai-sandbox:base-gui-u$(id -u) ai-sandbox:docker-u$(id -u) ai-sandbox:docker-gui-u$(id -u)"
 }
 doctor() { bash "$DOCTOR" "$@" >"$T/out" 2>"$T/err"; echo $?; }
@@ -52,7 +55,7 @@ assert_eq "an argument: exit 2" "$(doctor extra)" 2
 assert_eq "two arguments: exit 2" "$(doctor a b)" 2
 
 # --- check 1: install, each anchor in turn, the link, the block ------------------------------------------------
-healthy; rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"
+healthy; chmod -R u+w "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"; rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"
 expect_finding "no tools" "has no tools directory" "ai-sandbox-install"
 healthy; rm -f "${AI_SANDBOX_ROOT:?}/installed/rev/test/bin/ai/ai-sandbox-install"
 expect_finding "no installer" "no installer is on PATH" "git clone <url>"
@@ -207,7 +210,7 @@ assert_contains "named" "$(cat "$T/out")" "its project $proj is gone"
 
 # --- round 2 of T06's review: one definition, the writer's predicate, the display rule ------------------------------
 # I-1: the lib decides whether a revision is installed; the doctor takes its word, whatever the anchors say.
-healthy; rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"
+healthy; chmod -R u+w "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"; rm -rf "${AI_SANDBOX_ROOT:?}/installed/rev/test/tools"
 out=$(bash -c '. "$1/bin/ai/ai-sandbox-lib.sh"; . "$1/bin/ai/ai-sandbox-host-checks.sh"; ai_sandbox_rev_installed() { return 0; }; ai_sandbox_hostcheck_install' _ "$REPO_ROOT" 2>&1)
 assert_eq "a revision the lib counts as installed is no finding, whatever the anchors" "$(printf '%s' "$out" | grep -c '^finding')" 0
 healthy
