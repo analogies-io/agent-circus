@@ -23,10 +23,10 @@ set -uo pipefail
 ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-host-checks.sh"
 # The refusals and the order of an update are create's own functions; these files hold definitions only.
-CREATE_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-. "$CREATE_DIR/create.d/install.sh"    # install_require_revision
-. "$CREATE_DIR/create.d/display.sh"    # display_unmet
-. "$CREATE_DIR/create.d/outdated.sh"   # outdated_order, outdated_agent
+HERE=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+. "$HERE/create.d/install.sh"    # install_require_revision
+. "$HERE/create.d/display.sh"    # display_unmet
+. "$HERE/create.d/outdated.sh"   # outdated_order, outdated_agent
 
 usage() { sed -n '2,/^set -/{/^set -/d;s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; }
 assume_yes=no; dry_run=no
@@ -110,7 +110,7 @@ update_one() {
         project=$(ai_sandbox_project_dir "$d")
         say "$name: updating ($why)"
         # create's child of the bulk run: it builds and writes, starts nothing, and relies on the lock held here
-        AI_SANDBOX_BULK_CHILD=1 "$CREATE_DIR/create-ai-sandbox.sh" "$project" {CACHES_LOCK_FD}>&- || rc=$?
+        AI_SANDBOX_BULK_CHILD=1 "$HERE/create-ai-sandbox.sh" "$project" {CACHES_LOCK_FD}>&- || rc=$?
         if [ "$rc" -ne 0 ]; then
             failed=$((failed + 1))
             if [ "$state" = none ]; then say "$name: update FAILED (exit $rc); it stays outdated."
