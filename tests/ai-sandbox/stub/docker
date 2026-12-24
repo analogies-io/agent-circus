@@ -15,8 +15,10 @@ if [ -n "${DOCKER_STUB_NO_DAEMON:-}" ]; then
 fi
 # DOCKER_STUB_STATE=<dir>: the images and containers of the housekeeping queries. Files, tab separated:
 #   images      <id> <size> <unique size> <marker yes|no> <tag, or - for untagged>
-#   containers  <container id> <image id> <name> <state: running|exited|...>
-# DOCKER_STUB_LEGACY="<repo:tag>\t<size>" lines: what 'images' lists.
+#   containers  <container id> <image id> <name> <state: running|exited|...> [<size, as 'ps -s' prints it>]
+# 'compose down' takes its container out of the file (DOCKER_STUB_DOWN_KEEPS=1: succeeds and leaves it).
+# DOCKER_STUB_ON_SIZES / DOCKER_STUB_ON_DOWN=<shell command>: run when 'ps -a -s' is asked / on 'compose
+# down', so a test can change the world between a listing, a removal and what follows. DOCKER_STUB_LEGACY="<repo:tag>\t<size>" lines: what 'images' lists.
 # DOCKER_STUB_FAIL=<words>: queries that fail: imagels imageinspect ps inspect history df, and rmi:<id>;
 # inspect-empty answers a container's 'inspect' with nothing; 'down' fails 'compose down' (also without STATE). DOCKER_STUB_TAG_LATE=<id>: the image has a tag
 # when asked for its tags, though the listing showed none. 'rmi' refuses an image in use and an unknown one.
@@ -56,8 +58,10 @@ if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
             echo "stub: no such image" >&2; exit 1 ;;
         "ps -a")
             failing ps
-            while IFS=$'\t' read -r cid _ name state; do
+            case " $args " in *" -s "*) [ -z "${DOCKER_STUB_ON_SIZES:-}" ] || eval "$DOCKER_STUB_ON_SIZES" ;; esac
+            while IFS=$'\t' read -r cid _ name state csize; do
                 case " $args " in
+                    *" -s "*) printf '%s\t%s\n' "$name" "${csize:-0B}" ;;
                     *" -q "*) printf '%s\n' "$cid" ;;
                     *) printf '%s\t%s\n' "$name" "$state" ;;
                 esac
@@ -260,6 +264,11 @@ JSON
         if [ -n "$name" ] && [ "${DOCKER_STUB_LOG:-}" ]; then
             case "$sub" in
                 down|stop|rm)
+                    [ "$sub" != down ] || [ -z "${DOCKER_STUB_ON_DOWN:-}" ] || eval "$DOCKER_STUB_ON_DOWN"
+                    if [ "$sub" = down ] && [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_DOWN_KEEPS:-}" ]; then
+                        awk -F'\t' -v n="$name" '$3 != n' "$DOCKER_STUB_STATE/containers" > "$DOCKER_STUB_STATE/containers.new"
+                        mv "$DOCKER_STUB_STATE/containers.new" "$DOCKER_STUB_STATE/containers"
+                    fi
                     grep -qxF "$name" "$STOPPED_FILE" 2>/dev/null || printf '%s\n' "$name" >> "$STOPPED_FILE"
                     ;;
                 up|start)

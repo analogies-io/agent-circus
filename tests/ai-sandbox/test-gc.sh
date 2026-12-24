@@ -19,7 +19,7 @@ assert_no_file "sandbox copy gone" "$dir/.antigravity/extensions/ext-a"
 
 # A second sandbox with its own copy is REPORTED, never silently deleted.
 dir2="$AI_SANDBOX_ROOT/other-agent"
-mkdir -p "$dir2/.antigravity/extensions/ext-b"
+mkdir -p "$dir2/.antigravity/extensions/ext-b" "$tmp/work/other"   # its project exists: no sandbox without one here
 printf '%s\n' "$tmp/work/other" > "$dir2/project-path"
 echo payload > "$dir2/.antigravity/extensions/ext-b/package.json"
 out=$(bash "$REPO_ROOT/bin/ai/ai-sandbox-migrate" 2>&1)
@@ -218,7 +218,7 @@ reset; DOCKER_STUB_NO_DAEMON=1 run
 assert_eq "no daemon, </dev/null: nothing removed, exit 1" "$(left) rc=$rc" "files=kept rmi=0 rc=1"
 reset; DOCKER_STUB_FAIL="rmi:$IMG" run --yes
 assert_eq "a failed rmi: exit 1, the files are gone" "$rc $([ -e "$trash" ] && echo kept || echo gone)" "1 gone"
-# --- an old target that cannot be deleted, the old-scheme images' sizes ---------------------------------------
+# --- an old target that cannot be deleted, the old-scheme images' sizes, "Nothing to reclaim." ----------------
 if [ "$(id -u)" != 0 ]; then
     reset
     mkdir -p "$AI_SANDBOX_ROOT/shared/npm/locked" "$AI_SANDBOX_ROOT/shared/zz"
@@ -251,6 +251,20 @@ run --yes
 assert_eq "old-scheme images: removed by their name" "$(grep -cx 'rmi ai-sandbox-old:latest' "$DOCKER_STUB_LOG")" 1
 unset DOCKER_STUB_LEGACY
 
+reset; rm -rf "${trash:?}"
+run --dry-run
+assert_eq "only images: nothing old is not 'Nothing to reclaim.'" "$(printf '%s\n' "$out" | grep -c 'Nothing to reclaim')" 0
+assert_contains "and it is said which part is empty" "$out" "No old files or revisions"
+assert_contains "only images: the dry run ends with the line that nothing is changed" "$(printf '%s\n' "$out" | tail -n 1)" "nothing is changed"
+: > "$DOCKER_STUB_STATE/images"
+run --dry-run
+assert_contains "nothing at all: said" "$out" "Nothing to reclaim."
+assert_contains "nothing at all: the dry run still ends so" "$(printf '%s\n' "$out" | tail -n 1)" "nothing is changed"
+reset
+run --dry-run
+assert_contains "files: the dry run ends with the line" "$(printf '%s\n' "$out" | tail -n 1)" "nothing is changed"
+DOCKER_STUB_NO_DAEMON=1 run --dry-run
+assert_contains "no daemon: the dry run ends with the line" "$(printf '%s\n' "$out" | tail -n 1)" "nothing is changed"
 unset DOCKER_STUB_STATE
-rm -rf "$tmp3"
+rm -rf "${tmp3:?}"
 finish

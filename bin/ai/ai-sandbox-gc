@@ -6,10 +6,17 @@
 # longer current, with the partial exports an interrupted install left behind and the damaged ones it set aside.
 #
 # Migration never deletes. This does -- so it lists everything first and removes
-# nothing of the above without confirmation or --yes. Last it sweeps the unused untagged ai-sandbox
-# images (ai-sandbox-housekeeping.sh), which it removes without a question.
-# Exit: 0; 1 when docker does not answer, the image sweep failed or a duplicate or stale store could not be
-# deleted, also after other things were removed; 2 usage; 3 run from a tree a sandbox can write.
+# nothing of the above without confirmation or --yes.
+#
+# Then the sandboxes whose project is gone, one question each at a terminal (no / the container / the
+# container and the data), or all of them as --container-only or --container-and-data says; --yes does
+# not answer for them. A non-empty knowledge clone is moved to orphaned-knowledge/, never deleted.
+#
+# Last it sweeps the unused untagged ai-sandbox images (ai-sandbox-housekeeping.sh), which it removes
+# without a question.
+# Exit: 0; 1 when docker does not answer, the image sweep failed, a duplicate or stale store could not be
+# deleted or a sandbox could not be removed, also after other things were removed; 2 usage; 3 run from
+# a tree a sandbox can write.
 set -euo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-lib.sh"
 ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
@@ -104,6 +111,32 @@ if command -v docker >/dev/null 2>&1; then
     done < <(docker images --format '{{.Repository}}:{{.Tag}}'$'\t''{{.Size}}' 2>/dev/null | grep '^ai-sandbox-' || true)
 fi
 
+docker_ok=no
+! ai_sandbox_docker_answers || docker_ok=yes
+at_tty=no
+{ [ -t 0 ] && [ -t 1 ]; } && at_tty=yes
+
+# The sandboxes whose project is not where it was. Only those in 'orphans' can be removed here; the rest are
+# listed. A directory with neither a compose file nor a recorded path is no sandbox.
+orphans=(); listed_only=()
+declare -A orphan_state=()
+for dir in "$AI_SANDBOX_ROOT"/*-agent; do
+    [ -d "$dir" ] || continue
+    presence=$(ai_sandbox_project_presence "$dir")
+    case $presence in
+        present) ;;
+        unrecorded) [ ! -f "$dir/docker-compose.yml" ] || listed_only+=("$dir|$presence") ;;
+        unavailable) listed_only+=("$dir|$presence") ;;
+        gone)
+            state=unknown
+            [ "$docker_ok" = no ] || state=$(ai_sandbox_container_state "$(basename "$dir")")
+            case $state in
+                stopped|none) orphans+=("$dir"); orphan_state[$dir]=$state ;;
+                *) listed_only+=("$dir|$state") ;;
+            esac ;;
+    esac
+done
+
 print_revs_kept() {
     [ "$revs_kept" = yes ] || return 0
     echo "Kept: installed revisions that are no longer current, and partial and damaged exports (a sandbox is running; stop the running sandboxes first):"
@@ -143,20 +176,139 @@ remove_listed() {
     echo "Reclaimed."
 }
 
-# What the files listed take; images and kept entries are not in it.
-print_files_total() {
-    local -a all=("${targets[@]+"${targets[@]}"}" "${stale[@]+"${stale[@]}"}" "${trash[@]+"${trash[@]}"}")
+clone_full() {   # <sandbox dir>: whether it has a knowledge clone to keep; one that cannot be listed counts
+    local listing
+    [ -e "$1/knowledge" ] || [ -L "$1/knowledge" ] || return 1
+    listing=$(ls -A -- "$1/knowledge" 2>/dev/null) || return 0
+    [ -n "$listing" ]
+}
+du_kib() {   # <path>...: their total, each file counted once
     local kib
-    [ "$revs_listed" -eq 0 ] || all+=("${old_revs[@]+"${old_revs[@]}"}" "${partial_revs[@]+"${partial_revs[@]}"}")
-    [ "${#all[@]}" -gt 0 ] || return 0
-    kib=$(du -sck -- "${all[@]}" 2>/dev/null | tail -n 1 | cut -f1) || true
-    echo "The directories above take about $(ai_sandbox_size_text $(( ${kib:-0} * 1024 )))."
+    kib=$(du -sck -- "$@" 2>/dev/null | tail -n 1 | cut -f1) || true
+    echo "${kib:-0}"
 }
 
-nothing=no
+# What the files listed take, and the data of the sandboxes this command removes without asking; images and
+# kept entries are not in it, nor the knowledge clones, which are moved.
+print_files_total() {
+    local -a all=("${targets[@]+"${targets[@]}"}" "${stale[@]+"${stale[@]}"}" "${trash[@]+"${trash[@]}"}")
+    local kib moved=0 d
+    [ "$revs_listed" -eq 0 ] || all+=("${old_revs[@]+"${old_revs[@]}"}" "${partial_revs[@]+"${partial_revs[@]}"}")
+    if [ "$container_mode" = data ]; then
+        for d in "${orphans[@]+"${orphans[@]}"}"; do
+            all+=("$d")
+            if clone_full "$d"; then moved=$(( moved + $(du_kib "$d/knowledge") )); fi
+        done
+    fi
+    [ "${#all[@]}" -gt 0 ] || return 0
+    kib=$(du_kib "${all[@]}")
+    echo "The directories above take about $(ai_sandbox_size_text $(( (kib - moved) * 1024 )))."
+}
+
+clone_keep="$AI_SANDBOX_ROOT/orphaned-knowledge"
+shown() { printf '%s' "$1" | ai_sandbox_display_clean; }
+
+# The sandboxes this command only lists, with the command that removes each where there is one.
+print_listed_only() {
+    local entry d why name project p
+    for entry in "${listed_only[@]+"${listed_only[@]}"}"; do
+        d=${entry%|*}; why=${entry##*|}; name=$(basename "$d")
+        project=$(ai_sandbox_project_dir "$d")
+        case $why in
+            unrecorded) echo "$name: no recorded project; nothing of it is removed ($d)." ;;
+            running) echo "$name: running, but its project $(shown "$project") is gone; stop it with: docker stop $name" ;;
+            unknown) echo "$name: its project $(shown "$project") is gone and its container's state is unknown; nothing of it is removed." ;;
+            unavailable)
+                echo "$name: project unavailable: $(shown "$project") is not there and the directory above it is missing, empty or unreadable (a disk not mounted?)."
+                # ai-sandbox-rm takes its sandbox from the current directory: offered only where that is this one
+                if [ -f "$d/docker-compose.yml" ] && ai_sandbox_stamped "$project" && [ "$(ai_sandbox_dir_for "$project")" = "$d" ]; then
+                    p=$(printf '%q' "$project")
+                    echo "    only if the project is surely gone: mkdir -p $p && cd $p && ai-sandbox-rm"
+                    echo "    (it also deletes the knowledge clone and everything else in $d)"
+                fi ;;
+        esac
+    done
+}
+
+print_orphan() {   # <sandbox dir>
+    local d=$1 name project state size p
+    name=$(basename "$d"); project=$(ai_sandbox_project_dir "$d"); state=${orphan_state[$d]}
+    echo "$name: its project $(shown "$project") is not there (deleted, moved, or on a disk that is not mounted)."
+    if [ "$state" = none ]; then echo "    container: none"
+    else size=${csize[$name]:-}; echo "    container: stopped, ${size:-size unknown}"; fi
+    echo "    directory: $(du -sh "$d" 2>/dev/null | cut -f1)  $d"
+    [ "$state" = none ] || echo "    removing the container loses the packages and files saved only in the container"
+    echo "    removing the data also loses the logins, conversations, gcloud credentials and caches in the directory"
+    clone_full "$d" || return 0
+    echo "    and moves the knowledge clone to $clone_keep/$name instead of deleting it"
+    if ai_knowledge_configured && [ -f "$d/docker-compose.yml" ] && [ "$(ai_sandbox_knowledge_state "$d")" = current ] \
+       && [ "$(ai_sandbox_env_value "$d" SANDBOX_PROJECT_DIR)" = "$project" ]; then
+        p=$(printf '%q' "$project")
+        echo "    to push its proposals first, answer no and run: mkdir -p $p && { ai-knowledge sync --all; rmdir $p; }"
+    else
+        echo "    'ai-knowledge sync' does not reach it (stale or unstamped knowledge configuration); the clone is $d/knowledge"
+    fi
+}
+
+# Moves the clone out of a sandbox directory about to be deleted, to a name nothing has.
+move_clone() {   # <sandbox dir>
+    local d=$1 name dest n=1
+    clone_full "$d" || return 0
+    name=$(basename "$d"); dest="$clone_keep/$name"
+    while [ -e "$dest" ] || [ -L "$dest" ]; do n=$((n + 1)); dest="$clone_keep/$name-$(date +%Y%m%d)-$n"; done
+    if ! mkdir -p "$clone_keep" 2>/dev/null || ! mv -T -- "$d/knowledge" "$dest"; then
+        echo "  could not move the knowledge clone $d/knowledge to $dest; the directory is kept"
+        return 1
+    fi
+    echo "  moved the knowledge clone to $dest (do not run git in it on the host)"
+}
+# Run by ai_sandbox_remove_sandbox once the container is gone, right before the directory is deleted. Its
+# failures are returned by hand: 'set -e' is off in a function called under '||'.
+before_delete() {   # <sandbox dir>
+    local name
+    name=$(basename "$1")
+    if [ "$(ai_sandbox_project_presence "$1")" != gone ]; then
+        echo "  $name: its project is there again or cannot be told; the directory is kept"; return 1
+    fi
+    if [ "$(ai_sandbox_container_state "$name")" != none ]; then
+        echo "  $name: its container is still there; the directory is kept"; return 1
+    fi
+    move_clone "$1"
+}
+
+removed_sizes=()
+# Removes what was chosen, after checking under the sandbox's lock that it is still orphaned.
+remove_orphan() {   # <sandbox dir> <only|data>
+    local d=$1 choice=$2 name state status=0
+    name=$(basename "$d")
+    if ! ai_sandbox_lock_sandbox "$d" nowait; then
+        echo "  $name: skipped, another command holds its lock"; return 0
+    fi
+    state=$(ai_sandbox_container_state "$name")
+    if [ "$(ai_sandbox_project_presence "$d")" != gone ]; then
+        echo "  $name: skipped, its project is there again or cannot be told"
+    elif [ "$state" != stopped ] && [ "$state" != none ]; then
+        echo "  $name: skipped, its container is now $state"
+    elif [ "$choice" = only ]; then
+        if [ "$state" = none ]; then echo "  $name: no container to remove"
+        elif ai_sandbox_remove_container "$d" "$name"; then
+            echo "  $name: container removed"; removed_sizes+=("${csize[$name]:-}")
+        else
+            echo "  $name: the container could not be removed (docker rm $name)"; rc=1
+        fi
+    else
+        ai_sandbox_remove_sandbox "$d" "$name" before_delete || status=$?
+        [ "$status" = 0 ] || rc=1
+        [ "$status" != 1 ] || echo "  $name: the container could not be removed (docker rm $name); the directory is kept"
+        [ "$status" = 1 ] || [ "$state" = none ] || removed_sizes+=("${csize[$name]:-}")
+    fi
+    ai_sandbox_unlock_sandbox
+}
+
+nothing_old=no
 if [ "${#targets[@]}" -eq 0 ] && [ "${#stale[@]}" -eq 0 ] && [ "${#trash[@]}" -eq 0 ] && [ "${#legacy_images[@]}" -eq 0 ] \
    && [ "$revs_listed" -eq 0 ]; then
-    nothing=yes
+    nothing_old=yes
 fi
 
 if [ "${#targets[@]}" -gt 0 ]; then
@@ -199,17 +351,8 @@ fi
 print_revs_kept
 
 # A container parameter says what to do with a sandbox without its project, not with the list above.
-if [ "$nothing" = yes ]; then
-    echo "Nothing to reclaim."
-elif [ "$dry_run" = yes ]; then
-    print_files_total
-    if [ "$assume_yes" = yes ]; then
-        echo "Dry run: nothing is changed. The command removes the above without asking."
-    elif [ -n "$container_mode" ]; then
-        echo "Dry run: nothing is changed. The command only lists the above; --yes removes it."
-    else
-        echo "Dry run: nothing is changed. The command asks before it removes the above."
-    fi
+if [ "$nothing_old" = yes ] || [ "$dry_run" = yes ]; then
+    :
 elif [ "$assume_yes" = yes ]; then
     remove_listed
 elif [ -n "$container_mode" ]; then
@@ -223,14 +366,92 @@ else
     esac
 fi
 
-# The images. A piped answer is for the question above only, so without a terminal they are removed
+# The sandboxes without a project, after the list above: it can hold paths inside their directories.
+if [ $(( ${#orphans[@]} + ${#listed_only[@]} )) -gt 0 ]; then
+    echo "Sandboxes whose project is not where it was:"
+fi
+print_listed_only
+declare -A csize=()
+if [ "${#orphans[@]}" -gt 0 ]; then
+    if sizes=$(ai_sandbox_container_sizes); then
+        while IFS=$'\t' read -r name size; do
+            [ -z "$name" ] || csize[$name]=$size
+        done <<<"$sizes"
+    fi
+fi
+# 'leaving' are the containers this command removes or, when it asks, can remove.
+leaving=(); leaving_sizes=()
+for d in "${orphans[@]+"${orphans[@]}"}"; do
+    name=$(basename "$d"); state=${orphan_state[$d]}
+    print_orphan "$d"
+    if [ "$state" != none ] && { [ -n "$container_mode" ] || [ "$at_tty" = yes ]; }; then
+        leaving+=("$name"); leaving_sizes+=("${csize[$name]:-}")
+    fi
+    [ "$dry_run" = no ] || continue
+    choice=$container_mode
+    if [ -z "$choice" ] && [ "$at_tty" = yes ]; then
+        if [ "$state" = none ]; then printf 'Remove the data of %s? [n]o / [d]ata [n/d] ' "$name"
+        else printf 'Remove what of %s? [n]o / [c]ontainer only / container and [d]ata [n/c/d] ' "$name"; fi
+        read -r reply || reply=n
+        case "$reply" in
+            c|C) [ "$state" = none ] || choice=only ;;
+            d|D) choice=data ;;
+        esac
+        [ -n "$choice" ] || echo "  kept $name"
+    fi
+    [ -z "$choice" ] || remove_orphan "$d" "$choice"
+done
+if [ "${#orphans[@]}" -gt 0 ] && [ -z "$container_mode" ] && [ "$at_tty" = no ]; then
+    echo "Nothing of these is removed without a terminal: --container-only or --container-and-data removes them."
+    [ "$assume_yes" = no ] || echo "--yes does not answer for a sandbox without its project."
+fi
+if [ "$dry_run" = yes ]; then
+    print_files_total
+    ai_sandbox_containers_freed "would free" "${leaving_sizes[@]+"${leaving_sizes[@]}"}"
+else
+    ai_sandbox_containers_freed freed "${removed_sizes[@]+"${removed_sizes[@]}"}"
+fi
+
+# The images. A piped answer is for the first question only, so without a terminal they are removed
 # only when an option the user typed says to act.
 may_remove=no
-if [ "$assume_yes" = yes ] || [ -n "$container_mode" ] || { [ -t 0 ] && [ -t 1 ]; }; then may_remove=yes; fi
+if [ "$assume_yes" = yes ] || [ -n "$container_mode" ] || [ "$at_tty" = yes ]; then may_remove=yes; fi
 sweep=list
 [ "$dry_run" = yes ] || [ "$may_remove" = no ] || sweep=remove
-ai_sandbox_images_sweep "$sweep" || rc=1
-if [ "$may_remove" = no ] && [ "$rc" = 0 ]; then
-    echo "Images are removed only at a terminal, with --yes or with a container parameter."
+AI_SANDBOX_SWEEP_COUNT=0
+if [ "$docker_ok" = no ]; then
+    echo "Nothing is removed in docker or among the sandboxes: docker does not answer."
+    rc=1
+else
+    images_ok=yes
+    ai_sandbox_images_sweep "$sweep" "${leaving[@]+"${leaving[@]}"}" || { images_ok=no; rc=1; }
+    if [ "$may_remove" = no ] && [ "$images_ok" = yes ]; then
+        echo "Images are removed only at a terminal, with --yes or with a container parameter."
+    fi
+fi
+
+if [ "$nothing_old" = yes ]; then
+    if [ "$rc" = 0 ] && [ $(( ${#orphans[@]} + ${#listed_only[@]} + AI_SANDBOX_SWEEP_COUNT )) -eq 0 ]; then
+        echo "Nothing to reclaim."
+    else
+        echo "No old files or revisions are left to reclaim."
+    fi
+fi
+if [ "$dry_run" = yes ]; then
+    line="Dry run: nothing is changed."
+    if [ "$nothing_old" = no ]; then
+        if [ "$assume_yes" = yes ]; then line+=" The command removes the above without asking."
+        elif [ -n "$container_mode" ]; then line+=" The command only lists the above; --yes removes it."
+        else line+=" The command asks before it removes the above."; fi
+    fi
+    if [ "${#orphans[@]}" -gt 0 ]; then
+        case $container_mode in
+            only) line+=" For the sandboxes without a project it removes their containers without asking." ;;
+            data) line+=" For the sandboxes without a project it removes their containers and data without asking." ;;
+            *) if [ "$at_tty" = yes ]; then line+=" For the sandboxes without a project it asks about each."
+               else line+=" The sandboxes without a project it only lists."; fi ;;
+        esac
+    fi
+    echo "$line"
 fi
 exit "$rc"
