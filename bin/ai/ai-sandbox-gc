@@ -6,13 +6,28 @@
 # longer current, with the partial exports an interrupted install left behind and the damaged ones it set aside.
 #
 # Migration never deletes. This does -- so it lists everything first and removes
-# nothing without confirmation.
+# nothing of the above without confirmation or --yes. Last it sweeps the unused untagged ai-sandbox
+# images (ai-sandbox-housekeeping.sh), which it removes without a question.
 set -euo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-lib.sh"
 ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-housekeeping.sh"
 
-assume_yes="no"
-[ "${1:-}" = "--yes" ] && assume_yes="yes"
+usage="usage: ai-sandbox-gc [--yes] [--container-only | --container-and-data] [--dry-run]"
+assume_yes="no"; dry_run="no"; container_mode=""   # "", only or data: what to do with a sandbox without its project
+for arg in "$@"; do
+    case "$arg" in
+        --yes) assume_yes="yes" ;;
+        --dry-run) dry_run="yes" ;;
+        --container-only|--container-and-data)
+            mode=only; [ "$arg" = --container-only ] || mode=data
+            if [ -n "$container_mode" ] && [ "$container_mode" != "$mode" ]; then
+                echo "--container-only and --container-and-data exclude each other. $usage" >&2; exit 2
+            fi
+            container_mode=$mode ;;
+        *) echo "Unknown argument: $arg. $usage" >&2; exit 2 ;;
+    esac
+done
 
 targets=()
 for dir in "$AI_SANDBOX_ROOT"/*-agent; do
@@ -95,11 +110,44 @@ print_revs_kept() {
 }
 revs_listed=$(( ${#old_revs[@]} + ${#partial_revs[@]} ))
 [ "$revs_kept" = no ] || revs_listed=0
+remove_listed() {
+    for t in "${targets[@]+"${targets[@]}"}"; do
+        rm -rf "$t"
+        mkdir -p "$t"      # stays a valid bind-mount source
+    done
+    for t in "${stale[@]+"${stale[@]}"}"; do
+        rm -rf "$t"
+    done
+    for t in "${trash[@]+"${trash[@]}"}"; do
+        rm -rf "$t" 2>/dev/null || echo "  could not remove $t; finish with: sudo rm -rf $t" >&2
+    done
+    if [ "$revs_listed" -gt 0 ]; then
+        for t in "${old_revs[@]+"${old_revs[@]}"}" "${partial_revs[@]+"${partial_revs[@]}"}"; do
+            # revisions are read-only directories
+            chmod -R u+w -- "$t" 2>/dev/null || true
+            rm -rf -- "$t" || echo "  could not remove $t" >&2
+        done
+    fi
+    for img in "${legacy_images[@]+"${legacy_images[@]}"}"; do
+        docker rmi "$img" >/dev/null 2>&1 || echo "  could not remove $img (still in use?)" >&2
+    done
+    echo "Reclaimed."
+}
+
+# What the files listed take; images and kept entries are not in it.
+print_files_total() {
+    local -a all=("${targets[@]+"${targets[@]}"}" "${stale[@]+"${stale[@]}"}" "${trash[@]+"${trash[@]}"}")
+    local kib
+    [ "$revs_listed" -eq 0 ] || all+=("${old_revs[@]+"${old_revs[@]}"}" "${partial_revs[@]+"${partial_revs[@]}"}")
+    [ "${#all[@]}" -gt 0 ] || return 0
+    kib=$(du -sck -- "${all[@]}" 2>/dev/null | tail -n 1 | cut -f1) || true
+    echo "The directories above take about $(ai_sandbox_size_text $(( ${kib:-0} * 1024 )))."
+}
+
+nothing=no
 if [ "${#targets[@]}" -eq 0 ] && [ "${#stale[@]}" -eq 0 ] && [ "${#trash[@]}" -eq 0 ] && [ "${#legacy_images[@]}" -eq 0 ] \
    && [ "$revs_listed" -eq 0 ]; then
-    print_revs_kept
-    echo "Nothing to reclaim."
-    exit 0
+    nothing=yes
 fi
 
 if [ "${#targets[@]}" -gt 0 ]; then
@@ -139,30 +187,40 @@ if [ "$revs_listed" -gt 0 ]; then
 fi
 print_revs_kept
 
-if [ "$assume_yes" != "yes" ]; then
+# A container parameter says what to do with a sandbox without its project, not with the list above.
+if [ "$nothing" = yes ]; then
+    echo "Nothing to reclaim."
+elif [ "$dry_run" = yes ]; then
+    print_files_total
+    if [ "$assume_yes" = yes ]; then
+        echo "Dry run: nothing is changed. The command removes the above without asking."
+    elif [ -n "$container_mode" ]; then
+        echo "Dry run: nothing is changed. The command only lists the above; --yes removes it."
+    else
+        echo "Dry run: nothing is changed. The command asks before it removes the above."
+    fi
+elif [ "$assume_yes" = yes ]; then
+    remove_listed
+elif [ -n "$container_mode" ]; then
+    echo "Nothing listed above is removed; --yes removes it."
+else
     printf 'Remove the duplicates, stale stores, trash leftovers, images and old revisions listed above (kept stores and revisions stay)? [y/N] '
     read -r reply || reply=n
-    case "$reply" in y|Y) ;; *) echo "Cancelled. Nothing was removed."; exit 0 ;; esac
+    case "$reply" in
+        y|Y) remove_listed ;;
+        *) echo "Cancelled. Nothing listed above was removed." ;;
+    esac
 fi
 
-for t in "${targets[@]+"${targets[@]}"}"; do
-    rm -rf "$t"
-    mkdir -p "$t"      # stays a valid bind-mount source
-done
-for t in "${stale[@]+"${stale[@]}"}"; do
-    rm -rf "$t"
-done
-for t in "${trash[@]+"${trash[@]}"}"; do
-    rm -rf "$t" 2>/dev/null || echo "  could not remove $t; finish with: sudo rm -rf $t" >&2
-done
-if [ "$revs_listed" -gt 0 ]; then
-    for t in "${old_revs[@]+"${old_revs[@]}"}" "${partial_revs[@]+"${partial_revs[@]}"}"; do
-        # revisions are read-only directories
-        chmod -R u+w -- "$t" 2>/dev/null || true
-        rm -rf -- "$t" || echo "  could not remove $t" >&2
-    done
+# The images. A piped answer is for the question above only, so without a terminal they are removed
+# only when an option the user typed says to act.
+may_remove=no
+if [ "$assume_yes" = yes ] || [ -n "$container_mode" ] || { [ -t 0 ] && [ -t 1 ]; }; then may_remove=yes; fi
+sweep=list
+[ "$dry_run" = yes ] || [ "$may_remove" = no ] || sweep=remove
+rc=0
+ai_sandbox_images_sweep "$sweep" || rc=1
+if [ "$may_remove" = no ] && [ "$rc" = 0 ]; then
+    echo "Images are removed only at a terminal, with --yes or with a container parameter."
 fi
-for img in "${legacy_images[@]+"${legacy_images[@]}"}"; do
-    docker rmi "$img" >/dev/null 2>&1 || echo "  could not remove $img (still in use?)" >&2
-done
-echo "Reclaimed."
+exit "$rc"

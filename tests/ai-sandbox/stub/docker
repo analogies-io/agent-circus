@@ -97,6 +97,8 @@ if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
 fi
 case "$1" in
     image)
+        # 'docker image ls' with no DOCKER_STUB_STATE: a host with no image to list.
+        [ "${2:-}" != ls ] || exit 0
         # 'docker image inspect TAG': missing unless the test pre-seeded it.
         [ -n "${DOCKER_STUB_IMAGES:-}" ] || exit 1
         case " $DOCKER_STUB_IMAGES " in *" $3 "*) exit 0 ;; *) exit 1 ;; esac
