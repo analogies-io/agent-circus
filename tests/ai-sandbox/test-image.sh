@@ -118,7 +118,7 @@ assert_eq "the remembered mode is the resolved one" "$(sed -n 's/^SANDBOX_DISPLA
 # --- the scripts are copied last -------------------------------------------
 # A change of a harness script must leave the docker and gui layers cached: its COPY follows
 # every step of those parts and the recursive chown of the user step, and precedes USER (root-owned).
-# sandbox-gh stays early: the build's smoke test runs it as gh.
+# The build's check of gh runs after sandbox-gh is in place.
 last_step() { grep -v -e '^#' -e '^$' "$REPO_ROOT/bin/ai/image/Dockerfile.$1" | tail -n 1; }
 line_of() { grep -nF -- "$1" <<<"$df" | head -n 1 | cut -d: -f1; }
 for spec in 'base|--display=none|' 'docker|--display=none --with-docker|docker' \
@@ -136,8 +136,13 @@ for spec in 'base|--display=none|' 'docker|--display=none --with-docker|docker' 
         [ "${l:-0}" -le "$after" ] || after=$l
     done
     user=$(line_of 'USER ${USER_NAME}')
-    early=$(awk -v a="$after" -v u="$user" '/^COPY / && $2 != "sandbox-gh" && (NR <= a || NR >= u) {print $2}' <<<"$df" | tr '\n' ' ')
+    early=$(awk -v a="$after" -v u="$user" '/^COPY / && (NR <= a || NR >= u) {print $2}' <<<"$df" | tr '\n' ' ')
     assert_eq "$variant: no script is copied before the last heavy step or after USER" "$early" ''
+    copy=$(line_of 'COPY sandbox-gh ')
+    for check in '[ "$(command -v gh)" = /usr/local/bin/gh ]' 'gh --version'; do
+        l=$(line_of "$check")
+        assert_eq "$variant: the build runs '$check' on the copied gh" "$([ "${l:-0}" -gt "$copy" ] && [ "${l:-0}" -lt "$user" ] && echo yes)" yes
+    done
     assert_eq "$variant: one step writes the release marker" "$(grep -cF 'echo "ai-sandbox" > /etc/ai-sandbox-release' <<<"$df")" 1
 done
 

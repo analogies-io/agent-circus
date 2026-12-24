@@ -135,17 +135,12 @@ RUN set -eux; \
 RUN sed -i 's/rights="none" pattern="PDF"/rights="read|write" pattern="PDF"/g' \
         /etc/ImageMagick-6/policy.xml
 
-# The other scripts are copied at the end of Dockerfile.tail. gh stays: the smoke test below runs it.
-# /usr/local/bin/gh stands in front of the package's /usr/bin/gh (C-TOKEN).
-COPY sandbox-gh /usr/local/bin/gh
-RUN chmod +x /usr/local/bin/gh
+# The harness's own scripts are copied at the end of Dockerfile.tail.
 
 # Fail the build, not the agent, when a tool is broken -- comby's binary
 # missing a shared library, or the corepack shims not resolving.
 RUN set -eux; \
     comby -version; \
-    [ "$(command -v gh)" = /usr/local/bin/gh ]; \
-    gh --version; \
     gitleaks version; \
     sg --version; \
     node --version; \
