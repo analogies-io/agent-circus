@@ -160,7 +160,7 @@ update_one() {
 
 # Offers, then performs (or, with --dry-run, names) the updates. Fills 'leaving' for the sweep.
 updates() {
-    local d name why state skip size common="" answer i sizes="" planned=no mark
+    local d name why state skip size common="" answer i sizes="" planned=no mark known
     local -A csize=()
     local -a order=() dirs=() reasons=() states=() marks=() accepted=()
     while IFS= read -r d; do order+=("$d"); done < <(outdated_order)
@@ -171,20 +171,25 @@ updates() {
     fi
     for d in ${order[@]+"${order[@]}"}; do
         name=$(basename "$d")
-        why=$(update_reason "$d")
-        [ -n "$why" ] || continue
+        known=yes
+        why=$(update_reason "$d") || known=no
+        [ -n "$why" ] || [ "$known" = no ] || continue
         skip=$(project_skip "$d")
         [ -z "$skip" ] || { say "$name: skipped: $skip"; continue; }
         # before the state: a start in between then shows as a change under the lock
         mark=$(container_mark "$name")
         state=$(ai_sandbox_container_state "$name")
         case $state in
-            running) say "$name: running: not updated ($why)"; continue ;;
+            running) [ -z "$why" ] || say "$name: running: not updated ($why)"; continue ;;
             unknown) not_updated "$name" "its container's state is unknown."; continue ;;
         esac
+        [ -n "$why" ] || { not_updated "$name" "docker could not say whether its container runs an older image."; continue; }
         dirs+=("$d"); reasons+=("$why"); states+=("$state"); marks+=("$mark")
     done
-    [ "${#dirs[@]}" -gt 0 ] || { echo "No stopped sandbox to update."; return 0; }
+    if [ "${#dirs[@]}" -eq 0 ]; then
+        [ "$refused" -gt 0 ] || echo "No stopped sandbox to update."
+        return 0
+    fi
     common=$(common_refusal)
     if [ -n "$common" ]; then
         say "No sandbox can be updated: $common"

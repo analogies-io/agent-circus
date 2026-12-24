@@ -236,7 +236,17 @@ reset; before=$(snapshot); DOCKER_STUB_NO_DAEMON=1 run --yes
 assert_eq "no daemon: one line, nothing done" "$(grep -c '^Docker does not answer: nothing is updated or removed.$' <<<"$out") $rc" "1 1"
 assert_eq "HOME unchanged" "$(snapshot)" "$before"
 
-# --- the dry run with every parameter
+# --- docker cannot say the image state at the listing: no "nothing to update" then
+reset; : > "$DOCKER_STUB_STATE/containers"; ctr "$N1" "$NEW" exited
+for d in "$D1" "$D2"; do ai_sandbox_env_set "$d" SANDBOX_GENERATION "$want"; done
+DOCKER_STUB_FAIL=imageinspect run --yes
+assert_contains "an unknown image at the listing is named" "$out" \
+    "$N1: not updated: docker could not say whether its container runs an older image."
+assert_eq "one with no container is not; nothing is called current; exit 1" \
+    "$(grep -c "$N2: not updated" <<<"$out") $(grep -c 'sandbox to update' <<<"$out") $(changes) $rc" "0 0 0 1"
+DOCKER_STUB_FAIL=imageinspect run
+assert_eq "the report alone is as before" "$rc $(grep -c 'not updated' <<<"$out")" "0 0"
+
 reset old; set_ctr "$N2" "$OLD" exited
 before=$(snapshot); images_before=$(cat "$DOCKER_STUB_STATE/images")
 for args in "" "--yes" "--force" "--yes --force"; do
