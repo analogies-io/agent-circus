@@ -300,7 +300,8 @@ remove_orphan() {   # <sandbox dir> <only|data>
         ai_sandbox_remove_sandbox "$d" "$name" before_delete || status=$?
         [ "$status" = 0 ] || rc=1
         [ "$status" != 1 ] || echo "  $name: the container could not be removed (docker rm $name); the directory is kept"
-        [ "$status" = 1 ] || [ "$state" = none ] || removed_sizes+=("${csize[$name]:-}")
+        # counted by what is gone, not by the status: 3 is also returned for a container that stayed
+        [ "$state" = none ] || [ "$(ai_sandbox_container_state "$name")" != none ] || removed_sizes+=("${csize[$name]:-}")
     fi
     ai_sandbox_unlock_sandbox
 }

@@ -17,7 +17,7 @@ ai_sandbox_docker_answers() { command -v docker >/dev/null 2>&1 && docker info >
 ai_sandbox_project_presence() {
     local p parent listing state=unrecorded
     for p in "$(ai_sandbox_env_value "$1" SANDBOX_PROJECT_DIR)" "$(head -n 1 "$1/project-path" 2>/dev/null)"; do
-        case $p in /*) p=${p%/} ;; *) continue ;; esac
+        case $p in /) echo present; return 0 ;; /*) p=${p%/} ;; *) continue ;; esac
         if [ -e "$p" ] || [ -L "$p" ]; then echo present; return 0; fi
         parent=${p%/*}; parent=${parent:-/}
         if [ -x "$parent" ] && listing=$(command ls -A -N -- "$parent" 2>/dev/null) && [ -n "$listing" ] \

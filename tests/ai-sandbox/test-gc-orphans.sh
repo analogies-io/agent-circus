@@ -118,6 +118,7 @@ assert_eq "an existing project is not listed" "$(printf '%s\n' "$out" | grep -c 
 orphan; : > "$work/gone"; keeps "a file stands at the path"
 orphan; ln -s "$tmp/nowhere" "$work/gone"; keeps "a dangling link stands at the path"
 assert_eq "something is at the path: not listed" "$(printf '%s\n' "$out" | grep -c "$n")" 0
+orphan; echo / > "$d/project-path"; echo SANDBOX_PROJECT_DIR=/ > "$d/.env"; keeps "the project is the root directory"
 orphan; mkdir "$work/real"; printf '%s\n' "$work/real" > "$d/project-path"; keeps "project-path names an existing directory"
 reset; mk "$work/disk/p" exited; keeps "the parent is missing"
 assert_contains "parent missing: unavailable" "$out" "unavailable"
@@ -179,6 +180,7 @@ for p in --container-only --container-and-data; do
     assert_eq "$p, 'down' fails: kept, exit 1" "$(state) rc=$rc" "dir=kept ctr=kept rc=1"
     orphan; DOCKER_STUB_DOWN_KEEPS=1 run $p
     assert_eq "$p, 'down' leaves the container: kept, exit 1" "$(state) rc=$rc" "dir=kept ctr=kept rc=1"
+    assert_eq "$p, 'down' leaves the container: no layers are counted as freed" "$(printf '%s\n' "$out" | grep -c 'own layers')" 0
 done
 if [ "$(id -u)" != 0 ]; then
     orphan; mkdir -p "$d/stuck/in"; echo x > "$d/stuck/in/f"; chmod 000 "$d/stuck"
