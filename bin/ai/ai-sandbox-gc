@@ -8,6 +8,8 @@
 # Migration never deletes. This does -- so it lists everything first and removes
 # nothing of the above without confirmation or --yes. Last it sweeps the unused untagged ai-sandbox
 # images (ai-sandbox-housekeeping.sh), which it removes without a question.
+# Exit: 0; 1 when docker does not answer or the image sweep failed, also after files were removed;
+# 2 usage; 3 run from a tree a sandbox can write.
 set -euo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ai-sandbox-lib.sh"
 ai_sandbox_refuse_writable_self "${BASH_SOURCE[0]}" || exit 3

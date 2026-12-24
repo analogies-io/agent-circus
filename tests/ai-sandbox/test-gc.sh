@@ -213,6 +213,9 @@ assert_eq "no daemon: exit 1" "$rc" 1
 reset; DOCKER_STUB_NO_DAEMON=1 run --dry-run
 assert_eq "no daemon, dry run: nothing changed" "$(left)" "files=kept rmi=0"
 assert_eq "no daemon, dry run: one line about docker" "$(printf '%s\n' "$out" | grep -ci docker)" 1
+assert_eq "no daemon, dry run: exit 1" "$rc" 1
+reset; DOCKER_STUB_NO_DAEMON=1 run
+assert_eq "no daemon, </dev/null: nothing removed, exit 1" "$(left) rc=$rc" "files=kept rmi=0 rc=1"
 reset; DOCKER_STUB_FAIL="rmi:$IMG" run --yes
 assert_eq "a failed rmi: exit 1, the files are gone" "$rc $([ -e "$trash" ] && echo kept || echo gone)" "1 gone"
 unset DOCKER_STUB_STATE
