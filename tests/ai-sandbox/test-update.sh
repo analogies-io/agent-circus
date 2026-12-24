@@ -83,10 +83,11 @@ assert_eq "one question each" "$(asked)" 2
 assert_eq "the old container goes with 'compose down', volumes kept" \
     "$(grep -c '^compose .* down$' "$DOCKER_STUB_LOG") $(grep -c 'down -v' "$DOCKER_STUB_LOG")" "1 0"
 assert_eq "nothing is started" "$(grep -cE '^compose .* up' "$DOCKER_STUB_LOG")" 0
-assert_eq "the questions come before the first change" \
-    "$(printf '%s\n' "$out" | grep -nE '\[y/N\]|Re-creating|: updating' | head -n 1 | grep -c 'y/N')" 1
 assert_contains "what happens next is said" "$out" "'ai-sandbox' in $work/$P2 creates its new container"
 assert_contains "the freed layers are counted" "$out" "The containers removed freed 12 MB of their own layers."
+reset; tty $'y\ny'
+assert_eq "every question comes before the first change" \
+    "$(printf '%s\n' "$out" | grep -oE '\[y/N\]|: updating' | tr '\n' ' ')" "[y/N] [y/N] : updating : updating "
 reset; tty $'x\nq'
 assert_eq "an unknown answer is no" "$(changes)" 0
 
@@ -132,7 +133,14 @@ assert_contains "a failure with no container says nothing of one" "$out" "$N1: u
 reset
 DOCKER_STUB_ON_BUILD=": > '$DOCKER_STUB_STATE/containers'" DOCKER_STUB_IMAGES= DOCKER_STUB_BUILD_FAIL=1 run --yes
 assert_contains "a container create removed before it failed is not called kept" "$out" \
-    "$N1: update FAILED (exit 1); create had already removed its old container."
+    "$N1: update FAILED (exit 1); it stays outdated; create had already removed its old container."
+# docker stops listing containers during the build: a failed question is no "kept"
+mkdir -p "$tmp/ps-fails"
+printf '#!/bin/sh\n[ "$1" = ps ] && [ -e "%s" ] && exit 1\nexec "%s" "$@"\n' "$tmp/no-ps" "$(command -v docker)" > "$tmp/ps-fails/docker"
+chmod +x "$tmp/ps-fails/docker"
+reset; DOCKER_STUB_ON_BUILD=": > '$tmp/no-ps'" DOCKER_STUB_IMAGES= DOCKER_STUB_BUILD_FAIL=1 PATH="$tmp/ps-fails:$PATH" run --yes
+assert_contains "a container that can no longer be asked about is not called kept" "$out" \
+    "$N1: update FAILED (exit 1); it stays outdated; docker could not say whether its old container is still there."
 reset; DOCKER_STUB_DOWN_KEEPS=1 run --yes
 assert_eq "a failed removal: exit 1, container stays" "$rc $(has_ctr "$N1")" "1 yes"
 assert_contains "it is reported" "$out" "$N1: re-created, but its old container could not be removed; the next run tries again"

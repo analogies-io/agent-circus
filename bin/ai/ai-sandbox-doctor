@@ -113,12 +113,13 @@ update_one() {
         AI_SANDBOX_BULK_CHILD=1 "$HERE/create-ai-sandbox.sh" "$project" {CACHES_LOCK_FD}>&- || rc=$?
         if [ "$rc" -ne 0 ]; then
             failed=$((failed + 1))
-            if [ "$state" = none ]; then say "$name: update FAILED (exit $rc); it stays outdated."
-            elif [ "$(ai_sandbox_container_state "$name")" = none ]; then
-                say "$name: update FAILED (exit $rc); create had already removed its old container."
-            else
-                say "$name: update FAILED (exit $rc); it stays as it was, its old container is kept."
-            fi
+            skip=""
+            [ "$state" = none ] || case $(ai_sandbox_container_state "$name") in
+                none) skip="; create had already removed its old container" ;;
+                unknown) skip="; docker could not say whether its old container is still there" ;;
+                *) skip="; its old container is kept" ;;
+            esac
+            say "$name: update FAILED (exit $rc); it stays outdated$skip."
         elif [ "$state" = stopped ] && ! ai_sandbox_remove_container "$d" "$name"; then
             failed=$((failed + 1))
             # without the generation it reads as outdated, so the next run offers it again
