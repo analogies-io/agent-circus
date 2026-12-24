@@ -454,18 +454,18 @@ kept_running "the running ones cannot be listed" "$N1: not updated: docker could
 late_stop="(sleep 2; awk -F'\t' -v OFS='\t' '\$3 == \"$N1\" { \$4 = \"exited\" } 1' '$DOCKER_STUB_STATE/containers' > '$tmp/late'; cp '$tmp/late' '$DOCKER_STUB_STATE/containers') >/dev/null 2>&1 </dev/null &"
 running; DOCKER_STUB_ON_STOP="$late_stop $at_point" ctrl_c --yes --force
 assert_eq "Ctrl-C during the stop: it is waited for, exit 1" "$(state_of "$N1") $rc" "exited 1"
-assert_contains "the wait is said" "$out" "Waiting up to 20 s for the stop that was sent to $N1."
+assert_contains "the wait is said" "$out" "Waiting up to 20 s to see whether $N1 still goes down."
 assert_contains "and it is listed as stopped" "$out" "Stopped by this run and not running now:
   $N1: run 'ai-sandbox' in $work/$P1"
 running; AI_SANDBOX_STOP_WAIT=2 DOCKER_STUB_ON_STOP=$at_point ctrl_c --yes --force
 assert_eq "a stop not seen within the limit: exit 1" "$(state_of "$N1") $rc" "running 1"
 assert_contains "listed as possibly going down" "$out" \
-    "$N1: a stop was sent to it; it may go down in a moment; run 'ai-sandbox' in $work/$P1"
+    "$N1: its stop was interrupted; it may still go down; run 'ai-sandbox' in $work/$P1"
 assert_eq "and not called stopped" "$(grep -c 'not running now' <<<"$out")" 0
 # L-5: a failed query is no fact
 rm -f "${tmp:?}/no-ps"; running; DOCKER_STUB_ON_STOP=": > '$tmp/no-ps'" PATH="$tmp/ps-fails:$PATH" run --yes --force
 assert_contains "docker gone after the stop: listed as unknown" "$out" \
-    "Stopped by this run; whether they run now is not known:
+    "Stopped, or being stopped, by this run; whether they run now is not known:
   $N1: docker could not say whether it runs; run 'ai-sandbox' in $work/$P1"
 assert_eq "not as not running" "$(grep -c 'not running now' <<<"$out")" 0
 rm -f "${tmp:?}/no-ps"; reset; DOCKER_STUB_ON_DOWN=": > '$tmp/no-ps'; $at_point" PATH="$tmp/ps-fails:$PATH" ctrl_c --yes
@@ -493,10 +493,10 @@ assert_contains "listed with a way back that needs no build" "$out" "Stopped by 
 running; DOCKER_STUB_ON_UP=$at_point ctrl_c --yes --force
 assert_contains "Ctrl-C between the removal and the start: it reads current" "$out" "$N1: it is updated; 'ai-sandbox' in $work/$P1 uses it."
 assert_contains "and a start may be on its way" "$out" \
-    "$N1: a start was sent to it; it may come up in a moment; run 'ai-sandbox' in $work/$P1"
+    "$N1: its start was interrupted; it may still come up; run 'ai-sandbox' in $work/$P1"
 running; DOCKER_STUB_IMAGES= DOCKER_STUB_BUILD_FAIL=1 DOCKER_STUB_ON_START=$at_point ctrl_c --yes --force
 assert_contains "Ctrl-C while the old container is started again: the same is said" "$out" \
-    "$N1: a start was sent to it; it may come up in a moment;"
+    "$N1: its start was interrupted; it may still come up;"
 
 # --- the dry run
 running; before=$(snapshot); run --dry-run --yes --force

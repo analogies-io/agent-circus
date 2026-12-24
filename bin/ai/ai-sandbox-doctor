@@ -142,8 +142,9 @@ lost_text() {   # <state> <size>: what an update takes away
 updated=0; failed=0; refused=0
 working=""   # the directory of the sandbox being updated
 declare -A down=()   # name -> directory: stopped by this run and not known to run again
-# A sandbox a stop or a start was sent to and whose state was not looked at since: docker finishes both after
-# the program that asked is gone, so what it says of the container just then can still change.
+# A sandbox being stopped or started, its state not looked at since. When the program that asks is interrupted,
+# docker finishes a stop it was sent; a start it finishes or gives up, by how far it got; or neither was sent
+# yet. So what docker says of the container just then can still change.
 stopping=""; starting=""
 declare -A start_failed=()   # name -> "start-failed": 'docker start' did not bring it back, so it is not advised
 
@@ -173,11 +174,11 @@ report_down() {
         case $(ai_sandbox_container_state "$name") in
             running)
                 [ "$name" != "$stopping" ] \
-                    || open+=("  $name: a stop was sent to it; it may go down in a moment; $(get_back "$d")") ;;
+                    || open+=("  $name: its stop was interrupted; it may still go down; $(get_back "$d")") ;;
             unknown) open+=("  $name: docker could not say whether it runs; $(get_back "$d")") ;;
             *)
                 if [ "$name" = "$starting" ]; then
-                    open+=("  $name: a start was sent to it; it may come up in a moment; $(get_back "$d")")
+                    open+=("  $name: its start was interrupted; it may still come up; $(get_back "$d")")
                 else off+=("  $name: $(get_back "$d" "${start_failed[$name]:-}")"); fi ;;
         esac
     done
@@ -186,7 +187,7 @@ report_down() {
         for name in "${off[@]}"; do say "$name"; done
     fi
     if [ "${#open[@]}" -gt 0 ]; then
-        echo "Stopped by this run; whether they run now is not known:"
+        echo "Stopped, or being stopped, by this run; whether they run now is not known:"
         for name in "${open[@]}"; do say "$name"; done
     fi
 }
@@ -196,7 +197,7 @@ wait_for_stop() {
     local limit=${AI_SANDBOX_STOP_WAIT:-20} end state
     state=$(ai_sandbox_container_state "$1")
     case $state in running|unknown) ;; *) stopping=""; return 0 ;; esac
-    say "Waiting up to $limit s for the stop that was sent to $1."
+    say "Waiting up to $limit s to see whether $1 still goes down."
     end=$((SECONDS + limit))
     while [ "$SECONDS" -lt "$end" ]; do
         sleep 1
