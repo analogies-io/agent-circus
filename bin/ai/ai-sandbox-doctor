@@ -184,6 +184,9 @@ updates() {
             unknown) not_updated "$name" "its container's state is unknown."; continue ;;
         esac
         [ -n "$why" ] || { not_updated "$name" "docker could not say whether its container runs an older image."; continue; }
+        # a yes for a container that cannot be inspected would be refused under the lock, so it is not asked for
+        [ "$state" != stopped ] || [ -n "$mark" ] \
+            || { not_updated "$name" "docker could not inspect its container."; continue; }
         dirs+=("$d"); reasons+=("$why"); states+=("$state"); marks+=("$mark")
     done
     if [ "${#dirs[@]}" -eq 0 ]; then

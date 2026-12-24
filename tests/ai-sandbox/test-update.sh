@@ -196,7 +196,19 @@ assert_contains "the state is unknown, said per sandbox" "$out" "$N1: not update
 reset; DOCKER_STUB_FAIL=inspect run --yes
 assert_eq "a failed inspect: a container that may have been started since is left, exit 1" \
     "$(updated "$D1"), $(updated "$D2") $(changes) $rc" "outdated yes, outdated yes 0 1"
-assert_contains "and said so" "$out" "$N1: not updated: docker could not say whether its container was started after the question."
+assert_contains "and said so" "$out" "$N1: not updated: docker could not inspect its container."
+reset; DOCKER_STUB_FAIL=inspect tty $'y\ny'
+assert_eq "no question whose yes would be refused" "$(asked) $(changes) $rc" "0 0 1"
+reset; DOCKER_STUB_FAIL=inspect run --dry-run --yes
+assert_eq "and the dry run does not say it would be updated" "$(grep -c 'would be updated' <<<"$out")" 0
+assert_contains "but names it" "$out" "$N1: not updated: docker could not inspect its container."
+# the inspect fails only under the lock: the question was asked, the yes does not apply
+mkdir -p "$tmp/inspect-fails"
+printf '#!/bin/sh\n[ "$1" = inspect ] && [ -e "%s" ] && exit 1\nexec "%s" "$@"\n' "$tmp/no-inspect" "$(command -v docker)" > "$tmp/inspect-fails/docker"
+chmod +x "$tmp/inspect-fails/docker"
+reset; rm -f "${tmp:?}/no-inspect"; DOCKER_STUB_ON_DOWN=": > '$tmp/no-inspect'" PATH="$tmp/inspect-fails:$PATH" run --yes
+assert_contains "a failed inspect under the lock leaves it" "$out" \
+    "$N2: not updated: docker could not say whether its container was started after the question."
 reset; : > "$DOCKER_STUB_STATE/containers"; DOCKER_STUB_FAIL=inspect run --yes
 assert_eq "with no container there is nothing to inspect" "$(gen "$D1")|$(gen "$D2") $rc" "$want|$want 0"
 reset; cp -a "$D2" "$AI_SANDBOX_ROOT/zz-copy-0000-agent"; ai_sandbox_env_set "$D2" SANDBOX_GENERATION "$want"
