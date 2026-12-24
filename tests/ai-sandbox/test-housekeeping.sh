@@ -140,6 +140,47 @@ assert_contains "strict shell: reaches the last line" "$(out)" "builder prune"
 assert_eq "strict shell, df and history failing: exit 1" "$(DOCKER_STUB_FAIL='df history' strict remove)" 1
 assert_contains "strict shell: still reports what stays" "$(out)" "Untagged images that stay:"
 
+# --- the removal of a sandbox, which ai-sandbox-rm and gc share -----------------------------------------
+new_sandbox() {   # <name>: a sandbox directory with a compose file and a display to stop
+    d="$AI_SANDBOX_ROOT/$1"; mkdir -p "$d/knowledge"
+    printf 'services:\n  s:\n    container_name: "%s"\n' "$1" > "$d/docker-compose.yml"; : > "$d/.env"
+    printf '#!/bin/sh\necho stopped >> "%s"\n' "$T/display.log" > "$d/stop-display.sh"; chmod +x "$d/stop-display.sh"
+    : > "$T/display.log"; : > "$T/hook.log"; : > "$DOCKER_STUB_LOG"
+}
+hook_ok() { printf '%s|%s|%s\n' "$1" "$(grep -c ' down -v' "$DOCKER_STUB_LOG")" "$([ -d "$1/knowledge" ] && echo there)" >> "$T/hook.log"; }
+hook_bad() { hook_ok "$1"; return 1; }
+remove() { local rc=0; ai_sandbox_remove_sandbox "$@" >"$T/out" 2>&1 || rc=$?; echo "$rc"; }
+
+new_sandbox r1-agent
+assert_eq "removal: 0" "$(remove "$d" r1-agent)" 0
+assert_contains "removal: compose down -v of that sandbox" "$(cat "$DOCKER_STUB_LOG")" "compose -f $d/docker-compose.yml --env-file $d/.env down -v"
+assert_eq "removal: the display is stopped" "$(cat "$T/display.log")" stopped
+assert_no_file "removal: the directory is gone" "$d"
+new_sandbox r2-agent
+assert_eq "container stays, no step given: 1" "$(DOCKER_STUB_FAIL=down remove "$d" r2-agent)" 1
+assert_no_file "container stays, no step given: the directory goes, as ai-sandbox-rm does" "$d"
+new_sandbox r3-agent
+assert_eq "container stays, a step given: 1" "$(DOCKER_STUB_FAIL=down remove "$d" r3-agent hook_ok)" 1
+assert_file "container stays, a step given: the directory is kept" "$d/docker-compose.yml"
+assert_eq "container stays, a step given: the step is not run, the display not stopped" "$(cat "$T/hook.log" "$T/display.log")" ""
+new_sandbox r4-agent
+assert_eq "with a step: 0" "$(remove "$d" r4-agent hook_ok)" 0
+assert_eq "the step runs after the container went and before the directory goes" "$(cat "$T/hook.log")" "$d|1|there"
+assert_no_file "with a step: the directory is gone" "$d"
+new_sandbox r5-agent
+assert_eq "the step fails: 3" "$(remove "$d" r5-agent hook_bad)" 3
+assert_file "the step fails: the directory is kept" "$d/docker-compose.yml"
+if [ "$(id -u)" != 0 ]; then
+    new_sandbox r6-agent; mkdir -p "$d/locked/inner"; : > "$d/locked/inner/f"; chmod 000 "$d/locked"
+    assert_eq "something is left: 2" "$(remove "$d" r6-agent)" 2
+    assert_contains "something is left: the fix-up command" "$(out)" "sudo rm -rf $d"
+    chmod 700 "$d/locked"; rm -rf "${d:?}"
+fi
+# pin: ai-sandbox-rm removes the directory and exits 0 when 'compose down -v' fails, as before the move
+mkdir -p "$T/work/rm"; d=$(ai_sandbox_dir_for "$T/work/rm"); new_sandbox "$(basename "$d")"
+printf '%s\n' "$T/work/rm" > "$d/project-path"
+assert_eq "pin: ai-sandbox-rm with a failing down" "$(cd "$T/work/rm" && printf 'y\n' | DOCKER_STUB_FAIL=down bash "$REPO_ROOT/bin/ai/ai-sandbox-rm" >/dev/null 2>&1; echo $?) $([ -e "$d" ] && echo kept || echo gone)" "0 gone"
+
 # --- the marker the sweep reads is in the image create generates ----------------------------------------
 unset DOCKER_STUB_STATE
 mkdir -p "$T/work/p"

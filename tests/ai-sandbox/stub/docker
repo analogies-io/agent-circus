@@ -17,7 +17,7 @@ fi
 #   images      <id> <size> <unique size> <marker yes|no> <tag, or - for untagged>
 #   containers  <container id> <image id> <name> <state: running|exited|...>
 # DOCKER_STUB_FAIL=<words>: queries that fail: imagels imageinspect ps inspect history df, and rmi:<id>;
-# inspect-empty answers a container's 'inspect' with nothing. DOCKER_STUB_TAG_LATE=<id>: the image has a tag
+# inspect-empty answers a container's 'inspect' with nothing; 'down' fails 'compose down' (also without STATE). DOCKER_STUB_TAG_LATE=<id>: the image has a tag
 # when asked for its tags, though the listing showed none. 'rmi' refuses an image in use and an unknown one.
 # DOCKER_STUB_DF_SLEEP=<s>, DOCKER_STUB_DF_RAW=<text>: a slow and an unreadable 'system df -v'.
 # Flags the caller depends on are honoured (--filter dangling=true, --no-trunc, ps -a).
@@ -246,6 +246,9 @@ JSON
         if [ "$sub" = up ] && [ -n "$envf" ]; then
             cp "$envf" "${DOCKER_STUB_LOG:-/dev/null}.up-env" 2>/dev/null || true
         fi
+        case " ${DOCKER_STUB_FAIL:-} " in
+            *" down "*) [ "$sub" != down ] || { echo "stub: down fails" >&2; exit 1; } ;;
+        esac
         name=""
         if [ -n "$file" ] && [ -f "$file" ]; then
             name=$(sed -n 's/^[[:space:]]*container_name:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}.*/\1/p' "$file" | head -1)

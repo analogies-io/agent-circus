@@ -1,5 +1,5 @@
-# Host-only code that ai-sandbox-doctor and ai-sandbox-gc share: the state of a sandbox's container and
-# the unused untagged ai-sandbox images. Outside the MANIFEST kind 'generation' on purpose, like
+# Host-only code that ai-sandbox-doctor, ai-sandbox-gc and ai-sandbox-rm share: the state of a sandbox's container,
+# the unused untagged ai-sandbox images and the removal of a sandbox. Outside the MANIFEST kind 'generation' on purpose, like
 # ai-sandbox-host-checks.sh: nothing here is read by create. Needs ai-sandbox-lib.sh sourced first.
 # Rule for every docker query: a failed one means "unknown", never "unused" or "stopped".
 
@@ -165,4 +165,40 @@ ai_sandbox_images_sweep() {   # <list|remove> [<container name>...]
         case $n in ''|0B) ;; *) echo "Build cache: $n; remove with: docker builder prune (it removes the cache of every project)" ;; esac
     fi
     return "$rc"
+}
+
+# The removal of one sandbox, which ai-sandbox-rm and gc share: its container with the build-cache volumes
+# ('compose down -v'), its display, its directory. Never shared/ or image/, which other projects depend on.
+# <before delete> is a function run with the sandbox directory once the container is gone; with one given, a
+# container that stayed keeps the directory (ai-sandbox-rm gives none and removes the directory anyway).
+# 0 removed; 1 the container stayed; 2 something of the directory is left (named, with the command that
+# finishes it); 3 <before delete> failed, the directory is kept.
+ai_sandbox_remove_sandbox() {   # <sandbox dir> <name> [<before delete>]
+    local dir=$1 name=$2 before=${3:-} stayed=0 total
+    docker compose -f "$dir/docker-compose.yml" --env-file "$dir/.env" down -v 2>/dev/null || stayed=1
+    [ "$stayed" = 0 ] || [ -z "$before" ] || return 1
+    # every command of stop-display.sh ends in '|| true'
+    [ ! -x "$dir/stop-display.sh" ] || "$dir/stop-display.sh"
+    [ -z "$before" ] || "$before" "$dir" || return 3
+    # A root-owned leftover (left by the container user's sudo inside build-caches/,
+    # spec assumption A4) cannot be deleted by the host user. Attempt the removal
+    # and report what remains instead of letting 'set -e' abort mid-way.
+    rm -rf "$dir" 2>/dev/null || true
+    if [ -e "$dir" ]; then
+        echo "Could not fully remove $dir; left behind:"
+        # Capped: a leftover can be thousands of root-owned files deep inside one
+        # directory tree, and the 'sudo rm -rf' line must never scroll off under
+        # that. '|| true' on each: 'find' exits non-zero on the permission-denied
+        # entries that caused the leftover in the first place, which would abort
+        # the caller here under pipefail otherwise.
+        total=$(find "$dir" -mindepth 1 2>/dev/null | wc -l) || true
+        find "$dir" -mindepth 1 2>/dev/null | head -n 50 | sed 's/^/  /' || true
+        if [ "${total:-0}" -gt 50 ]; then
+            echo "  ... and $((total - 50)) more"
+        fi
+        echo "Finish with: sudo rm -rf $dir"
+        return 2
+    fi
+    echo "Removed $dir."
+    [ "$stayed" = 0 ] || return 1
 }
