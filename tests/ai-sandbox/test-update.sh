@@ -377,16 +377,16 @@ assert_eq "a failed re-creation: the old container runs again, exit 1" "$(steps 
 assert_contains "said" "$out" "$N1: update FAILED (exit 1); it stays outdated."
 assert_contains "with where its tokens come from" "$out" "$N1: its old container runs again; it gets its git tokens at the next 'ai-sandbox' in $work/$P1."
 running; DOCKER_STUB_IMAGES= DOCKER_STUB_BUILD_FAIL=1 DOCKER_STUB_FAIL=start run --yes --force
-assert_contains "and it cannot be started again" "$out" \
-    "$N1: its old container could not be started again; run 'ai-sandbox' in $work/$P1."
+assert_contains "and it cannot be started again; with no image only create helps" "$out" \
+    "$N1: its old container could not be started again; run 'create-ai-sandbox.sh $work/$P1'."
 assert_contains "listed at the end" "$out" "Stopped by this run and not running now:
-  $N1: run 'ai-sandbox' in $work/$P1"
+  $N1: run 'create-ai-sandbox.sh $work/$P1'"
 running; ai_sandbox_env_set "$D1" SANDBOX_KNOWLEDGE 1
 DOCKER_STUB_ON_STOP=": > '$AI_SANDBOX_ROOT/config'" DOCKER_STUB_FAIL=start run --yes --force   # create dies early
 assert_contains "a stale one cannot be started by 'ai-sandbox': create is named" "$out" \
     "$N1: its old container could not be started again; run 'create-ai-sandbox.sh $work/$P1'."
 running; DOCKER_STUB_ON_BUILD=": > '$DOCKER_STUB_STATE/containers'" DOCKER_STUB_IMAGES= DOCKER_STUB_BUILD_FAIL=1 run --yes --force
-assert_contains "create had removed it" "$out" "$N1: it has no container now; run 'ai-sandbox' in $work/$P1."
+assert_contains "create had removed it" "$out" "$N1: it has no container now; run 'create-ai-sandbox.sh $work/$P1'."
 for how in DOCKER_STUB_FAIL=stop DOCKER_STUB_STOP_KEEPS=1; do
     running; export "${how?}"; run --yes --force; unset "${how%%=*}"
     assert_eq "$how: nothing re-created, still running, exit 1" \
@@ -450,9 +450,27 @@ printf '#!/bin/sh\n[ "$1" = ps ] && [ "$2" != -a ] && exit 1\nexec "%s" "$@"\n' 
 chmod +x "$tmp/running-fails/docker"
 running; PATH="$tmp/running-fails:$PATH" run --yes --force
 kept_running "the running ones cannot be listed" "$N1: not updated: docker could not list the running containers."
-running; DOCKER_STUB_ON_STOP=$at_point ctrl_c --yes --force
-assert_eq "Ctrl-C before the stop took effect: no empty list" \
-    "$(state_of "$N1") $(grep -c 'not running now' <<<"$out") $rc" "running 0 1"
+# docker finishes a stop whose client is gone: here it takes effect 2 s after the ^C
+late_stop="(sleep 2; awk -F'\t' -v OFS='\t' '\$3 == \"$N1\" { \$4 = \"exited\" } 1' '$DOCKER_STUB_STATE/containers' > '$tmp/late'; cp '$tmp/late' '$DOCKER_STUB_STATE/containers') >/dev/null 2>&1 </dev/null &"
+running; DOCKER_STUB_ON_STOP="$late_stop $at_point" ctrl_c --yes --force
+assert_eq "Ctrl-C during the stop: it is waited for, exit 1" "$(state_of "$N1") $rc" "exited 1"
+assert_contains "the wait is said" "$out" "Waiting up to 20 s for the stop that was sent to $N1."
+assert_contains "and it is listed as stopped" "$out" "Stopped by this run and not running now:
+  $N1: run 'ai-sandbox' in $work/$P1"
+running; AI_SANDBOX_STOP_WAIT=2 DOCKER_STUB_ON_STOP=$at_point ctrl_c --yes --force
+assert_eq "a stop not seen within the limit: exit 1" "$(state_of "$N1") $rc" "running 1"
+assert_contains "listed as possibly going down" "$out" \
+    "$N1: a stop was sent to it; it may go down in a moment; run 'ai-sandbox' in $work/$P1"
+assert_eq "and not called stopped" "$(grep -c 'not running now' <<<"$out")" 0
+# L-5: a failed query is no fact
+rm -f "${tmp:?}/no-ps"; running; DOCKER_STUB_ON_STOP=": > '$tmp/no-ps'" PATH="$tmp/ps-fails:$PATH" run --yes --force
+assert_contains "docker gone after the stop: listed as unknown" "$out" \
+    "Stopped by this run; whether they run now is not known:
+  $N1: docker could not say whether it runs; run 'ai-sandbox' in $work/$P1"
+assert_eq "not as not running" "$(grep -c 'not running now' <<<"$out")" 0
+rm -f "${tmp:?}/no-ps"; reset; DOCKER_STUB_ON_DOWN=": > '$tmp/no-ps'; $at_point" PATH="$tmp/ps-fails:$PATH" ctrl_c --yes
+assert_contains "Ctrl-C with docker gone: the update is not called done" "$out" \
+    "$N1: docker could not say whether its update finished; ai-sandbox-doctor shows how it stands."
 
 # --- what changed after the question
 start_n2="awk -F'\t' -v OFS='\t' '\$3 == \"$N2\" { \$4 = \"running\"; \$6 = \"later\" } 1' '$DOCKER_STUB_STATE/containers' > '$tmp/c'; cp '$tmp/c' '$DOCKER_STUB_STATE/containers'"
@@ -470,11 +488,15 @@ assert_eq "one the user stopped since is updated and not started" "$(steps "$N2"
 # --- Ctrl-C on a running one
 running; DOCKER_STUB_IMAGES= DOCKER_STUB_ON_BUILD=$at_point ctrl_c --yes --force
 assert_eq "Ctrl-C after the stop: nothing is started, exit 1" "$(grep -c "^compose .*$N1.* up\|^start " "$DOCKER_STUB_LOG") $(state_of "$N1") $rc" "0 exited 1"
-assert_contains "listed with the way back" "$out" "Stopped by this run and not running now:
-  $N1: run 'ai-sandbox' in $work/$P1"
+assert_contains "listed with a way back that needs no build" "$out" "Stopped by this run and not running now:
+  $N1: run 'docker start $N1' (its image is not built yet, so 'ai-sandbox' refuses; 'create-ai-sandbox.sh $work/$P1' builds it)"
 running; DOCKER_STUB_ON_UP=$at_point ctrl_c --yes --force
 assert_contains "Ctrl-C between the removal and the start: it reads current" "$out" "$N1: it is updated; 'ai-sandbox' in $work/$P1 uses it."
-assert_contains "and is still listed as not running" "$out" "  $N1: run 'ai-sandbox' in $work/$P1"
+assert_contains "and a start may be on its way" "$out" \
+    "$N1: a start was sent to it; it may come up in a moment; run 'ai-sandbox' in $work/$P1"
+running; DOCKER_STUB_IMAGES= DOCKER_STUB_BUILD_FAIL=1 DOCKER_STUB_ON_START=$at_point ctrl_c --yes --force
+assert_contains "Ctrl-C while the old container is started again: the same is said" "$out" \
+    "$N1: a start was sent to it; it may come up in a moment;"
 
 # --- the dry run
 running; before=$(snapshot); run --dry-run --yes --force

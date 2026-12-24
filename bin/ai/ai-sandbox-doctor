@@ -142,49 +142,100 @@ lost_text() {   # <state> <size>: what an update takes away
 updated=0; failed=0; refused=0
 working=""   # the directory of the sandbox being updated
 declare -A down=()   # name -> directory: stopped by this run and not known to run again
+# A sandbox a stop or a start was sent to and whose state was not looked at since: docker finishes both after
+# the program that asked is gone, so what it says of the container just then can still change.
+stopping=""; starting=""
+declare -A start_failed=()   # name -> "start-failed": 'docker start' did not bring it back, so it is not advised
 
-# <sandbox dir> -> what brings it back. 'ai-sandbox' refuses to start a stale one.
+# <sandbox dir> [start-failed] -> what brings it back. 'ai-sandbox' refuses to start a stale one, and one
+# whose image is not built: create writes the new image's name before it builds it.
 get_back() {
-    if [ -n "$(ai_sandbox_stale_reason "$1")" ]; then echo "run '$(ai_sandbox_recreate_command "$1")'"
-    else echo "run 'ai-sandbox' in $(ai_sandbox_project_dir "$1")"; fi
+    local name create
+    name=$(basename "$1"); create=$(ai_sandbox_recreate_command "$1")
+    if [ -n "$(ai_sandbox_stale_reason "$1")" ]; then echo "run '$create'"
+    elif ai_sandbox_require_image "$1" >/dev/null 2>&1; then echo "run 'ai-sandbox' in $(ai_sandbox_project_dir "$1")"
+    else
+        case ${2:-}$(ai_sandbox_container_state "$name") in
+            running|stopped)
+                echo "run 'docker start $name' (its image is not built yet, so 'ai-sandbox' refuses; '$create' builds it)" ;;
+            *) echo "run '$create'" ;;
+        esac
+    fi
 }
 
+# What this run stopped and does not see running: those known to be down, then those docker cannot say of.
 report_down() {
-    local name
-    local -a lines=()
+    local name d
+    local -a off=() open=()
     [ "${#down[@]}" -gt 0 ] || return 0
     for name in "${!down[@]}"; do
-        [ "$(ai_sandbox_container_state "$name")" = running ] || lines+=("  $name: $(get_back "${down[$name]}")")
+        d=${down[$name]}
+        case $(ai_sandbox_container_state "$name") in
+            running)
+                [ "$name" != "$stopping" ] \
+                    || open+=("  $name: a stop was sent to it; it may go down in a moment; $(get_back "$d")") ;;
+            unknown) open+=("  $name: docker could not say whether it runs; $(get_back "$d")") ;;
+            *)
+                if [ "$name" = "$starting" ]; then
+                    open+=("  $name: a start was sent to it; it may come up in a moment; $(get_back "$d")")
+                else off+=("  $name: $(get_back "$d" "${start_failed[$name]:-}")"); fi ;;
+        esac
     done
-    [ "${#lines[@]}" -gt 0 ] || return 0
-    echo "Stopped by this run and not running now:"
-    for name in "${lines[@]}"; do say "$name"; done
+    if [ "${#off[@]}" -gt 0 ]; then
+        echo "Stopped by this run and not running now:"
+        for name in "${off[@]}"; do say "$name"; done
+    fi
+    if [ "${#open[@]}" -gt 0 ]; then
+        echo "Stopped by this run; whether they run now is not known:"
+        for name in "${open[@]}"; do say "$name"; done
+    fi
+}
+
+# <name>: after Ctrl-C during a stop, gives docker the time to finish it, so that the list says what became of it.
+wait_for_stop() {
+    local limit=${AI_SANDBOX_STOP_WAIT:-20} end state
+    state=$(ai_sandbox_container_state "$1")
+    case $state in running|unknown) ;; *) stopping=""; return 0 ;; esac
+    say "Waiting up to $limit s for the stop that was sent to $1."
+    end=$((SECONDS + limit))
+    while [ "$SECONDS" -lt "$end" ]; do
+        sleep 1
+        case $(ai_sandbox_container_state "$1") in stopped|none) stopping=""; return 0 ;; esac
+    done
 }
 
 # <sandbox dir>: after a failure, the container this run stopped is started again as it is; says how it stands.
 bring_back() {
     local name
     name=$(basename "$1")
+    starting=$name
     docker start "$name" >/dev/null 2>&1 || true
+    starting=""
     case $(ai_sandbox_container_state "$name") in
         running)
             unset "down[$name]"
             say "$name: its old container runs again; it gets its git tokens at the next 'ai-sandbox' in $(ai_sandbox_project_dir "$1")." ;;
         none) say "$name: it has no container now; $(get_back "$1")." ;;
-        stopped) say "$name: its old container could not be started again; $(get_back "$1")." ;;
+        stopped)
+            start_failed[$name]=start-failed
+            say "$name: its old container could not be started again; $(get_back "$1" start-failed)." ;;
         *) say "$name: docker could not say whether it runs again; $(get_back "$1")." ;;
     esac
 }
 
 # Ctrl-C ends the whole run: bash by itself goes on when the program it waits for exits on its own.
 interrupted() {
-    local name
+    local name why known=yes
     trap '' INT TERM
     echo
     echo "Interrupted: nothing more is updated or removed."
+    [ -z "$stopping" ] || wait_for_stop "$stopping"
     if [ -n "$working" ]; then
         name=$(basename "$working")
-        if [ -n "$(update_reason "$working")" ]; then say "$name: its update did not finish; ai-sandbox-doctor offers it again."
+        why=$(update_reason "$working") || known=no
+        if [ -n "$why" ]; then say "$name: its update did not finish; ai-sandbox-doctor offers it again."
+        elif [ "$known" = no ]; then
+            say "$name: docker could not say whether its update finished; ai-sandbox-doctor shows how it stands."
         else say "$name: it is updated; 'ai-sandbox' in $(ai_sandbox_project_dir "$working") uses it."; fi
     fi
     report_down
@@ -233,8 +284,10 @@ update_running() {
     name=$(basename "$d"); project=$(ai_sandbox_project_dir "$d")
     say "$name: stopping it to update it ($3)"
     down[$name]=$d
+    stopping=$name
     docker compose -f "$d/docker-compose.yml" --env-file "$d/.env" stop >/dev/null 2>&1 || true
     state=$(ai_sandbox_container_state "$name")
+    stopping=""
     if [ "$state" != stopped ]; then
         failed=$((failed + 1))
         if [ "$state" = running ]; then
@@ -255,7 +308,9 @@ update_running() {
         return 0
     fi
     ai_sandbox_unlock_sandbox   # ai-sandbox-restart takes it itself
+    starting=$name
     (cd "$project" && "$HERE/ai-sandbox-restart") || rc=$?
+    starting=""
     if [ "$rc" -eq 0 ]; then
         updated=$((updated + 1)); removed_sizes+=("$size"); unset "down[$name]"
         say "$name: updated and running again; open your sessions again with 'ai-sandbox' in $project."
