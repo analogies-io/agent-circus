@@ -83,6 +83,22 @@ ai_sandbox_container_state() {
     echo none
 }
 
+# <sandbox dir> <container name> -> current | older | none (no container) | unknown: the container's image id
+# against the id of the tag the compose file's 'image:' names. A rebuild moves the tag and leaves the container.
+ai_sandbox_image_state() {
+    local tag have want
+    case $(ai_sandbox_container_state "$2") in
+        none) echo none; return 0 ;;
+        unknown) echo unknown; return 0 ;;
+    esac
+    tag=$(sed -n 's/^    image: "\(.*\)"$/\1/p' "$1/docker-compose.yml" 2>/dev/null | head -n 1)
+    if [ -z "$tag" ] || ! have=$(docker inspect -f '{{.Image}}' "$2" 2>/dev/null) || [ -z "$have" ] \
+       || ! want=$(docker image inspect -f '{{.Id}}' "$tag" 2>/dev/null) || [ -z "$want" ]; then echo unknown
+    elif [ "$have" = "$want" ]; then echo current
+    else echo older
+    fi
+}
+
 # Docker prints sizes with decimal units.
 ai_sandbox_size_bytes() {   # <1.2GB>
     awk -v s="$1" 'BEGIN { n = s + 0; u = s; sub(/^[0-9.]+/, "", u)

@@ -15,7 +15,9 @@ if [ -n "${DOCKER_STUB_NO_DAEMON:-}" ]; then
 fi
 # DOCKER_STUB_STATE=<dir>: the images and containers of the housekeeping queries. Files, tab separated:
 #   images      <id> <size> <unique size> <marker yes|no> <tag, or - for untagged>
-#   containers  <container id> <image id> <name> <state: running|exited|...> [<size, as 'ps -s' prints it>]
+#   containers  <container id> <image id> <name> <state: running|exited|...> [<size, as 'ps -s' prints it> [<StartedAt>]]
+# 'inspect -f' takes an id or a name and answers {{.Image}}, {{.State.StartedAt}} or '{{.Image}} {{.Name}}';
+# 'image inspect -f {{.Id}} <tag>' answers from the images file.
 # 'compose down' takes its container out of the file (DOCKER_STUB_DOWN_KEEPS=1: succeeds and leaves it).
 # DOCKER_STUB_ON_SIZES / DOCKER_STUB_ON_DOWN=<shell command>: run when 'ps -a -s' is asked / on 'compose
 # down', so a test can change the world between a listing, a removal and what follows. DOCKER_STUB_LEGACY="<repo:tag>\t<size>" lines: what 'images' lists.
@@ -38,6 +40,12 @@ if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
             exit 0 ;;
         "image inspect")
             case $args in
+                *'{{.Id}}'*)
+                    failing imageinspect
+                    while IFS=$'\t' read -r id _ _ _ tag; do
+                        [ "$tag" != "${!#}" ] || { printf '%s\n' "$id"; exit 0; }
+                    done < "$DOCKER_STUB_STATE/images"
+                    echo "stub: no such image" >&2; exit 1 ;;
                 *RepoTags*)
                     failing imageinspect
                     while IFS=$'\t' read -r id _ _ _ tag; do
@@ -59,7 +67,7 @@ if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
         "ps -a")
             failing ps
             case " $args " in *" -s "*) [ -z "${DOCKER_STUB_ON_SIZES:-}" ] || eval "$DOCKER_STUB_ON_SIZES" ;; esac
-            while IFS=$'\t' read -r cid _ name state csize; do
+            while IFS=$'\t' read -r cid _ name state csize _; do
                 case " $args " in
                     *" -s "*) printf '%s\t%s\n' "$name" "${csize:-0B}" ;;
                     *" -q "*) printf '%s\n' "$cid" ;;
@@ -70,9 +78,14 @@ if [ -n "${DOCKER_STUB_STATE:-}" ] && [ -z "${DOCKER_STUB_NO_DAEMON:-}" ]; then
         "inspect -f")
             failing inspect
             case " ${DOCKER_STUB_FAIL:-} " in *" inspect-empty "*) exit 0 ;; esac
-            while IFS=$'\t' read -r cid image name _; do
-                [ "$cid" = "${!#}" ] || continue
-                printf '%s /%s\n' "$image" "$name"; exit 0
+            while IFS=$'\t' read -r cid image name _ _ started; do
+                [ "$cid" = "${!#}" ] || [ "$name" = "${!#}" ] || continue
+                case $3 in
+                    '{{.Image}}') printf '%s\n' "$image" ;;
+                    '{{.State.StartedAt}}') printf '%s\n' "${started:-0001-01-01T00:00:00Z}" ;;
+                    *) printf '%s /%s\n' "$image" "$name" ;;
+                esac
+                exit 0
             done < "$DOCKER_STUB_STATE/containers"
             echo "stub: no such object" >&2; exit 1 ;;
         "system df")
